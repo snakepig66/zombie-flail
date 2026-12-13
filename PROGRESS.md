@@ -77,7 +77,10 @@
   已发布到 tx1（腾讯云广州 119.29.240.249）：`/var/www/xiangjiangshi`，独立的 nginx 站点 `xiangjiangshi`，按 IP 走 80 端口，不影响现有的 dsh 站点。
   配置在仓库 `deploy/xiangjiangshi.nginx.conf`，说明在 `deploy/README.md`。
 - **测试**：181 条自动化测试；浏览器真实鼠标完整对局；网页版触摸实机验证 17 项；模拟微信环境连打 5 局；数值模拟每档 200 局无卡死。
-- **文档**：`docs/design.md`、`README.md`、`minigame/README.md`。
+- **公开仓库**：https://github.com/snakepig66/zombie-flail （公开，任何人可 fork 后提 PR；写权限只有仓库主人）。
+  仓库里有 `CONTRIBUTING.md`、PR 模板、Issue 模板和 GitHub Actions（每个 PR 与每次推送自动跑自检和全部测试）。
+  生图原图（`assets/raw/`）、开发截图（`tools/shots/`）和 `dist/` 不进仓库，本机文件都还在。
+- **文档**：`docs/design.md`、`README.md`、`minigame/README.md`、`deploy/README.md`、`CONTRIBUTING.md`。
 
 ## 本轮修掉的真实缺陷
 
@@ -139,6 +142,13 @@
 - 复现：`node tools/swingsim.mjs 200 0 spread world mid`；最后一个参数换成 `low`（拇指在屏幕下部）时通关率 64%、平均 20.6 波，
   换成 `rect` 可以和旧的矩形场地对照。
 - 没有任何一局卡死或超时。
+
+## 巡检记录
+
+- 巡检接手（2026-12-13 16:25）：主对话已停摆（PROGRESS.md 70 分钟、`src` 84 分钟无更新），按第 3 步接手。
+  `node scripts/check.mjs` 56/56、`npm test` 181/181、`node tools/wxsim.mjs` 通过（5 局平均 16.2 波）、
+  `node scripts/webcheck.mjs` 17 项通过；线上站点 4 个地址都返回 200，服务器上的文件与本地 `dist/` 逐个校验一致；
+  现有的 dsh 站点照常返回；GitHub 仓库与本地同步，最近一次自动测试成功。没有失败或中断的步骤，也没有待办清单。
 
 ## 已知限制（环境限制，不是缺陷）
 
