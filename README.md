@@ -32,6 +32,8 @@ node tools/swingsim.mjs 200 0 random         # 随手点
 node tools/ablate.mjs 100 0                  # 逐项关掉新规则，看每一项把难度推高了多少
 ```
 
+任何人都可以提 Pull Request，步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 微信开发者工具导入 `minigame/` 目录即可运行。AppID、广告位、排行榜与提审说明见
 [minigame/README.md](minigame/README.md)。
 
