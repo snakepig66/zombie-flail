@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs';
 
 const pwCandidates = [
   process.env.PLAYWRIGHT_CORE,
-  process.env.APPDATA ? process.env.APPDATA.replace(/\/g, '/') + '/npm/node_modules/zcode-app-cli/node_modules/playwright-core/index.mjs' : '',
+  process.env.APPDATA ? process.env.APPDATA.replace(/\\/g, '/') + '/npm/node_modules/zcode-app-cli/node_modules/playwright-core/index.mjs' : '',
   'playwright-core',
 ].filter(Boolean);
 let chromium;
