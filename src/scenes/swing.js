@@ -51,6 +51,9 @@ export class SwingScene {
     // 装备的链锤决定锤头用哪张皮肤；每日挑战和好友挑战不用链锤，一律用最初的那把
     this.ball = this.mode === 'normal' ? d.ball : 'amber';
     this.touch = null;       // 手指按住时的位置；没按住时为 null
+    // 操作方式：摇杆（按住处出现摇杆，手指不挡画面）或直接按住（手指在哪，脑子就在哪）
+    this.control = d.settings.control === 'direct' ? 'direct' : 'stick';
+    this.stick = null;       // 摇杆：底座中心（屏幕坐标）、推杆偏移（屏幕像素）、按住多久
     this.guide = d.tutorialDone ? 2 : 1;
     this.finger = !d.tutorialDone;   // 第一次玩：画一只手指示范「按住画圈」，打爆 3 颗后淡出
     const s = app.w / 375;
@@ -63,6 +66,8 @@ export class SwingScene {
       talents: this.mode === 'normal' ? d.talents : {},
       mods: this.mode === 'normal' ? app.meta.ballMods() : (p.mods || {}),
     });
+    // 摇杆的半径与行走速度按屏幕宽度换算（数值表里按 375 宽的手机给）
+    this.game.walkScale = s;
     this.game.events.length = 0;
   }
 
@@ -70,7 +75,15 @@ export class SwingScene {
 
   // 网页版里窗口大小会变（手机地址栏收起、浏览器窗口缩放）：告诉规则层屏幕现在多大
   onResize(w, h) {
-    if (this.game) this.game.resize({ left: 0, right: w, top: 0, bottom: h });
+    if (this.game) { this.game.resize({ left: 0, right: w, top: 0, bottom: h }); this.game.walkScale = w / 375; }
+  }
+
+  // 摇杆推满的距离（屏幕像素）
+  stickRadius() { return SWING.stickRadius * this.app.w / 375; }
+
+  // 把摇杆的推杆偏移交给规则层：推多远，脑子就在握住时的位置上挪多远；一直朝一个方向推，脑子会沿着走
+  drive() {
+    this.game.setStick(this.stick.dx, this.stick.dy);
   }
 
   // 状态栏、提示文字这些贴在屏幕上的东西，按这个矩形排：对局里场地是世界坐标，这一段仍然是屏幕坐标
@@ -99,10 +112,14 @@ export class SwingScene {
     if (this.slowmo > 0) { this.slowmo -= dt; gdt = dt * 0.35; }
     // 按住时支点跟着手指走。每帧都重新设置，手指不动时支点也知道该停在哪。
     // 升级界面打开时战场暂停，手指不再发力
-    if (this.touch && g.state === 'aim') g.setPointer(this.touch.x, this.touch.y);
+    if (this.touch && g.state === 'aim') {
+      if (this.stick) this.drive();
+      else g.setPointer(this.touch.x, this.touch.y);
+    }
+    if (this.stick) this.stick.t += dt;
     g.update(gdt);
     // 击杀触发了升级：链锤松开手，等玩家选完再继续
-    if (g.state === 'levelup' && this.touch) { this.touch = null; this.press = null; g.release(); }
+    if (g.state === 'levelup' && this.touch) { this.touch = null; this.press = null; this.stick = null; g.release(); }
     // 从升级或僵尸王选择回到战斗、而手指没有按着：提醒玩家重新按住（最多提示 4 秒）
     const choosing = g.state === 'levelup' || g.state === 'bossChoice';
     if (this.wasChoosing && !choosing && !this.touch) this.resumeHint = 4;
@@ -408,7 +425,14 @@ export class SwingScene {
     if (inside(pause, x, y)) { this.press = 'pause'; return; }
     // 其余任何位置：按住就是握住支点
     this.touch = { x, y };
-    g.setPointer(x, y);
+    if (this.control === 'stick') {
+      // 摇杆的底座出现在手指按下的位置；按下的瞬间先记下位置，update 里再把偏移交给规则层
+      this.stick = { x, y, dx: 0, dy: 0, t: 0 };
+      g.setStick(0, 0);
+    } else {
+      this.stick = null;
+      g.setPointer(x, y);
+    }
     if (this.guide === 1) this.guide = 2;
   }
 
@@ -427,6 +451,15 @@ export class SwingScene {
     // 只有按住时移动才算拖动支点
     if (!this.touch) return;
     this.touch.x = x; this.touch.y = y;
+    if (this.stick) {
+      const st = this.stick;
+      // 推杆夹在底座的圆里
+      const R = this.stickRadius();
+      let dx = x - st.x, dy = y - st.y;
+      const len = Math.hypot(dx, dy);
+      if (len > R) { dx *= R / len; dy *= R / len; }
+      st.dx = dx; st.dy = dy;
+    }
   }
 
   onRelease(x, y) {
@@ -436,6 +469,7 @@ export class SwingScene {
     this.press = null;
     this.drag = null;
     this.touch = null;
+    this.stick = null;
     g.release();
 
     if (this.overlay) {
@@ -473,7 +507,7 @@ export class SwingScene {
 }
 
 // ---- 绘制 ----
-import { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast } from './swingDraw.js';
+import { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast, drawStick } from './swingDraw.js';
 import { drawChoices, drawBossChoice, drawPause, drawResult, drawRevive } from './playOverlays.js';
 
 SwingScene.prototype.draw = function (ctx) {
@@ -486,6 +520,8 @@ SwingScene.prototype.draw = function (ctx) {
     drawFingerHint(ctx, this);
     drawClearBanner(ctx, this);
     drawResumeHint(ctx, this);
+    // 摇杆画在最上面一层：它在手指底下，但不该被提示文字盖住
+    drawStick(ctx, this);
   }
   if (g.state === 'levelup') drawChoices(ctx, this);
   else if (g.state === 'bossChoice') drawBossChoice(ctx, this);

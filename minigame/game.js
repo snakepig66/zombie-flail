@@ -776,7 +776,8 @@ function defaultSave() {
     // 统计，供成就系统使用
     stats: { crits: 0, bounces: 0, bosses: 0, revives: 0, maxCombo: 0, wavesCleared: 0, coinsEarned: 0, pickups: 0, ballsFired: 0, damageDealt: 0, runsWon: 0, tripleSame: 0, shells: 0 },
     // 设置
-    settings: { music: true, sfx: true, vibrate: true, quality: 'high' },
+    // control：操作方式，'stick' 摇杆（默认）或 'direct' 直接按住
+    settings: { music: true, sfx: true, vibrate: true, quality: 'high', control: 'stick' },
     // 新手引导
     tutorialDone: false,
     tiltLearned: false,     // 玩家是否已经用过晃台，用过之后就不再提示
@@ -791,6 +792,8 @@ function migrate(raw) {
   if (!raw || typeof raw !== 'object') return base;
   const out = Object.assign({}, base, raw);
   out.settings = Object.assign({}, base.settings, raw.settings || {});
+  // 操作方式只认摇杆和直接按住两种：老存档没有这个字段、或者写进了别的值，一律按默认的摇杆
+  if (out.settings.control !== 'stick' && out.settings.control !== 'direct') out.settings.control = base.settings.control;
   out.stats = Object.assign({}, base.stats, raw.stats || {});
   out.talents = Object.assign({}, raw.talents || {});
   // 弹珠的 id 以弹珠表为准：无效的条目一律丢弃，保证至少拥有初始弹珠
@@ -1079,6 +1082,15 @@ const SWING = {
   pivotDamp: 0.82,      // 支点的阻尼（每帧保留的速度比例）
   pivotMaxSpeed: 900,   // 支点追手指的最高速度：手指甩得比它快，链锤才会被甩出去
   handPower: 9,         // 手指拖拽力直接作用在链锤上的强度
+  // ---- 摇杆操作 ----
+  // 推杆的偏移按「手指直接按住时同样的换算」传给脑子（见 swing.js 的 stickGain），所以在摇杆上转圈
+  // 就是原地抡锤，手感和直接按住一样。同时脑子会沿着推的方向持续行走：推得越远走得越快，松手即停。
+  stickRadius: 60,      // 摇杆推到头的距离（屏幕像素，按 375 宽的手机换算）
+  stickWalk: 280,       // 推满时脑子的行走速度（世界像素/秒，按 375 宽换算）
+  stickDead: 0.2,       // 推杆没有超过这个比例（0~1）时不行走，只是原地抡锤
+  stickDrift: 34,       // 推杆朝向的平均值超过这个百分比（0~100）才算在往一边走。
+                        // 真人转圈时推杆离中心的距离并不固定，半径 54 像素的圈里离中心 40 以内的时候占大半，
+                        // 但朝向一直在变，平均下来只有两三成：所以转圈只是原地抡，不会漂走
   chainBounce: 0.35,    // 链子绷直时保留的弹性
   guardRadius: 30,      // 脑子周围的保护圈：僵尸闯进来就算被击中
   openGrace: 4,          // 开局保护（秒）：这段时间僵尸碰到脑子不扣生命
@@ -3829,6 +3841,12 @@ class Swing {
     const py0 = this.world ? 0 : this.field.bottom - SWING.chainLen - 40;
     this.target = { x: px0, y: py0 };
     this.pivot = { x: px0, y: py0, vx: 0, vy: 0 };
+    // 摇杆操作：stick 是推杆的偏移（-1~1 的两个分量，推满为 1），anchor 是握住时脑子所在的位置。
+    // 摇杆推多远，脑子就在 anchor 上挪多远；同时 anchor 沿推的方向持续行走。
+    this.stick = null;
+    this.stickAnchor = { x: px0, y: py0 };
+    this.stickMean = { x: 0, y: 0 };
+    this.walkScale = 1;                  // 行走速度按屏幕宽度换算（375 宽的手机为 1）；场景里设置
     // 链锤：被链子拴住的重锤
     // 链锤自然垂在支点下方：这是甩链锤的起手姿势，也是稳定平衡点
     this.core = { x: this.pivot.x, y: this.pivot.y + SWING.chainLen, vx: 0, vy: 0 };
@@ -3899,7 +3917,34 @@ class Swing {
   }
   // 手指在屏幕上的位置（相对视野左上角）：有镜头时先换算成世界坐标
   setPointer(sx, sy) { this.setPivot(this.view.left + sx, this.view.top + sy); }
-  release() { this.holding = false; }
+  release() { this.holding = false; this.stick = null; }
+
+  // 摇杆：dx、dy 是推杆相对底座的偏移（屏幕像素，推满时长度等于 stickRadius × walkScale）。
+  // 按下的那一刻，脑子停在哪里，摇杆的「中心」就在哪里：之后推杆就是相对这个中心挪动脑子。
+  setStick(dx, dy) {
+    if (!this.holding || !this.stick) {
+      this.stickAnchor.x = this.target.x; this.stickAnchor.y = this.target.y;
+      this.stickMean.x = 0; this.stickMean.y = 0;      // 推杆朝向的滑动平均：它指向哪边，脑子就往哪边走
+      this.stick = { x: 0, y: 0 };
+    }
+    this.holding = true;
+    const r = SWING.stickRadius * this.walkScale || 1;
+    let x = dx / r, y = dy / r;
+    const len = Math.hypot(x, y);
+    if (len > 1) { x /= len; y /= len; }
+    this.stick.x = x; this.stick.y = y;
+    this.placeStick();
+  }
+  // 推杆偏移 1 个屏幕像素，脑子在世界里要挪多少像素。
+  // 直接按住时，手指在屏幕上挪 1 像素，镜头追上之后脑子正好停在手指下面：脑子在世界里挪的是 1 / (1 − 镜头跟随比例)。
+  // 摇杆用同样的换算，两种操作的手感才一样。没有镜头（矩形场地）时就是 1:1。
+  get stickGain() { return SWING.stickRadius * this.walkScale / (this.world ? 1 - this.world.k : 1); }
+  // 脑子要去的位置 = 行走基准 + 推杆偏移
+  placeStick() {
+    const k = this.stickGain, st = this.stick, a = this.stickAnchor;
+    this.target.x = a.x + st.x * k; this.target.y = a.y + st.y * k;
+    this.clampPoint(this.target, this.world ? SWING.guardRadius : 0);
+  }
 
   // ---- 场地 ----
   // 世界场地在角度 a 处的半径：椭圆，再叠两瓣起伏，边界就不是规整的圆或方框
@@ -4363,6 +4408,30 @@ class Swing {
   }
 
   updatePivot(dt) {
+    // 摇杆：推杆超过死区时，脑子的「行走基准」沿推的方向持续前进，推得越远走得越快。
+    // 走路的是基准而不是手指目标点：手指目标点始终相对基准，所以边走边抡不会越抡越偏。
+    if (this.holding && this.stick) {
+      const sx = this.stick.x, sy = this.stick.y;
+      const len = Math.hypot(sx, sy);
+      if (len > SWING.stickDead) {
+        const k = Math.min(1, (len - SWING.stickDead) / (1 - SWING.stickDead)) / len;
+        const a = this.stickAnchor;
+        // 推杆朝向推出去的平均方向走：一直往一边推，平均方向就是那一边，脑子持续前进；
+        // 在摇杆上转圈时推杆朝向一直在变，平均方向远小于推杆本身，脑子只在原地绕一个小圈。
+        // 这个平均方向是缓变的（约 0.25 秒），所以从「转圈」变成「往一边推」很快，从「往一边推」变回「转圈」会先滑行一小段。
+        const m = this.stickMean;
+        const ease = 1 - Math.exp(-dt / 0.25);
+        m.x += (sx - m.x) * ease; m.y += (sy - m.y) * ease;
+        // 平均方向超过 stickDrift 的一半才算在走：纯转圈时平均方向只有推杆的 2~3 成，达不到
+        const ml = Math.hypot(m.x, m.y);
+        if (ml > SWING.stickDrift / 100) {
+          const step = SWING.stickWalk * this.walkScale * dt * Math.min(1, (ml - SWING.stickDrift / 100) / (1 - SWING.stickDrift / 100));
+          a.x += m.x / ml * step; a.y += m.y / ml * step;
+          this.clampPoint(a, this.world ? SWING.guardRadius : 0);
+          this.placeStick();
+        }
+      }
+    }
     // 支点像被一根硬弹簧拉着追手指：加速度正比于差距，再用阻尼收敛。
     // 这样手指突然一甩，支点会先冲过头再弹回来，把动量传给链锤。
     const p = this.pivot, t = this.target;
@@ -6171,6 +6240,45 @@ function drawClearBanner(ctx, scene) {
   ctx.restore();
 }
 
+// 摇杆：底座在手指按下的位置，推杆跟着手指走（夹在底座的圆里）。半透明，画在手指下面，不挡战场
+function drawStick(ctx, scene) {
+  const st = scene.stick;
+  if (!st || scene.overlay) return;
+  const s = scene.app.w / 375;
+  const R = SWING.stickRadius * s;
+  const kx = st.x + st.dx, ky = st.y + st.dy;
+  const grow = Math.min(1, 0.6 + num(st.t, 0) * 5);     // 刚按下时从 60% 弹到 100%
+  ctx.save();
+  ctx.globalAlpha = 0.9 * grow;
+  // 底座：深色圆盘加一圈黄铜边
+  ctx.fillStyle = 'rgba(12,10,26,0.42)';
+  ctx.beginPath(); ctx.arc(st.x, st.y, R, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(243,207,109,0.75)';
+  ctx.lineWidth = 2.5 * s;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,243,214,0.16)';
+  ctx.lineWidth = 1.5 * s;
+  ctx.beginPath(); ctx.arc(st.x, st.y, R * 0.45, 0, Math.PI * 2); ctx.stroke();
+  // 推杆到头：描一道高亮的弧，提示「再往外推也不会更远了」
+  const len = Math.hypot(st.dx, st.dy);
+  if (len > R * 0.92) {
+    const a = Math.atan2(st.dy, st.dx);
+    ctx.strokeStyle = 'rgba(255,243,214,0.7)';
+    ctx.lineWidth = 4 * s;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(st.x, st.y, R, a - 0.5, a + 0.5); ctx.stroke();
+  }
+  // 推杆
+  ctx.fillStyle = 'rgba(243,207,109,0.9)';
+  ctx.beginPath(); ctx.arc(kx, ky, 21 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(60,36,6,0.85)';
+  ctx.lineWidth = 2.5 * s;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,250,232,0.75)';
+  ctx.beginPath(); ctx.arc(kx - 5 * s, ky - 6 * s, 6 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
 // 新手引导：告诉玩家怎么甩
 function drawSwingGuide(ctx, scene) {
   const app = scene.app;
@@ -6184,23 +6292,30 @@ function drawSwingGuide(ctx, scene) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = C.brassLight;
   ctx.font = font(17 * s, 900);
-  ctx.fillText('按住屏幕画圈，把链锤抡起来', app.w / 2, by + 30 * s);
+  const stick = scene.control === 'stick';
+  ctx.fillText(stick ? '按住屏幕，推摇杆抡起链锤' : '按住屏幕画圈，把链锤抡起来', app.w / 2, by + 30 * s);
   ctx.fillStyle = C.cream;
   ctx.font = font(13 * s, 400);
-  ctx.fillText('甩得越快越痛。别让僵尸碰到中间的脑子', app.w / 2, by + 58 * s);
+  ctx.fillText(stick ? '转圈是原地抡，一直往一边推会带着脑子走' : '甩得越快越痛。别让僵尸碰到中间的脑子', app.w / 2, by + 58 * s);
   ctx.fillStyle = C.creamDim;
   ctx.font = font(12 * s, 400);
-  ctx.fillText('一只被打爆会炸飞旁边的，连得越多金币越多', app.w / 2, by + 79 * s);
+  ctx.fillText(stick ? '甩得越快越痛，别让僵尸碰到脑子' : '一只被打爆会炸飞旁边的，连得越多金币越多', app.w / 2, by + 79 * s);
 }
 
-// 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出
+// 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出。
+// 摇杆操作时画在屏幕下方（拇指常放的位置），示意「按在这里转圈」；真的按下去之后摇杆自己出现，这个示意就不画了
 function drawFingerHint(ctx, scene) {
   const g = scene.game;
   if (!scene.finger || scene.overlay || g.state !== 'aim') return;
   const fade = Math.max(0, 1 - g.stats.kills / 3);
   if (fade <= 0) return;
-  const s = scene.app.w / 375;
-  const cx = g.pivot.x - (g.world ? g.view.left : 0), cy = g.pivot.y - (g.world ? g.view.top : 0), r = 54 * s;
+  const app = scene.app;
+  const s = app.w / 375;
+  const stick = scene.control === 'stick';
+  if (stick && scene.stick) return;
+  const cx = stick ? app.w / 2 : g.pivot.x - (g.world ? g.view.left : 0);
+  const cy = stick ? app.h - app.safeBottom - 150 * s : g.pivot.y - (g.world ? g.view.top : 0);
+  const r = (stick ? SWING.stickRadius : 54) * s;
   const a = num(scene.t, 0) * 3.4;
   ctx.save();
   ctx.globalAlpha = fade;
@@ -6254,6 +6369,7 @@ exports.drawSwing = drawSwing;
 exports.drawCombo = drawCombo;
 exports.drawResumeHint = drawResumeHint;
 exports.drawClearBanner = drawClearBanner;
+exports.drawStick = drawStick;
 exports.drawSwingGuide = drawSwingGuide;
 exports.drawFingerHint = drawFingerHint;
 exports.drawPlayToast = drawPlayToast;
@@ -6508,6 +6624,9 @@ class SwingScene {
     // 装备的链锤决定锤头用哪张皮肤；每日挑战和好友挑战不用链锤，一律用最初的那把
     this.ball = this.mode === 'normal' ? d.ball : 'amber';
     this.touch = null;       // 手指按住时的位置；没按住时为 null
+    // 操作方式：摇杆（按住处出现摇杆，手指不挡画面）或直接按住（手指在哪，脑子就在哪）
+    this.control = d.settings.control === 'direct' ? 'direct' : 'stick';
+    this.stick = null;       // 摇杆：底座中心（屏幕坐标）、推杆偏移（屏幕像素）、按住多久
     this.guide = d.tutorialDone ? 2 : 1;
     this.finger = !d.tutorialDone;   // 第一次玩：画一只手指示范「按住画圈」，打爆 3 颗后淡出
     const s = app.w / 375;
@@ -6520,6 +6639,8 @@ class SwingScene {
       talents: this.mode === 'normal' ? d.talents : {},
       mods: this.mode === 'normal' ? app.meta.ballMods() : (p.mods || {}),
     });
+    // 摇杆的半径与行走速度按屏幕宽度换算（数值表里按 375 宽的手机给）
+    this.game.walkScale = s;
     this.game.events.length = 0;
   }
 
@@ -6527,7 +6648,15 @@ class SwingScene {
 
   // 网页版里窗口大小会变（手机地址栏收起、浏览器窗口缩放）：告诉规则层屏幕现在多大
   onResize(w, h) {
-    if (this.game) this.game.resize({ left: 0, right: w, top: 0, bottom: h });
+    if (this.game) { this.game.resize({ left: 0, right: w, top: 0, bottom: h }); this.game.walkScale = w / 375; }
+  }
+
+  // 摇杆推满的距离（屏幕像素）
+  stickRadius() { return SWING.stickRadius * this.app.w / 375; }
+
+  // 把摇杆的推杆偏移交给规则层：推多远，脑子就在握住时的位置上挪多远；一直朝一个方向推，脑子会沿着走
+  drive() {
+    this.game.setStick(this.stick.dx, this.stick.dy);
   }
 
   // 状态栏、提示文字这些贴在屏幕上的东西，按这个矩形排：对局里场地是世界坐标，这一段仍然是屏幕坐标
@@ -6556,10 +6685,14 @@ class SwingScene {
     if (this.slowmo > 0) { this.slowmo -= dt; gdt = dt * 0.35; }
     // 按住时支点跟着手指走。每帧都重新设置，手指不动时支点也知道该停在哪。
     // 升级界面打开时战场暂停，手指不再发力
-    if (this.touch && g.state === 'aim') g.setPointer(this.touch.x, this.touch.y);
+    if (this.touch && g.state === 'aim') {
+      if (this.stick) this.drive();
+      else g.setPointer(this.touch.x, this.touch.y);
+    }
+    if (this.stick) this.stick.t += dt;
     g.update(gdt);
     // 击杀触发了升级：链锤松开手，等玩家选完再继续
-    if (g.state === 'levelup' && this.touch) { this.touch = null; this.press = null; g.release(); }
+    if (g.state === 'levelup' && this.touch) { this.touch = null; this.press = null; this.stick = null; g.release(); }
     // 从升级或僵尸王选择回到战斗、而手指没有按着：提醒玩家重新按住（最多提示 4 秒）
     const choosing = g.state === 'levelup' || g.state === 'bossChoice';
     if (this.wasChoosing && !choosing && !this.touch) this.resumeHint = 4;
@@ -6865,7 +6998,14 @@ class SwingScene {
     if (inside(pause, x, y)) { this.press = 'pause'; return; }
     // 其余任何位置：按住就是握住支点
     this.touch = { x, y };
-    g.setPointer(x, y);
+    if (this.control === 'stick') {
+      // 摇杆的底座出现在手指按下的位置；按下的瞬间先记下位置，update 里再把偏移交给规则层
+      this.stick = { x, y, dx: 0, dy: 0, t: 0 };
+      g.setStick(0, 0);
+    } else {
+      this.stick = null;
+      g.setPointer(x, y);
+    }
     if (this.guide === 1) this.guide = 2;
   }
 
@@ -6884,6 +7024,15 @@ class SwingScene {
     // 只有按住时移动才算拖动支点
     if (!this.touch) return;
     this.touch.x = x; this.touch.y = y;
+    if (this.stick) {
+      const st = this.stick;
+      // 推杆夹在底座的圆里
+      const R = this.stickRadius();
+      let dx = x - st.x, dy = y - st.y;
+      const len = Math.hypot(dx, dy);
+      if (len > R) { dx *= R / len; dy *= R / len; }
+      st.dx = dx; st.dy = dy;
+    }
   }
 
   onRelease(x, y) {
@@ -6893,6 +7042,7 @@ class SwingScene {
     this.press = null;
     this.drag = null;
     this.touch = null;
+    this.stick = null;
     g.release();
 
     if (this.overlay) {
@@ -6930,7 +7080,7 @@ class SwingScene {
 }
 
 // ---- 绘制 ----
-const { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast } = __require(25);
+const { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast, drawStick } = __require(25);
 const { drawChoices, drawBossChoice, drawPause, drawResult, drawRevive } = __require(29);
 
 SwingScene.prototype.draw = function (ctx) {
@@ -6943,6 +7093,8 @@ SwingScene.prototype.draw = function (ctx) {
     drawFingerHint(ctx, this);
     drawClearBanner(ctx, this);
     drawResumeHint(ctx, this);
+    // 摇杆画在最上面一层：它在手指底下，但不该被提示文字盖住
+    drawStick(ctx, this);
   }
   if (g.state === 'levelup') drawChoices(ctx, this);
   else if (g.state === 'bossChoice') drawBossChoice(ctx, this);
@@ -8396,11 +8548,22 @@ exports.Checkin = Checkin;
 
 // ---- src/scenes/settings.js ----
 __modules[36] = function(exports) {
-// 设置页：音乐、音效、震动的开关，以及重新开始（清空存档）。
+// 设置页：音乐、音效、震动的开关，操作方式的两段式选择，以及重新开始（清空存档）。
 
 const { C, font, scaleOf } = __require(16);
-const { woodPanel, brassButton, woodButton, roundRect } = __require(19);
+const { woodPanel, brassButton, woodButton, roundRect, fitText } = __require(19);
 const { PageFrame, showToast, updateToast, drawToast } = __require(31);
+
+// 前三行是开关，第四行是操作方式
+const TOGGLES = ['music', 'sfx', 'vibrate'];
+const ROW_KEYS = ['music', 'sfx', 'vibrate', 'control'];
+// 操作方式的两段。w 是 375 宽基准下各自的宽度，实际宽度再乘以缩放系数
+const SEGMENTS = [
+  { key: 'stick', label: '摇杆', w: 58 },
+  { key: 'direct', label: '直接按住', w: 84 },
+];
+const CONTROL_TITLE = '操作方式';
+const CONTROL_NOTE = '摇杆：手指不挡画面；直接按住：手指在哪，脑子就在哪';
 
 class Settings {
   constructor() {
@@ -8411,17 +8574,32 @@ class Settings {
 
   enter() { this.press = null; this.toast = null; this.confirming = false; }
 
-  // 开关行的位置
+  // 四行的位置：前三行开关的位置和大小与原来一模一样；第四行「操作方式」高一行（84 而不是 72），
+  // 因为说明文字要占满整行宽度，两段式选择只能放在标题那一行的右侧
   rows(app) {
     const b = this.frame.body(app);
     const s = scaleOf(app.w);
-    return ['music', 'sfx', 'vibrate'].map((key, i) => ({ key, x: b.x, y: b.y + i * 84 * s, w: b.w, h: 72 * s }));
+    return ROW_KEYS.map((key, i) => ({ key, x: b.x, y: b.y + i * 84 * s, w: b.w, h: (key === 'control' ? 84 : 72) * s }));
   }
 
+  // 「操作方式」那一行里两段的位置：右对齐，离右边缘和开关一样是 18
+  segments(app) {
+    const r = this.rows(app)[TOGGLES.length];
+    const s = scaleOf(app.w);
+    const total = SEGMENTS.reduce((n, g) => n + g.w, 0) * s;
+    let x = r.x + r.w - 18 * s - total;
+    return SEGMENTS.map(g => {
+      const seg = { key: g.key, label: g.label, x, y: r.y + 9 * s, w: g.w * s, h: 34 * s };
+      x += g.w * s;
+      return seg;
+    });
+  }
+
+  // 「重新开始」按钮：排在第四行下面，比原来整体下移一行
   resetBtn(app) {
     const b = this.frame.body(app);
     const s = scaleOf(app.w);
-    return { x: b.x + 20 * s, y: b.y + 3 * 84 * s + 30 * s, w: b.w - 40 * s, h: 50 * s };
+    return { x: b.x + 20 * s, y: b.y + ROW_KEYS.length * 84 * s + 30 * s, w: b.w - 40 * s, h: 50 * s };
   }
 
   update(dt) { updateToast(this, dt); }
@@ -8431,7 +8609,9 @@ class Settings {
     if (this.frame.onDown(app, x, y)) { this.press = 'back'; return; }
     this.press = null;
     const hit = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-    for (const r of this.rows(app)) if (hit(r)) { this.press = r.key; return; }
+    // 先认两段式选择：点的是哪一段就记哪一段
+    for (const g of this.segments(app)) if (hit(g)) { this.press = 'seg:' + g.key; return; }
+    for (const r of this.rows(app)) if (hit(r)) { this.press = r.key === 'control' ? null : r.key; return; }
     if (hit(this.resetBtn(app))) this.press = 'reset';
   }
 
@@ -8446,19 +8626,25 @@ class Settings {
     if (!p || this.frame.moved) return;
     const hit = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
     const st = app.save.data.settings;
-    if (p === 'music' && hit(this.rows(app)[0])) {
+    const rows = this.rows(app);
+    const seg = p.indexOf('seg:') === 0 ? this.segments(app).find(g => g.key === p.slice(4)) : null;
+    if (p === 'music' && hit(rows[0])) {
       st.music = !st.music;
       app.music.setEnabled(st.music);
       app.sound.uiTap();
-    } else if (p === 'sfx' && hit(this.rows(app)[1])) {
+    } else if (p === 'sfx' && hit(rows[1])) {
       st.sfx = !st.sfx;
       app.sound.enabled = true;
       app.sound.uiTap();
       app.sound.enabled = st.sfx;
-    } else if (p === 'vibrate' && hit(this.rows(app)[2])) {
+    } else if (p === 'vibrate' && hit(rows[2])) {
       st.vibrate = !st.vibrate;
       app.sound.uiTap();
       app.vibrate('medium');
+    } else if (seg && hit(seg)) {
+      // 操作方式：点哪一段就设成哪个值
+      st.control = seg.key;
+      app.sound.uiTap();
     } else if (p === 'reset' && hit(this.resetBtn(app))) {
       if (this.confirming) {
         app.save.reset();
@@ -8484,7 +8670,9 @@ class Settings {
     const st = app.save.data.settings;
     const labels = { music: '背景音乐', sfx: '游戏音效', vibrate: '震动反馈' };
     const notes = { music: '界面和对局各有不同的曲子', sfx: '链锤命中、暴击和升级的声音', vibrate: '暴击、升级和打倒僵尸王时震动' };
-    for (const r of this.rows(app)) this.row(ctx, r, labels[r.key], notes[r.key], st[r.key], s);
+    const rows = this.rows(app);
+    for (const r of rows.slice(0, TOGGLES.length)) this.row(ctx, r, labels[r.key], notes[r.key], st[r.key], s);
+    this.controlRow(ctx, rows[TOGGLES.length], st.control, s);
     // 清空存档
     const rb = this.resetBtn(app);
     ctx.textAlign = 'center';
@@ -8544,6 +8732,40 @@ class Settings {
     ctx.strokeStyle = on ? '#8a5c12' : '#2a3370';
     ctx.lineWidth = 1.5;
     ctx.stroke();
+  }
+
+  // 「操作方式」行：左边标题加一行说明，右边是两段式选择。
+  // 选中的那段是黄铜色，没选中的那段是深蓝色，按住时往下压一点
+  controlRow(ctx, r, value, s) {
+    woodPanel(ctx, r.x, r.y, r.w, r.h, { radius: 14, shadow: false });
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = C.cream;
+    ctx.font = font(17 * s, 800);
+    ctx.fillText(CONTROL_TITLE, r.x + 20 * s, r.y + 26 * s);
+    // 说明文字占满整行宽度（两段式选择只占右上方），太宽时自动缩小字号
+    ctx.fillStyle = C.creamDim;
+    ctx.font = font(fitText(ctx, CONTROL_NOTE, r.w - 40 * s, 12, 400, s), 400, s);
+    ctx.fillText(CONTROL_NOTE, r.x + 20 * s, r.y + 58 * s);
+    const segs = this.segments(this.app);
+    for (const g of segs) {
+      const on = value === g.key;
+      const pressed = this.press === 'seg:' + g.key;
+      const oy = pressed ? 2 * s : 0;
+      const bg = ctx.createLinearGradient(0, g.y + oy, 0, g.y + oy + g.h);
+      if (on) { bg.addColorStop(0, '#f3cf6d'); bg.addColorStop(1, '#b07a1c'); }
+      else { bg.addColorStop(0, '#2a3370'); bg.addColorStop(1, '#141a44'); }
+      ctx.fillStyle = bg;
+      roundRect(ctx, g.x, g.y + oy, g.w, g.h, 10 * s); ctx.fill();
+      ctx.strokeStyle = on ? C.brassLight : 'rgba(120,128,190,0.5)';
+      ctx.lineWidth = on ? 2 : 1.5;
+      roundRect(ctx, g.x, g.y + oy, g.w, g.h, 10 * s); ctx.stroke();
+      ctx.fillStyle = on ? C.ink : C.cream;
+      ctx.font = font(fitText(ctx, g.label, g.w - 8 * s, 13, 800, s), 800, s);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(g.label, g.x + g.w / 2, g.y + oy + g.h / 2 + 1);
+    }
   }
 }
 

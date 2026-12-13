@@ -138,12 +138,15 @@ function launch(o) {
     touch.end({ changedTouches: [{ clientX: x, clientY: y }] });
     step(3);
   };
-  // 用真实的触摸按住屏幕，模拟手指画圈抡链锤。
+  // 用真实的触摸按住屏幕抡链锤。默认是摇杆：按在屏幕下方，在按住处转圈。
   // 返回抡的过程中链锤达到过的最高速度：瞬时速度在几百到一千多之间来回晃，只看松手那一刻偶尔会偏低
   const whirl = frames => {
     const g = app.current.game;
-    const cx = (g.field.left + g.field.right) / 2, cy = g.field.top + (g.field.bottom - g.field.top) * 0.52;
-    const x0 = (g.field.left + g.field.right) / 2, y0 = g.field.bottom + 60;
+    const stick = app.current.control !== 'direct';
+    // 摇杆：按在屏幕下方 70% 的高度；直接按住：按在场地中央（手指在哪，脑子就在哪）
+    const cx = (g.field.left + g.field.right) / 2;
+    const cy = stick ? g.field.top + (g.field.bottom - g.field.top) * 0.7 : g.field.top + (g.field.bottom - g.field.top) * 0.52;
+    const x0 = stick ? cx : (g.field.left + g.field.right) / 2, y0 = stick ? cy : g.field.bottom + 60;
     let peak = 0;
     touch.start({ touches: [{ clientX: x0, clientY: y0 }] });
     for (let i = 0; i < frames; i++) {
@@ -152,19 +155,18 @@ function launch(o) {
       app.step(1 / 60);
       peak = Math.max(peak, g.coreSpeed);
     }
-    touch.end({ changedTouches: [{ clientX: cx, clientY: cy }] });
+    touch.end({ touches: [], changedTouches: [{ clientX: cx, clientY: cy }] });
     app.step(3);
     return peak;
   };
-  // 自动玩到一局结束：朝怪物最多的列发射，遇到选择就取第一项
+  // 自动玩到一局结束：按住屏幕抡链锤（由真实的触摸事件驱动），遇到选择就按偏好挑
   const playToEnd = () => {
     const b = app.current.game;
-    // 按住屏幕抡链锤：手指画圈，由真实的触摸事件驱动
-    const g = b;
-    const cx = (g.field.left + g.field.right) / 2, cy = g.field.top + (g.field.bottom - g.field.top) * 0.52;
+    const stick = app.current.control !== 'direct';
+    const cx = (b.field.left + b.field.right) / 2;
+    const cy = b.field.top + (b.field.bottom - b.field.top) * (stick ? 0.7 : 0.52);
     // 每一步都看场景里手指的真实状态：升级界面不是弹层，但它会让场景松开手指，
     // 所以选完强化、回到战斗时要像真人一样重新按下
-    touch.start({ touches: [{ clientX: cx, clientY: cy }] });
     for (let guard = 0; b.state !== 'over' && guard < 60 * 60 * 20; guard++) {
       if (app.current.overlay) {
         if (app.current.touch) touch.end({ changedTouches: [{ clientX: cx, clientY: cy }] });
@@ -211,7 +213,7 @@ test('打包产物：用触摸事件开始对局并抡起链锤，玩完整局�
   const speed = g.whirl(150);
   assert.ok(speed > 500, '按住画圈后链锤应当被抡起来，实际最高速度 ' + Math.round(speed));
   // 僵尸从场外走进来要几秒钟。一直按着画圈，直到有僵尸被打到链锤够得着的范围
-  const cx = (b.field.left + b.field.right) / 2, cy = b.field.top + (b.field.bottom - b.field.top) * 0.52;
+  const cx = (b.field.left + b.field.right) / 2, cy = b.field.top + (b.field.bottom - b.field.top) * (app.current.control === 'direct' ? 0.52 : 0.7);
   g.touch.start({ touches: [{ clientX: cx, clientY: cy }] });
   for (let i = 0; i < 60 * 12 && b.stats.bounces === 0; i++) {
     const t = i * 0.34;
@@ -423,6 +425,72 @@ test('打包产物：有贴图时各种僵尸、链锤、脑子都按贴图绘�
   for (let i = 0; i < 20; i++) app.step(1 / 60);
 });
 
+test('打包产物：默认用摇杆——按住处出现摇杆，推杆抡起链锤，手指不压在脑子上', { timeout: 60000 }, () => {
+  const g = launch();
+  const { app } = g;
+  g.step(10);
+  assert.equal(app.save.data.settings.control, 'stick', '新存档默认用摇杆');
+  const start = app.current.layout().start;
+  g.tap(start.x + start.w / 2, start.y + start.h / 2);
+  assert.equal(app.current.control, 'stick');
+  const b = app.current.game;
+  const cx = (b.field.left + b.field.right) / 2, cy = b.field.top + (b.field.bottom - b.field.top) * 0.7;
+  // 手指按在屏幕下方：摇杆的底座就出现在那里，脑子留在场地中央
+  g.touch.start({ touches: [{ clientX: cx, clientY: cy }] });
+  g.step(2);
+  assert.ok(app.current.stick, '按住之后应当出现摇杆');
+  assert.equal(app.current.stick.x, cx);
+  assert.equal(app.current.stick.y, cy);
+  // 推杆的偏移 1:1 换成脑子的位移：推杆往右 8 像素，脑子在屏幕上就往右 8 像素
+  const ax = b.stickAnchor.x, ay = b.stickAnchor.y;
+  const asx = ax - b.view.left, asy = ay - b.view.top;   // 推杆在正中时脑子在屏幕上的位置
+  g.touch.move({ touches: [{ clientX: cx + 8, clientY: cy }] });
+  for (let i = 0; i < 90; i++) app.step(1 / 60);
+  assert.ok(Math.abs(b.stickAnchor.x - ax) < 1, '推杆在死区里时基准不应当动');
+  // 摇杆底座在手指按下的位置（屏幕下方），脑子留在场地中央；推杆往右 8 像素，脑子跟着往右 8 像素
+  assert.ok(Math.abs(asx - 195) < 4 && Math.abs(asy - 422) < 4, '按住不推时脑子应当留在场地中央，实际在屏幕上 ' + asx.toFixed(0) + ',' + asy.toFixed(0));
+  assert.ok(Math.abs((b.pivot.x - b.view.left) - (asx + 8)) < 4 && Math.abs((b.pivot.y - b.view.top) - asy) < 4,
+    '推杆往右 8 像素，脑子在屏幕上应当从 ' + asx.toFixed(0) + ' 往右到 ' + (asx + 8).toFixed(0) + '，实际在 ' + (b.pivot.x - b.view.left).toFixed(0) + ',' + (b.pivot.y - b.view.top).toFixed(0));
+  // 推杆的偏移在世界里放大了 1 / (1 − 镜头跟随比例) 倍，这样镜头跟上来之后，屏幕上正好是推杆的位置
+  assert.ok(Math.abs(b.target.x - ax - 8 / (1 - b.world.k)) < 8, '脑子在世界里挪的距离应当是 8 / (1 − 镜头跟随比例) = ' + (8 / (1 - b.world.k)).toFixed(0) + '，实际 ' + (b.target.x - ax).toFixed(0));
+  // 在摇杆上转圈 2 秒：基准不漂走，链锤被抡起来
+  for (let i = 0; i < 120; i++) {
+    const t = i * 0.34;
+    g.touch.move({ touches: [{ clientX: cx + Math.cos(t) * 54, clientY: cy + Math.sin(t) * 54 }] });
+    app.step(1 / 60);
+  }
+  assert.ok(Math.hypot(b.stickAnchor.x - ax, b.stickAnchor.y - ay) < 3, '在摇杆上转圈，基准不应当漂走，实际离出发点 ' + Math.hypot(b.stickAnchor.x - ax, b.stickAnchor.y - ay).toFixed(0));
+  assert.ok(b.coreSpeed > 1500, '摇杆转圈应当把链锤抡起来，实际速度 ' + Math.round(b.coreSpeed));
+  // 一直往右推：推杆夹在底座边上，脑子往右走
+  const x0 = b.pivot.x;
+  for (let i = 0; i < 60; i++) {
+    g.touch.move({ touches: [{ clientX: cx + 400, clientY: cy }] });
+    app.step(1 / 60);
+  }
+  const R = app.current.stickRadius();
+  assert.ok(Math.abs(app.current.stick.dx - R) < 0.01 && Math.abs(app.current.stick.dy) < 0.01, '推杆应当夹在底座的圆上');
+  assert.ok(b.stickAnchor.x - ax > 100, '一直往右推一秒，基准应当往右走 100 像素以上，实际走了 ' + (b.stickAnchor.x - ax).toFixed(0));
+  g.touch.end({ changedTouches: [{ clientX: cx + 400, clientY: cy }] });
+  g.step(2);
+  assert.equal(app.current.stick, null, '松手后摇杆消失');
+  assert.equal(b.holding, false);
+});
+
+test('打包产物：操作方式选「直接按住」后，手指在哪，脑子就在哪', { timeout: 60000 }, () => {
+  const g = launch();
+  const { app } = g;
+  g.step(10);
+  app.save.data.settings.control = 'direct';
+  const start = app.current.layout().start;
+  g.tap(start.x + start.w / 2, start.y + start.h / 2);
+  assert.equal(app.current.control, 'direct');
+  const b = app.current.game;
+  g.touch.start({ touches: [{ clientX: 300, clientY: 500 }] });
+  for (let i = 0; i < 90; i++) { g.touch.move({ touches: [{ clientX: 300, clientY: 500 }] }); app.step(1 / 60); }
+  assert.equal(app.current.stick, null, '直接按住时不出现摇杆');
+  assert.ok(Math.abs(b.pivot.x - (b.view.left + 300)) < 3 && Math.abs(b.pivot.y - (b.view.top + 500)) < 3, '脑子应当停在手指下面，实际在 ' + (b.pivot.x - b.view.left).toFixed(0) + ',' + (b.pivot.y - b.view.top).toFixed(0));
+  g.touch.end({ changedTouches: [{ clientX: 300, clientY: 500 }] });
+});
 test('打包产物：每 5 波换一关，关卡的第一波报关卡名', () => {
   const g = launch();
   const { app } = g;

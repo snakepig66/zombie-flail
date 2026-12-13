@@ -857,6 +857,101 @@ test('世界场地：僵尸出现在视野外、离脑子够远，而且不会�
   }
 });
 
+test('摇杆：推多远脑子就挪多远，抡起来的链锤速度和直接按住一样', () => {
+  const R = SWING.stickRadius;
+  const peak = mode => {
+    const g = makeWorld(61);
+    let top = 0;
+    for (let i = 0; i < 600; i++) {
+      const t = i * 0.34;
+      if (mode === 'stick') g.setStick(Math.cos(t) * R * 0.9, Math.sin(t) * R * 0.9);
+      else g.setPointer(195 + Math.cos(t) * 54, 422 + Math.sin(t) * 54);
+      g.update(1 / 60);
+      g.events.length = 0;
+      if (i > 120) top = Math.max(top, g.coreSpeed);
+    }
+    return top;
+  };
+  const direct = peak('direct'), stick = peak('stick');
+  assert.ok(stick > 2500, '摇杆转圈应当把链锤抡到高速，实际 ' + stick.toFixed(0));
+  assert.ok(Math.abs(stick - direct) / direct < 0.25, '两种操作的链锤峰值速度应当接近：直接 ' + direct.toFixed(0) + '，摇杆 ' + stick.toFixed(0));
+  // 推杆按下去的那一刻，脑子停在哪里，摇杆的中心就在哪里：推杆回到正中，脑子回到原处。
+  // 推杆停在死区里（不行走），所以来回挪动不会带着脑子走
+  const g = makeWorld(62);
+  for (let i = 0; i < 30; i++) { g.setStick(R * 0.15, 0); g.update(1 / 60); }
+  assert.ok(g.pivot.x > 10 && g.pivot.x < 30, '推杆推到死区边缘，脑子应当跟着往右挪一截，实际 x=' + g.pivot.x.toFixed(1));
+  for (let i = 0; i < 60; i++) { g.setStick(0, 0); g.update(1 / 60); }
+  assert.ok(Math.hypot(g.pivot.x, g.pivot.y) < 4, '推杆回正后脑子应当回到原处，实际偏离 ' + Math.hypot(g.pivot.x, g.pivot.y).toFixed(1));
+});
+
+test('摇杆：一直往一边推，脑子沿着走；松手就停；推不满时走得更慢；出不了场地', () => {
+  const R = SWING.stickRadius;
+  const walk = (frac, frames) => {
+    const g = makeWorld(63);
+    for (let i = 0; i < frames; i++) { g.setStick(R * frac, 0); g.update(1 / 60); g.events.length = 0; }
+    return g;
+  };
+  // 推杆的偏移直接换成脑子的位移（1 屏幕像素 = 1 / (1 − 镜头跟随比例) 世界像素），所以先量一下这个换算
+  const gain = makeWorld(63).stickGain;
+  // 推满半秒：基准应当往右走了一段（起步有约 0.2 秒的缓入）
+  const a = walk(1, 30);
+  assert.ok(a.stickAnchor.x > 30, '推满半秒基准应当往右走出 30 像素以上，实际 ' + a.stickAnchor.x.toFixed(0));
+  assert.ok(Math.abs(a.pivot.y) < 6, '只往右推时脑子不应当上下跑，实际 y=' + a.pivot.y.toFixed(1));
+  // 松手：不再走
+  const x0 = a.pivot.x;
+  a.release();
+  for (let i = 0; i < 60; i++) { a.update(1 / 60); a.events.length = 0; }
+  assert.ok(Math.abs(a.pivot.x - x0) < 12, '松手后脑子不应当再走，实际从 ' + x0.toFixed(0) + ' 到了 ' + a.pivot.x.toFixed(0));
+  assert.equal(a.holding, false);
+  // 推在死区里：不行走（基准不动），脑子只是被推杆带着挪了一截
+  const inside = walk(0.15, 30);
+  assert.ok(Math.hypot(inside.stickAnchor.x, inside.stickAnchor.y) < 1, '推杆在死区里时基准不应当动，实际挪了 ' + Math.hypot(inside.stickAnchor.x, inside.stickAnchor.y).toFixed(1));
+  assert.ok(Math.abs(inside.pivot.x - 0.15 * gain) < 3, '脑子应当被推杆带着挪 ' + (0.15 * gain).toFixed(0) + ' 像素，实际 ' + inside.pivot.x.toFixed(0));
+  // 推七成：也走，但比推满慢
+  const part = walk(0.7, 60), full = walk(1, 60);
+  assert.ok(part.stickAnchor.x > 30, '推七成一秒，基准应当往右走，实际 ' + part.stickAnchor.x.toFixed(0));
+  assert.ok(part.stickAnchor.x < full.stickAnchor.x * 0.8, '推七成应当比推满走得慢：七成 ' + part.stickAnchor.x.toFixed(0) + '，满 ' + full.stickAnchor.x.toFixed(0));
+  // 转圈 10 秒（推杆离中心 90%，朝向一直在变）：基准不漂走，链锤照样高速
+  const spin = makeWorld(64);
+  for (let i = 0; i < 600; i++) { const t = i * 0.34; spin.setStick(Math.cos(t) * R * 0.9, Math.sin(t) * R * 0.9); spin.update(1 / 60); spin.events.length = 0; }
+  assert.ok(Math.hypot(spin.stickAnchor.x, spin.stickAnchor.y) < 3, '在摇杆上转圈 10 秒，基准不应当漂走，实际离出发点 ' + Math.hypot(spin.stickAnchor.x, spin.stickAnchor.y).toFixed(1));
+  assert.ok(spin.coreSpeed > 2500, '转圈时链锤应当被抡到高速，实际 ' + spin.coreSpeed.toFixed(0));
+  // 推杆偏在一边转圈：基准往那一边走
+  const biased = makeWorld(66);
+  for (let i = 0; i < 120; i++) { const t = i * 0.34; biased.setStick(R * 0.8 + Math.cos(t) * R * 0.2, Math.sin(t) * R * 0.2); biased.update(1 / 60); biased.events.length = 0; }
+  assert.ok(biased.stickAnchor.x > 60, '推杆偏在右边转圈，基准应当往右走，实际 ' + biased.stickAnchor.x.toFixed(0));
+  // 小圈转圈：基准完全不动，链锤照样高速
+  const inner = makeWorld(65);
+  for (let i = 0; i < 120; i++) { const t = i * 0.34; inner.setStick(Math.cos(t) * R * 0.4, Math.sin(t) * R * 0.4); inner.update(1 / 60); inner.events.length = 0; }
+  assert.ok(Math.hypot(inner.stickAnchor.x, inner.stickAnchor.y) < 1, '在死区里转圈，基准不应当动');
+  assert.ok(inner.coreSpeed > 2500, '小圈转圈也应当能把链锤抡到高速，实际 ' + inner.coreSpeed.toFixed(0));
+  // 一直推：停在边界内侧
+  const far = walk(1, 900);
+  const ang = Math.atan2(far.pivot.y, far.pivot.x);
+  assert.ok(Math.hypot(far.pivot.x, far.pivot.y) <= far.worldR(ang) - SWING.guardRadius + 1e-6, '脑子不应当走出场地');
+  assert.ok(far.pivot.x > 300, '一直往右推，脑子应当到了场地右侧，实际 x=' + far.pivot.x.toFixed(0));
+});
+
+test('摇杆：边走边抡时链锤照样高速，位置始终是有限数', () => {
+  const g = new Swing({ seed: 78, field: SCREEN, world: { seed: 3 } });
+  const R = SWING.stickRadius;
+  let i = 0, top = 0;
+  for (; g.state !== 'over' && i < 60 * 60 * 2; i++) {
+    if (g.state === 'levelup') g.pickRelic(g.choices[0].id);
+    else if (g.state === 'bossChoice') g.pickBossRelic(g.choices[0]);
+    else {
+      const th = i / 60 * 0.6, ph = i * 0.34;
+      const u = 0.4 * R + 0.45 * R * Math.cos(ph), v = 0.45 * R * Math.sin(ph);
+      g.setStick(u * Math.cos(th) - v * Math.sin(th), u * Math.sin(th) + v * Math.cos(th));
+    }
+    g.update(1 / 60);
+    g.events.length = 0;
+    if (g.state === 'aim') top = Math.max(top, g.coreSpeed);
+  }
+  assert.ok(g.stats.kills > 20, '应当打爆了不少僵尸，实际 ' + g.stats.kills);
+  assert.ok(top > 2500, '边走边抡时链锤应当到过高速，实际 ' + top.toFixed(0));
+  for (const v of [g.pivot.x, g.pivot.y, g.core.x, g.core.y, g.core.vx, g.core.vy, g.stickAnchor.x, g.stickAnchor.y, g.cam.x, g.cam.y]) assert.ok(Number.isFinite(v));
+});
 test('世界场地：完整打一局，位置和速度始终是有限数', () => {
   const g = new Swing({ seed: 77, field: SCREEN, world: { seed: 2 } });
   let i = 0;

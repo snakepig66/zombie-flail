@@ -1,8 +1,19 @@
-// 设置页：音乐、音效、震动的开关，以及重新开始（清空存档）。
+// 设置页：音乐、音效、震动的开关，操作方式的两段式选择，以及重新开始（清空存档）。
 
 import { C, font, scaleOf } from '../ui/theme.js';
-import { woodPanel, brassButton, woodButton, roundRect } from '../ui/widgets.js';
+import { woodPanel, brassButton, woodButton, roundRect, fitText } from '../ui/widgets.js';
 import { PageFrame, showToast, updateToast, drawToast } from './pageFrame.js';
+
+// 前三行是开关，第四行是操作方式
+const TOGGLES = ['music', 'sfx', 'vibrate'];
+const ROW_KEYS = ['music', 'sfx', 'vibrate', 'control'];
+// 操作方式的两段。w 是 375 宽基准下各自的宽度，实际宽度再乘以缩放系数
+const SEGMENTS = [
+  { key: 'stick', label: '摇杆', w: 58 },
+  { key: 'direct', label: '直接按住', w: 84 },
+];
+const CONTROL_TITLE = '操作方式';
+const CONTROL_NOTE = '摇杆：手指不挡画面；直接按住：手指在哪，脑子就在哪';
 
 export class Settings {
   constructor() {
@@ -13,17 +24,32 @@ export class Settings {
 
   enter() { this.press = null; this.toast = null; this.confirming = false; }
 
-  // 开关行的位置
+  // 四行的位置：前三行开关的位置和大小与原来一模一样；第四行「操作方式」高一行（84 而不是 72），
+  // 因为说明文字要占满整行宽度，两段式选择只能放在标题那一行的右侧
   rows(app) {
     const b = this.frame.body(app);
     const s = scaleOf(app.w);
-    return ['music', 'sfx', 'vibrate'].map((key, i) => ({ key, x: b.x, y: b.y + i * 84 * s, w: b.w, h: 72 * s }));
+    return ROW_KEYS.map((key, i) => ({ key, x: b.x, y: b.y + i * 84 * s, w: b.w, h: (key === 'control' ? 84 : 72) * s }));
   }
 
+  // 「操作方式」那一行里两段的位置：右对齐，离右边缘和开关一样是 18
+  segments(app) {
+    const r = this.rows(app)[TOGGLES.length];
+    const s = scaleOf(app.w);
+    const total = SEGMENTS.reduce((n, g) => n + g.w, 0) * s;
+    let x = r.x + r.w - 18 * s - total;
+    return SEGMENTS.map(g => {
+      const seg = { key: g.key, label: g.label, x, y: r.y + 9 * s, w: g.w * s, h: 34 * s };
+      x += g.w * s;
+      return seg;
+    });
+  }
+
+  // 「重新开始」按钮：排在第四行下面，比原来整体下移一行
   resetBtn(app) {
     const b = this.frame.body(app);
     const s = scaleOf(app.w);
-    return { x: b.x + 20 * s, y: b.y + 3 * 84 * s + 30 * s, w: b.w - 40 * s, h: 50 * s };
+    return { x: b.x + 20 * s, y: b.y + ROW_KEYS.length * 84 * s + 30 * s, w: b.w - 40 * s, h: 50 * s };
   }
 
   update(dt) { updateToast(this, dt); }
@@ -33,7 +59,9 @@ export class Settings {
     if (this.frame.onDown(app, x, y)) { this.press = 'back'; return; }
     this.press = null;
     const hit = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-    for (const r of this.rows(app)) if (hit(r)) { this.press = r.key; return; }
+    // 先认两段式选择：点的是哪一段就记哪一段
+    for (const g of this.segments(app)) if (hit(g)) { this.press = 'seg:' + g.key; return; }
+    for (const r of this.rows(app)) if (hit(r)) { this.press = r.key === 'control' ? null : r.key; return; }
     if (hit(this.resetBtn(app))) this.press = 'reset';
   }
 
@@ -48,19 +76,25 @@ export class Settings {
     if (!p || this.frame.moved) return;
     const hit = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
     const st = app.save.data.settings;
-    if (p === 'music' && hit(this.rows(app)[0])) {
+    const rows = this.rows(app);
+    const seg = p.indexOf('seg:') === 0 ? this.segments(app).find(g => g.key === p.slice(4)) : null;
+    if (p === 'music' && hit(rows[0])) {
       st.music = !st.music;
       app.music.setEnabled(st.music);
       app.sound.uiTap();
-    } else if (p === 'sfx' && hit(this.rows(app)[1])) {
+    } else if (p === 'sfx' && hit(rows[1])) {
       st.sfx = !st.sfx;
       app.sound.enabled = true;
       app.sound.uiTap();
       app.sound.enabled = st.sfx;
-    } else if (p === 'vibrate' && hit(this.rows(app)[2])) {
+    } else if (p === 'vibrate' && hit(rows[2])) {
       st.vibrate = !st.vibrate;
       app.sound.uiTap();
       app.vibrate('medium');
+    } else if (seg && hit(seg)) {
+      // 操作方式：点哪一段就设成哪个值
+      st.control = seg.key;
+      app.sound.uiTap();
     } else if (p === 'reset' && hit(this.resetBtn(app))) {
       if (this.confirming) {
         app.save.reset();
@@ -86,7 +120,9 @@ export class Settings {
     const st = app.save.data.settings;
     const labels = { music: '背景音乐', sfx: '游戏音效', vibrate: '震动反馈' };
     const notes = { music: '界面和对局各有不同的曲子', sfx: '链锤命中、暴击和升级的声音', vibrate: '暴击、升级和打倒僵尸王时震动' };
-    for (const r of this.rows(app)) this.row(ctx, r, labels[r.key], notes[r.key], st[r.key], s);
+    const rows = this.rows(app);
+    for (const r of rows.slice(0, TOGGLES.length)) this.row(ctx, r, labels[r.key], notes[r.key], st[r.key], s);
+    this.controlRow(ctx, rows[TOGGLES.length], st.control, s);
     // 清空存档
     const rb = this.resetBtn(app);
     ctx.textAlign = 'center';
@@ -146,5 +182,39 @@ export class Settings {
     ctx.strokeStyle = on ? '#8a5c12' : '#2a3370';
     ctx.lineWidth = 1.5;
     ctx.stroke();
+  }
+
+  // 「操作方式」行：左边标题加一行说明，右边是两段式选择。
+  // 选中的那段是黄铜色，没选中的那段是深蓝色，按住时往下压一点
+  controlRow(ctx, r, value, s) {
+    woodPanel(ctx, r.x, r.y, r.w, r.h, { radius: 14, shadow: false });
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = C.cream;
+    ctx.font = font(17 * s, 800);
+    ctx.fillText(CONTROL_TITLE, r.x + 20 * s, r.y + 26 * s);
+    // 说明文字占满整行宽度（两段式选择只占右上方），太宽时自动缩小字号
+    ctx.fillStyle = C.creamDim;
+    ctx.font = font(fitText(ctx, CONTROL_NOTE, r.w - 40 * s, 12, 400, s), 400, s);
+    ctx.fillText(CONTROL_NOTE, r.x + 20 * s, r.y + 58 * s);
+    const segs = this.segments(this.app);
+    for (const g of segs) {
+      const on = value === g.key;
+      const pressed = this.press === 'seg:' + g.key;
+      const oy = pressed ? 2 * s : 0;
+      const bg = ctx.createLinearGradient(0, g.y + oy, 0, g.y + oy + g.h);
+      if (on) { bg.addColorStop(0, '#f3cf6d'); bg.addColorStop(1, '#b07a1c'); }
+      else { bg.addColorStop(0, '#2a3370'); bg.addColorStop(1, '#141a44'); }
+      ctx.fillStyle = bg;
+      roundRect(ctx, g.x, g.y + oy, g.w, g.h, 10 * s); ctx.fill();
+      ctx.strokeStyle = on ? C.brassLight : 'rgba(120,128,190,0.5)';
+      ctx.lineWidth = on ? 2 : 1.5;
+      roundRect(ctx, g.x, g.y + oy, g.w, g.h, 10 * s); ctx.stroke();
+      ctx.fillStyle = on ? C.ink : C.cream;
+      ctx.font = font(fitText(ctx, g.label, g.w - 8 * s, 13, 800, s), 800, s);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(g.label, g.x + g.w / 2, g.y + oy + g.h / 2 + 1);
+    }
   }
 }

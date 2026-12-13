@@ -45,7 +45,8 @@ export function defaultSave() {
     // 统计，供成就系统使用
     stats: { crits: 0, bounces: 0, bosses: 0, revives: 0, maxCombo: 0, wavesCleared: 0, coinsEarned: 0, pickups: 0, ballsFired: 0, damageDealt: 0, runsWon: 0, tripleSame: 0, shells: 0 },
     // 设置
-    settings: { music: true, sfx: true, vibrate: true, quality: 'high' },
+    // control：操作方式，'stick' 摇杆（默认）或 'direct' 直接按住
+    settings: { music: true, sfx: true, vibrate: true, quality: 'high', control: 'stick' },
     // 新手引导
     tutorialDone: false,
     tiltLearned: false,     // 玩家是否已经用过晃台，用过之后就不再提示
@@ -60,6 +61,8 @@ export function migrate(raw) {
   if (!raw || typeof raw !== 'object') return base;
   const out = Object.assign({}, base, raw);
   out.settings = Object.assign({}, base.settings, raw.settings || {});
+  // 操作方式只认摇杆和直接按住两种：老存档没有这个字段、或者写进了别的值，一律按默认的摇杆
+  if (out.settings.control !== 'stick' && out.settings.control !== 'direct') out.settings.control = base.settings.control;
   out.stats = Object.assign({}, base.stats, raw.stats || {});
   out.talents = Object.assign({}, raw.talents || {});
   // 弹珠的 id 以弹珠表为准：无效的条目一律丢弃，保证至少拥有初始弹珠

@@ -67,6 +67,12 @@ export class Swing {
     const py0 = this.world ? 0 : this.field.bottom - SWING.chainLen - 40;
     this.target = { x: px0, y: py0 };
     this.pivot = { x: px0, y: py0, vx: 0, vy: 0 };
+    // 摇杆操作：stick 是推杆的偏移（-1~1 的两个分量，推满为 1），anchor 是握住时脑子所在的位置。
+    // 摇杆推多远，脑子就在 anchor 上挪多远；同时 anchor 沿推的方向持续行走。
+    this.stick = null;
+    this.stickAnchor = { x: px0, y: py0 };
+    this.stickMean = { x: 0, y: 0 };
+    this.walkScale = 1;                  // 行走速度按屏幕宽度换算（375 宽的手机为 1）；场景里设置
     // 链锤：被链子拴住的重锤
     // 链锤自然垂在支点下方：这是甩链锤的起手姿势，也是稳定平衡点
     this.core = { x: this.pivot.x, y: this.pivot.y + SWING.chainLen, vx: 0, vy: 0 };
@@ -137,7 +143,34 @@ export class Swing {
   }
   // 手指在屏幕上的位置（相对视野左上角）：有镜头时先换算成世界坐标
   setPointer(sx, sy) { this.setPivot(this.view.left + sx, this.view.top + sy); }
-  release() { this.holding = false; }
+  release() { this.holding = false; this.stick = null; }
+
+  // 摇杆：dx、dy 是推杆相对底座的偏移（屏幕像素，推满时长度等于 stickRadius × walkScale）。
+  // 按下的那一刻，脑子停在哪里，摇杆的「中心」就在哪里：之后推杆就是相对这个中心挪动脑子。
+  setStick(dx, dy) {
+    if (!this.holding || !this.stick) {
+      this.stickAnchor.x = this.target.x; this.stickAnchor.y = this.target.y;
+      this.stickMean.x = 0; this.stickMean.y = 0;      // 推杆朝向的滑动平均：它指向哪边，脑子就往哪边走
+      this.stick = { x: 0, y: 0 };
+    }
+    this.holding = true;
+    const r = SWING.stickRadius * this.walkScale || 1;
+    let x = dx / r, y = dy / r;
+    const len = Math.hypot(x, y);
+    if (len > 1) { x /= len; y /= len; }
+    this.stick.x = x; this.stick.y = y;
+    this.placeStick();
+  }
+  // 推杆偏移 1 个屏幕像素，脑子在世界里要挪多少像素。
+  // 直接按住时，手指在屏幕上挪 1 像素，镜头追上之后脑子正好停在手指下面：脑子在世界里挪的是 1 / (1 − 镜头跟随比例)。
+  // 摇杆用同样的换算，两种操作的手感才一样。没有镜头（矩形场地）时就是 1:1。
+  get stickGain() { return SWING.stickRadius * this.walkScale / (this.world ? 1 - this.world.k : 1); }
+  // 脑子要去的位置 = 行走基准 + 推杆偏移
+  placeStick() {
+    const k = this.stickGain, st = this.stick, a = this.stickAnchor;
+    this.target.x = a.x + st.x * k; this.target.y = a.y + st.y * k;
+    this.clampPoint(this.target, this.world ? SWING.guardRadius : 0);
+  }
 
   // ---- 场地 ----
   // 世界场地在角度 a 处的半径：椭圆，再叠两瓣起伏，边界就不是规整的圆或方框
@@ -601,6 +634,30 @@ export class Swing {
   }
 
   updatePivot(dt) {
+    // 摇杆：推杆超过死区时，脑子的「行走基准」沿推的方向持续前进，推得越远走得越快。
+    // 走路的是基准而不是手指目标点：手指目标点始终相对基准，所以边走边抡不会越抡越偏。
+    if (this.holding && this.stick) {
+      const sx = this.stick.x, sy = this.stick.y;
+      const len = Math.hypot(sx, sy);
+      if (len > SWING.stickDead) {
+        const k = Math.min(1, (len - SWING.stickDead) / (1 - SWING.stickDead)) / len;
+        const a = this.stickAnchor;
+        // 推杆朝向推出去的平均方向走：一直往一边推，平均方向就是那一边，脑子持续前进；
+        // 在摇杆上转圈时推杆朝向一直在变，平均方向远小于推杆本身，脑子只在原地绕一个小圈。
+        // 这个平均方向是缓变的（约 0.25 秒），所以从「转圈」变成「往一边推」很快，从「往一边推」变回「转圈」会先滑行一小段。
+        const m = this.stickMean;
+        const ease = 1 - Math.exp(-dt / 0.25);
+        m.x += (sx - m.x) * ease; m.y += (sy - m.y) * ease;
+        // 平均方向超过 stickDrift 的一半才算在走：纯转圈时平均方向只有推杆的 2~3 成，达不到
+        const ml = Math.hypot(m.x, m.y);
+        if (ml > SWING.stickDrift / 100) {
+          const step = SWING.stickWalk * this.walkScale * dt * Math.min(1, (ml - SWING.stickDrift / 100) / (1 - SWING.stickDrift / 100));
+          a.x += m.x / ml * step; a.y += m.y / ml * step;
+          this.clampPoint(a, this.world ? SWING.guardRadius : 0);
+          this.placeStick();
+        }
+      }
+    }
     // 支点像被一根硬弹簧拉着追手指：加速度正比于差距，再用阻尼收敛。
     // 这样手指突然一甩，支点会先冲过头再弹回来，把动量传给链锤。
     const p = this.pivot, t = this.target;

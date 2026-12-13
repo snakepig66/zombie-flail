@@ -22,12 +22,13 @@
 ```bash
 npm run serve          # 打开 http://127.0.0.1:5178/web/index.html
 npm run build          # 生成微信小游戏包 minigame/game.js
-npm test               # 重新打包并跑全部测试（181 条）
+npm test               # 重新打包并跑全部测试（198 条）
 npm run check          # 源码加载与语法自检
 npm run playthrough    # 浏览器里用真实鼠标完整打一局（需要先 npm run serve）
 node scripts/webbuild.mjs         # 生成网页版 dist/（同一份 game.js + 素材 + 手机浏览器页面）
 node scripts/webcheck.mjs         # 用手机尺寸的触摸浏览器实机验证网页版（需要先 npm run serve）
-node tools/swingsim.mjs 200 0 spread world   # 数值模拟：机器人在大场地上打 200 局（均匀点）
+node tools/swingsim.mjs 200 0 spread world mid direct   # 数值模拟：机器人在大场地上打 200 局（均匀点、直接按住）
+node tools/swingsim.mjs 200 0 spread world mid stick    # 同样的打法，改用摇杆
 node tools/swingsim.mjs 200 0 random         # 随手点
 node tools/ablate.mjs 100 0                  # 逐项关掉新规则，看每一项把难度推高了多少
 ```
@@ -43,7 +44,7 @@ node tools/ablate.mjs 100 0                  # 逐项关掉新规则，看每一
 
 ## 玩法
 
-- **操作**：按住屏幕，画圈或横扫。支点被手指牵引，铁链绷直后把力传给链锤。
+- **操作**：按住屏幕，按住处出现摇杆。在摇杆上转圈就是原地抡锤；一直往一边推，脑子会跟着走。设置里可以改成「直接按住」，手指在哪脑子就在哪。
 - **目标**：别让僵尸碰到中间的脑子。用链锤把它们扫飞。
 - **场地**：一片比屏幕大的不规则空地（荒地、墓地、废街、古堡），边缘是一道弧形的黄铜护栏。
   脑子和链锤都出不了护栏；手指把脑子带到哪，僵尸就从哪边的场地外涌进来，镜头跟着脑子平移。
@@ -130,7 +131,7 @@ docs/          设计文档
 
 | 验证 | 命令 |
 | --- | --- |
-| 规则 / 局外 / 平台 / 两种挑战 / 关卡 / 图标 / 打包产物（181 条） | `npm test` |
+| 规则 / 局外 / 平台 / 两种挑战 / 关卡 / 图标 / 打包产物（198 条） | `npm test` |
 | 源码加载与语法自检 | `npm run check` |
 | 模拟微信环境完整跑 5 局，看平均波次 | `node tools/wxsim.mjs` |
 | 浏览器真实鼠标完整一局 | `npm run playthrough` |
@@ -138,6 +139,7 @@ docs/          设计文档
 | 数值模拟与卡死检查 | `node tools/swingsim.mjs 200 0 spread world` |
 
 数值实测（机器人在屏幕中部匀速画圈，每档 200 局）：零天赋时，认真点强化的通关率 61%、平均第 20.2 波；
-随手点约 20%；永远点第一项约 14%。天赋 5 级 97%、平均 31.8 波；10 级 100%、平均 37.8 波。没有卡死局。详见 `docs/design.md`。
+随手点约 20%；永远点第一项约 14%。天赋 5 级 97%、平均 31.8 波；10 级 100%、平均 37.8 波。
+换成摇杆原地抡：通关率 56%、平均 19.7 波，和直接按住基本持平。没有卡死局。详见 `docs/design.md`。
 
 微信开发者工具、真机、真实广告填充与好友数据尚未在本机验证，详见 `minigame/README.md` 的「验证情况」。

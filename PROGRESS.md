@@ -9,7 +9,7 @@
 在项目目录依次运行：
 
 1. `node scripts/check.mjs` —— 源码能被真实加载、没有写入产生的乱码；
-2. `npm test` —— 先重新打包，再跑全部自动化测试（当前 181 条）；
+2. `npm test` —— 先重新打包，再跑全部自动化测试（当前 198 条）；
 3. `node tools/wxsim.mjs` —— 在模拟微信环境里加载 `minigame/game.js`，连玩 5 局并检查平均波次；
 4. `node scripts/playthrough.mjs` —— 在浏览器里用真实鼠标按住画圈、完整玩一局（需要先 `npm run serve`）；
 5. `node scripts/webcheck.mjs` —— 用手机尺寸的触摸浏览器打开网页版 `dist/`，走一遍启动、触摸抡锤、窗口变矮、结算、分享、存档、挑战链接。
@@ -66,6 +66,9 @@
 - **局外**：天赋、6 种链锤、每日任务、28 个成就、7 天签到、离线奖励、好友排行榜、每日免费金币。
 - **平台**：存档、分享（主动分享带挑战链接、被动分享带最高纪录、朋友圈分享）、激励视频（复活/翻倍/每日金币）、
   插屏（一局结束回主页，120 秒节流，看完激励视频 60 秒内不弹）。
+- **摇杆操作**：默认用摇杆——按住屏幕任意位置，那里出现摇杆，手指不再压着脑子。在摇杆上转圈是原地抡锤（推杆朝向一直在变，脑子不漂走）；
+  推杆一直偏向一侧，脑子会朝那一边走（推满 280 像素/秒），松手即停。推杆偏移的换算和直接按住一致，两种操作手感相同。
+  设置页可以切回「直接按住」（手指在哪，脑子就在哪）。
 - **打磨**：第一次进入时有说明面板和一只示范「按住画圈」的手指；低端机帧率不够时自动降低渲染像素比。
 - **美术**：角色、物体、技能图标、特效、关卡背景、主页海报与背景、分享图共 49 张图由 OpenDesign Cloud 的 seedream-5.5 生成，
   经 `tools/art.mjs` 抠图缩放后进入 `assets/`，打包时复制到 `minigame/assets/`。清单、生成、处理、对照四个脚本在 `tools/` 下，
@@ -76,7 +79,7 @@
   没有 `wx` 时平台层自动走浏览器分支：画布铺满窗口、存档在 localStorage、没有广告和好友排行榜、分享把挑战链接复制到剪贴板。
   已发布到 tx1（腾讯云广州 119.29.240.249）：`/var/www/xiangjiangshi`，独立的 nginx 站点 `xiangjiangshi`，按 IP 走 80 端口，不影响现有的 dsh 站点。
   配置在仓库 `deploy/xiangjiangshi.nginx.conf`，说明在 `deploy/README.md`。
-- **测试**：181 条自动化测试；浏览器真实鼠标完整对局；网页版触摸实机验证 17 项；模拟微信环境连打 5 局；数值模拟每档 200 局无卡死。
+- **测试**：198 条自动化测试；浏览器真实鼠标完整对局；网页版触摸实机验证 17 项；模拟微信环境连打 5 局；数值模拟每档 200 局无卡死。
 - **公开仓库**：https://github.com/snakepig66/zombie-flail （公开，任何人可 fork 后提 PR；写权限只有仓库主人）。
   仓库里有 `CONTRIBUTING.md`、PR 模板、Issue 模板和 GitHub Actions（每个 PR 与每次推送自动跑自检和全部测试）。
   生图原图（`assets/raw/`）、开发截图（`tools/shots/`）和 `dist/` 不进仓库，本机文件都还在。
@@ -110,6 +113,7 @@
 | 好友挑战的规则（解析链接、记存档、判定输赢） | `src/game/challenge.js` |
 | 升级自选的卡片布局与滑动 | `src/scenes/playLayout.js`（`attrRects`、`attrMaxScroll`、`attrBand`） |
 | 对局场景（输入、事件、结算） | `src/scenes/swing.js` |
+| 摇杆操作（规则、场景、画面、设置） | `src/game/swing.js`（`setStick`、`stickGain`、`updatePivot`）；`src/game/data.js`（`stickRadius`、`stickWalk`、`stickDead`、`stickDrift`）；`src/scenes/swing.js`；`src/scenes/swingDraw.js`（`drawStick`）；`src/scenes/settings.js`、`src/core/save.js`（`settings.control`） |
 | 对局画面（夜空、铁链与链锤、各种僵尸、暴走） | `src/scenes/swingDraw.js` |
 | 升级/僵尸王选择（四项一屏、四档稀有度外观）、暂停、结算、复活弹层 | `src/scenes/playOverlays.js`、`playLayout.js` |
 | 局外成长与每日系统 | `src/game/meta.js`、`metaDaily.js`、`metaValues.js` |
@@ -141,6 +145,7 @@
   每局打倒僵尸王 3.08 只、漏掉 0.38 只；每局暴走 5.2 次。
 - 复现：`node tools/swingsim.mjs 200 0 spread world mid`；最后一个参数换成 `low`（拇指在屏幕下部）时通关率 64%、平均 20.6 波，
   换成 `rect` 可以和旧的矩形场地对照。
+- 摇杆原地抡（`... stick`）：通关率 56%、平均 19.7 波，和直接按住基本持平；摇杆边走边抡（`... kite`）只有 11%、9.1 波——僵尸追着脑子走，绕大圈跑甩不掉它们。
 - 没有任何一局卡死或超时。
 
 ## 巡检记录

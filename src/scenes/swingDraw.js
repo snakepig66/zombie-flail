@@ -1237,6 +1237,45 @@ export function drawClearBanner(ctx, scene) {
   ctx.restore();
 }
 
+// 摇杆：底座在手指按下的位置，推杆跟着手指走（夹在底座的圆里）。半透明，画在手指下面，不挡战场
+export function drawStick(ctx, scene) {
+  const st = scene.stick;
+  if (!st || scene.overlay) return;
+  const s = scene.app.w / 375;
+  const R = SWING.stickRadius * s;
+  const kx = st.x + st.dx, ky = st.y + st.dy;
+  const grow = Math.min(1, 0.6 + num(st.t, 0) * 5);     // 刚按下时从 60% 弹到 100%
+  ctx.save();
+  ctx.globalAlpha = 0.9 * grow;
+  // 底座：深色圆盘加一圈黄铜边
+  ctx.fillStyle = 'rgba(12,10,26,0.42)';
+  ctx.beginPath(); ctx.arc(st.x, st.y, R, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(243,207,109,0.75)';
+  ctx.lineWidth = 2.5 * s;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,243,214,0.16)';
+  ctx.lineWidth = 1.5 * s;
+  ctx.beginPath(); ctx.arc(st.x, st.y, R * 0.45, 0, Math.PI * 2); ctx.stroke();
+  // 推杆到头：描一道高亮的弧，提示「再往外推也不会更远了」
+  const len = Math.hypot(st.dx, st.dy);
+  if (len > R * 0.92) {
+    const a = Math.atan2(st.dy, st.dx);
+    ctx.strokeStyle = 'rgba(255,243,214,0.7)';
+    ctx.lineWidth = 4 * s;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(st.x, st.y, R, a - 0.5, a + 0.5); ctx.stroke();
+  }
+  // 推杆
+  ctx.fillStyle = 'rgba(243,207,109,0.9)';
+  ctx.beginPath(); ctx.arc(kx, ky, 21 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(60,36,6,0.85)';
+  ctx.lineWidth = 2.5 * s;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,250,232,0.75)';
+  ctx.beginPath(); ctx.arc(kx - 5 * s, ky - 6 * s, 6 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
 // 新手引导：告诉玩家怎么甩
 export function drawSwingGuide(ctx, scene) {
   const app = scene.app;
@@ -1250,23 +1289,30 @@ export function drawSwingGuide(ctx, scene) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = C.brassLight;
   ctx.font = font(17 * s, 900);
-  ctx.fillText('按住屏幕画圈，把链锤抡起来', app.w / 2, by + 30 * s);
+  const stick = scene.control === 'stick';
+  ctx.fillText(stick ? '按住屏幕，推摇杆抡起链锤' : '按住屏幕画圈，把链锤抡起来', app.w / 2, by + 30 * s);
   ctx.fillStyle = C.cream;
   ctx.font = font(13 * s, 400);
-  ctx.fillText('甩得越快越痛。别让僵尸碰到中间的脑子', app.w / 2, by + 58 * s);
+  ctx.fillText(stick ? '转圈是原地抡，一直往一边推会带着脑子走' : '甩得越快越痛。别让僵尸碰到中间的脑子', app.w / 2, by + 58 * s);
   ctx.fillStyle = C.creamDim;
   ctx.font = font(12 * s, 400);
-  ctx.fillText('一只被打爆会炸飞旁边的，连得越多金币越多', app.w / 2, by + 79 * s);
+  ctx.fillText(stick ? '甩得越快越痛，别让僵尸碰到脑子' : '一只被打爆会炸飞旁边的，连得越多金币越多', app.w / 2, by + 79 * s);
 }
 
-// 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出
+// 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出。
+// 摇杆操作时画在屏幕下方（拇指常放的位置），示意「按在这里转圈」；真的按下去之后摇杆自己出现，这个示意就不画了
 export function drawFingerHint(ctx, scene) {
   const g = scene.game;
   if (!scene.finger || scene.overlay || g.state !== 'aim') return;
   const fade = Math.max(0, 1 - g.stats.kills / 3);
   if (fade <= 0) return;
-  const s = scene.app.w / 375;
-  const cx = g.pivot.x - (g.world ? g.view.left : 0), cy = g.pivot.y - (g.world ? g.view.top : 0), r = 54 * s;
+  const app = scene.app;
+  const s = app.w / 375;
+  const stick = scene.control === 'stick';
+  if (stick && scene.stick) return;
+  const cx = stick ? app.w / 2 : g.pivot.x - (g.world ? g.view.left : 0);
+  const cy = stick ? app.h - app.safeBottom - 150 * s : g.pivot.y - (g.world ? g.view.top : 0);
+  const r = (stick ? SWING.stickRadius : 54) * s;
   const a = num(scene.t, 0) * 3.4;
   ctx.save();
   ctx.globalAlpha = fade;
