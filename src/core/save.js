@@ -1,0 +1,147 @@
+// 本地存档：记录玩家的长期进度。带版本号与字段补全，旧存档在新增字段后也能正常读取。
+
+import { BALLS, BALL_BY_ID } from '../game/data.js';
+
+const KEY = 'marble_realm_save_v1';
+export const SAVE_VERSION = 4;
+const FIRST_BALL = 'amber';
+
+export function defaultSave() {
+  return {
+    version: SAVE_VERSION,
+    createdAt: Date.now(),
+    // 货币
+    coins: 0,
+    gems: 0,
+    // 成长
+    level: 1,           // 玩家等级，靠局内获得的经验提升
+    xp: 0,
+    bestWave: 0,        // 历史最高波次
+    bestSeed: 0,        // 打出历史最高波次那一局的种子（分享战绩时带上它）
+    bestScore: 0,
+    totalKills: 0,
+    totalRuns: 0,
+    totalPlaySeconds: 0,
+    // 天赋：每项的等级
+    talents: {},
+    // 已解锁的弹珠与当前装备
+    balls: [FIRST_BALL],
+    ball: FIRST_BALL,
+    // 已解锁的遗物图鉴（局内三选一里遇到过的）
+    relicsSeen: [],
+    // 每日
+    lastDailyDay: '',   // 上次领取每日奖励的日期（YYYY-MM-DD）
+    dailyStreak: 0,
+    dailyClaimed: false,
+    freeAdDay: '',      // 主页「看视频领金币」上次领取的日期
+    checkinDays: [],    // 本月已签到的日期
+    checkinMonth: '',
+    // 任务：id -> 进度
+    quests: {},
+    questsDay: '',
+    questsClaimed: [],
+    // 成就：已完成的 id
+    achievements: [],
+    // 统计，供成就系统使用
+    stats: { crits: 0, bounces: 0, bosses: 0, revives: 0, maxCombo: 0, wavesCleared: 0, coinsEarned: 0, pickups: 0, ballsFired: 0, damageDealt: 0, runsWon: 0, tripleSame: 0, shells: 0 },
+    // 设置
+    settings: { music: true, sfx: true, vibrate: true, quality: 'high' },
+    // 新手引导
+    tutorialDone: false,
+    tiltLearned: false,     // 玩家是否已经用过晃台，用过之后就不再提示
+    // 离线奖励的时间戳
+    lastSeen: Date.now(),
+  };
+}
+
+// 把旧存档升级到当前版本，并补上缺失的字段
+export function migrate(raw) {
+  const base = defaultSave();
+  if (!raw || typeof raw !== 'object') return base;
+  const out = Object.assign({}, base, raw);
+  out.settings = Object.assign({}, base.settings, raw.settings || {});
+  out.stats = Object.assign({}, base.stats, raw.stats || {});
+  out.talents = Object.assign({}, raw.talents || {});
+  // 弹珠的 id 以弹珠表为准：无效的条目一律丢弃，保证至少拥有初始弹珠
+  if (!Array.isArray(out.balls)) out.balls = [];
+  out.balls = out.balls.filter(id => BALL_BY_ID[id]);
+  if (!out.balls.length) out.balls = [BALLS[0].id];
+  if (out.balls.indexOf(out.ball) < 0) out.ball = out.balls[0];
+  if (!Array.isArray(out.relicsSeen)) out.relicsSeen = [];
+  if (!Array.isArray(out.achievements)) out.achievements = [];
+  if (!Array.isArray(out.checkinDays)) out.checkinDays = [];
+  if (!Array.isArray(out.questsClaimed)) out.questsClaimed = [];
+  out.version = SAVE_VERSION;
+  // 负数或非数值的货币一律归零
+  for (const k of ['coins', 'gems', 'xp', 'level', 'bestWave', 'bestScore']) {
+    if (typeof out[k] !== 'number' || !Number.isFinite(out[k]) || out[k] < 0) out[k] = base[k];
+  }
+  return out;
+}
+
+export class Save {
+  constructor(platform) {
+    this.platform = platform;
+    this.data = migrate(platform.read(KEY, null));
+    this.dirty = false;
+  }
+
+  // 标记为待写入。真正的写入延迟到 save()，避免一帧内多次写盘。
+  mark() { this.dirty = true; }
+
+  save() {
+    this.dirty = false;
+    this.data.lastSeen = Date.now();
+    this.platform.write(KEY, this.data);
+  }
+
+  reset() {
+    this.data = defaultSave();
+    this.save();
+  }
+
+  addCoins(n) {
+    this.data.coins = Math.max(0, Math.round(this.data.coins + n));
+    if (n > 0) this.data.stats.coinsEarned += n;
+    this.mark();
+  }
+
+  addGems(n) {
+    this.data.gems = Math.max(0, Math.round(this.data.gems + n));
+    this.mark();
+  }
+
+  // 本地日期，格式 YYYY-MM-DD。按设备的本地时区计算。
+  static dayKey(ts) {
+    const d = new Date(ts == null ? Date.now() : ts);
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return d.getFullYear() + '-' + m + '-' + day;
+  }
+
+  static monthKey(ts) {
+    const d = new Date(ts == null ? Date.now() : ts);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+
+  // 跨天判断：上次登录与今天不是同一天
+  static isNewDay(prevDay, ts) {
+    return prevDay !== Save.dayKey(ts);
+  }
+
+  // 连续登录是否中断：上次登录早于昨天
+  static isStreakBroken(prevDay, ts) {
+    if (!prevDay) return true;
+    const now = new Date(ts == null ? Date.now() : ts);
+    now.setHours(0, 0, 0, 0);
+    const prev = new Date(prevDay + 'T00:00:00');
+    const diff = Math.round((now - prev) / 86400000);
+    return diff > 1 || diff < 0;
+  }
+
+  // 离开多久（秒）。上限 12 小时，离线奖励按这个时长结算。
+  static awaySeconds(lastSeen, ts) {
+    if (!lastSeen) return 0;
+    return Math.max(0, Math.min(12 * 3600, ((ts == null ? Date.now() : ts) - lastSeen) / 1000));
+  }
+}

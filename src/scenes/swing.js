@@ -1,0 +1,497 @@
+// 《向僵尸抡锤》的对局场景：状态、输入与事件处理。绘制在 swingDraw.js，弹层沿用 playOverlays.js。
+// 一次对局从 enter() 开始，到结算弹层里的「再来一局」或「回到主页」结束。
+
+import { Swing } from '../game/swing.js';
+import { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand } from './playLayout.js';
+import { Particles } from '../core/particles.js';
+import { Save } from '../core/save.js';
+import { SWING } from '../game/data.js';
+import { dailyFinish } from '../game/daily.js';
+import { stageOf } from '../game/stages.js';
+import { settleChallenge, challengeTitle, buildChallengeQuery } from '../game/challenge.js';
+
+let seedSerial = 0;
+// 普通对局的种子按时间取；串一个序号，保证同一毫秒里连开的两局也不一样
+function freshSeed() {
+  seedSerial += 1;
+  return ((Date.now() + seedSerial * 7919) % 2147483647) || 1;
+}
+
+export class SwingScene {
+  // params：mode = 'normal' 普通对局 | 'daily' 每日挑战 | 'challenge' 好友挑战；
+  // seed 是这一局的种子；mods 是每日词条；label 是词条名；target 是好友撑到的波次。
+  enter(params) {
+    const app = this.app;
+    const d = app.save.data;
+    const p = params || {};
+    this.mode = p.mode || 'normal';
+    this.modeLabel = this.mode === 'daily' ? '每日挑战' + (p.label ? ' · ' + p.label : '') : this.mode === 'challenge' ? '好友挑战' : '';
+    this.target = this.mode === 'challenge' ? (p.target || 0) : 0;
+    this.targetPassed = false;
+    // 普通对局每局换一个随机种子；挑战模式用传进来的种子（好友的种子或当天的种子）
+    this.seed = p.seed || freshSeed();
+    // 「再来一局」用这组参数重开：普通对局不带上种子（换一局新的），好友挑战带着种子（还是好友那一局）
+    this.runParams = this.mode === 'normal' ? { mode: 'normal' } : { mode: this.mode, seed: this.seed, mods: p.mods || {}, label: p.label || '', target: this.target };
+    this.t = 0;
+    this.press = null;
+    this.particles = new Particles();
+    this.shake = 0;
+    this.hitStop = 0;
+    this.slowmo = 0;
+    this.clearBanner = 0;   // 通关横幅还显示多少秒
+    this.resumeHint = d.tutorialDone ? 3 : 0;   // 「按住屏幕继续」的提示还显示多少秒
+    this.overlay = null;     // 'pause' | 'result' | 'revive' | null
+    this.toast = null;
+    this.result = null;
+    this.reviveUsed = false;
+    this.doubled = false;
+    this.trail = [];         // 链锤最近十几帧的位置，用来画拖尾
+    this.trail2 = [];        // 第二个锤头（双锤）的拖尾
+    this.fx = [];            // 正在播放的特效贴图：撞击火花、爆炸、爪痕
+    // 装备的链锤决定锤头用哪张皮肤；每日挑战和好友挑战不用链锤，一律用最初的那把
+    this.ball = this.mode === 'normal' ? d.ball : 'amber';
+    this.touch = null;       // 手指按住时的位置；没按住时为 null
+    this.guide = d.tutorialDone ? 2 : 1;
+    this.finger = !d.tutorialDone;   // 第一次玩：画一只手指示范「按住画圈」，打爆 3 颗后淡出
+    const s = app.w / 375;
+    // 对局用世界场地：比屏幕大的不规则椭圆，镜头跟着脑子走。规则层只需要知道屏幕有多大
+    this.game = new Swing({
+      seed: this.seed,
+      field: { left: 0, right: app.w, top: 0, bottom: app.h },
+      world: { wx: SWING.worldW * s, wy: SWING.worldH * s, seed: 1 + (this.seed % 4) },
+      // 每日挑战和好友挑战不用天赋、不用链锤：所有人面对的是同一局僵尸
+      talents: this.mode === 'normal' ? d.talents : {},
+      mods: this.mode === 'normal' ? app.meta.ballMods() : (p.mods || {}),
+    });
+    this.game.events.length = 0;
+  }
+
+  exit() { this.particles.clear(); }
+
+  // 网页版里窗口大小会变（手机地址栏收起、浏览器窗口缩放）：告诉规则层屏幕现在多大
+  onResize(w, h) {
+    if (this.game) this.game.resize({ left: 0, right: w, top: 0, bottom: h });
+  }
+
+  // 状态栏、提示文字这些贴在屏幕上的东西，按这个矩形排：对局里场地是世界坐标，这一段仍然是屏幕坐标
+  field() {
+    const app = this.app;
+    const w = app.w, h = app.h;
+    const s = w / 375;
+    const side = Math.max(12, w * 0.04);
+    return { left: side + 8, right: w - side - 8, top: app.safeTop + 84 * s, bottom: h - app.safeBottom - 36 * s };
+  }
+
+  // 弹层与布局代码通过 scene.battle 读取对局状态；这里指向同一份规则实例
+  get battle() { return this.game; }
+
+  update(dt) {
+    const app = this.app;
+    const g = this.game;
+    this.t += dt;
+    if (this.toast) { this.toast.t += dt; if (this.toast.t > (this.toast.big ? 2.6 : 2)) this.toast = null; }
+    if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 22);
+    if (this.overlay) { this.particles.update(dt); this.updateFx(dt); return; }
+    // 通关横幅的倒计时不受暂停与慢动作影响
+    if (this.clearBanner > 0) this.clearBanner -= dt;
+    if (this.hitStop > 0) { this.hitStop -= dt; return; }
+    let gdt = dt;
+    if (this.slowmo > 0) { this.slowmo -= dt; gdt = dt * 0.35; }
+    // 按住时支点跟着手指走。每帧都重新设置，手指不动时支点也知道该停在哪。
+    // 升级界面打开时战场暂停，手指不再发力
+    if (this.touch && g.state === 'aim') g.setPointer(this.touch.x, this.touch.y);
+    g.update(gdt);
+    // 击杀触发了升级：链锤松开手，等玩家选完再继续
+    if (g.state === 'levelup' && this.touch) { this.touch = null; this.press = null; g.release(); }
+    // 从升级或僵尸王选择回到战斗、而手指没有按着：提醒玩家重新按住（最多提示 4 秒）
+    const choosing = g.state === 'levelup' || g.state === 'bossChoice';
+    if (this.wasChoosing && !choosing && !this.touch) this.resumeHint = 4;
+    this.wasChoosing = choosing;
+    if (this.resumeHint > 0) this.resumeHint -= dt;
+    this.handleEvents();
+    this.particles.update(gdt);
+    this.updateFx(gdt);
+    // 拖尾：记录链锤的位置
+    this.trail.push({ x: g.core.x, y: g.core.y });
+    if (this.trail.length > 14) this.trail.shift();
+    if (g.core2) {
+      this.trail2.push({ x: g.core2.x, y: g.core2.y });
+      if (this.trail2.length > 10) this.trail2.shift();
+    }
+    // 好友挑战：撑过了好友的波次就报个喜
+    if (this.target > 0 && !this.targetPassed && g.wave > this.target && g.state !== 'over') {
+      this.targetPassed = true;
+      this.showToast('超过了好友！', '#6fd66b', true);
+      app.sound.win();
+      app.vibrate('medium');
+    }
+    if (g.state === 'won') this.finish();
+    else if (g.state === 'over') this.finish();
+  }
+
+  // 把规则层的事件转成声音、粒子、震屏
+  handleEvents() {
+    const app = this.app;
+    const P = this.particles;
+    const g = this.game;
+    for (const e of g.events) {
+      switch (e.type) {
+        case 'hit': {
+          const big = e.crit;
+          P.burst(e.x, e.y, { count: big ? 10 : 5, colors: big ? ['#ffd27a', '#ff5a4e', '#ffffff'] : ['#ffe9b0', '#ffffff'], speed: big ? 260 : 150, size: big ? 4 : 3, life: 0.3 });
+          P.text(e.x, e.y - 14, String(Math.round(e.dmg)), { size: big ? 24 : 15, color: big ? '#ff6b5e' : '#ffffff' });
+          this.addFx('fx_hit', e.x, e.y, (big ? 64 : 40) * (app.w / 375), big ? 0.22 : 0.16);
+          if (big) { app.sound.crit(); this.shake = Math.max(this.shake, 4); this.hitStop = 0.03; app.vibrate('light'); }
+          else app.sound.hit();
+          break;
+        }
+        case 'boom': {
+          // 爆炸：一圈冲击波把附近的都点亮，颜色沿用僵尸自己的色相
+          const col = 'hsl(' + e.hue + ',90%,66%)';
+          const n = e.boss ? 44 : 16;
+          P.burst(e.x, e.y, { count: n, colors: [col, '#ffffff', '#ffd27a'], speed: e.boss ? 360 : 230, size: e.boss ? 6 : 5, life: e.boss ? 0.9 : 0.5, gravity: 160, shape: 3 });
+          P.ring(e.x, e.y, col, e.boss ? 150 : 70, e.boss ? 0.5 : 0.3);
+          P.ring(e.x, e.y, '#ffffff', e.boss ? 90 : 44, 0.22);
+          this.addFx('fx_boom', e.x, e.y, (e.boss ? 210 : 84) * (app.w / 375), e.boss ? 0.5 : 0.28);
+          if (e.boss) { this.shake = 12; this.slowmo = 0.6; app.sound.explode(); app.vibrate('heavy'); }
+          else { this.shake = Math.max(this.shake, 3 + Math.min(6, e.combo * 0.5)); app.sound.boom(e.combo); }
+          // 钱袋僵尸被打爆：一场更大的金币雨
+          if (e.kind === 'gold') {
+            P.burst(e.x, e.y, { count: 30, colors: ['#ffe27a', '#ffb03a', '#ffffff'], speed: 320, size: 6, life: 0.8, gravity: 260, shape: 3 });
+            P.ring(e.x, e.y, '#ffe27a', 130, 0.45);
+            P.text(e.x, e.y - 20, '钱袋！', { size: 26, color: '#ffe27a' });
+            app.sound.goldSpawn();
+            app.vibrate('medium');
+          }
+          break;
+        }
+        case 'breach':
+          P.burst(e.x, e.y, { count: 14, colors: ['#ff5a4e', '#ff9a8a'], speed: 220, size: 4, life: 0.5, gravity: 300 });
+          this.addFx('fx_bite', e.x, e.y, 72 * (app.w / 375), 0.4);
+          this.shake = Math.max(this.shake, 8);
+          app.sound.lose(); app.vibrate('heavy');
+          break;
+        case 'crack': {
+          // 砸碎铁锅：铁锅碎片往外飞
+          P.burst(e.x, e.y, { count: 6 + (e.crit ? 6 : 0), colors: ['#dcd3c0', '#9aa3b2', '#fff3c8'], speed: 240, size: 4, life: 0.45, gravity: 420, shape: 1 });
+          P.text(e.x, e.y - 14, '砸锅', { size: 14, color: '#dcd3c0' });
+          if (e.crit) { this.shake = Math.max(this.shake, 3); app.sound.clank(true); }
+          else app.sound.clank(false);
+          break;
+        }
+        case 'clear':
+          this.showToast('通关！进入无尽模式', '#6fd66b', true);
+          app.sound.win();
+          this.clearBanner = 4;
+          break;
+        case 'wall':
+          P.burst(e.x, e.y, { count: 8, colors: ['#ffd27a', '#fff3c8'], speed: 200, size: 3, life: 0.3, gravity: 200 });
+          break;
+        case 'deflect':
+          P.burst(e.x, e.y, { count: 8, colors: ['#f3cf6d', '#fff3c8'], speed: 180, size: 3, life: 0.3 });
+          break;
+        case 'coin': app.sound.coin(); break;
+        case 'wave': {
+          // 每 5 波换一关：关卡的第一波报一次关卡名，其余只报波次
+          const st = stageOf(e.wave);
+          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name, '#f3cf6d', true);
+          else this.showToast('第 ' + e.wave + ' 波');
+          break;
+        }
+        case 'bossWave': this.showToast('僵尸王出现了', '#ff6b5e'); app.sound.bossWarn(); app.sound.groan(); this.shake = 6; break;
+        case 'levelup': app.sound.levelUp(); app.vibrate('medium'); this.attrScroll = 0; break;
+        case 'pick': app.sound.pick(); break;
+        case 'relicFull': this.showToast('强化已全部拿满，这次升级换成 ' + e.coins + ' 金币', '#f3cf6d'); app.sound.coin(); break;
+        case 'bossChoice': app.sound.levelUp(); break;
+        case 'bossKill':
+          P.burst(e.x, e.y, { count: 44, colors: ['#ffd27a', '#ff8a5a', '#ffffff', '#c47bff'], speed: 360, size: 6, life: 0.9, gravity: 200, shape: 3 });
+          break;
+        // ---- 新僵尸种类与暴走 ----
+        case 'goldSpawn':
+          // 钱袋僵尸飞进场：在入口处飘出名字和一圈金光
+          P.text(e.x, e.y, '钱袋僵尸', { size: 15, color: '#ffe27a', life: 1.1 });
+          P.ring(e.x, e.y, '#ffe27a', 46, 0.4);
+          app.sound.goldSpawn();
+          break;
+        case 'split':
+          P.burst(e.x, e.y, { count: 12, colors: ['#d9a8ff', '#c47bff', '#ffffff'], speed: 260, size: 4, life: 0.4, shape: 5 });
+          app.sound.split();
+          break;
+        case 'dashWarn': app.sound.dashWarn(); break;
+        case 'dash': app.sound.dash(); break;
+        case 'summon':
+          P.ring(e.x, e.y, '#ff8cdc', 110, 0.45);
+          app.sound.summon();
+          break;
+        case 'overdrive':
+          this.showToast('暴走！', '#8fe3ff', true);
+          P.ring(g.core.x, g.core.y, '#bff0ff', 260, 0.5);
+          P.burst(g.core.x, g.core.y, { count: 26, colors: ['#bff0ff', '#ffffff', '#8fe3ff'], speed: 380, size: 5, life: 0.6, shape: 3 });
+          this.shake = Math.max(this.shake, 9);
+          app.sound.overdrive();
+          app.vibrate('heavy');
+          break;
+        case 'twin':
+          this.showToast('双锤！两个锤头一起抡', '#ffe27a', true);
+          P.ring(g.core.x, g.core.y, '#ffe27a', 200, 0.5);
+          P.burst(g.core.x, g.core.y, { count: 22, colors: ['#ffe27a', '#ffffff', '#ffb03a'], speed: 340, size: 5, life: 0.6, shape: 3 });
+          app.sound.levelUp();
+          app.vibrate('medium');
+          break;
+        case 'nova':
+          // 全垒打：从触发点扩散到全场的冲击波
+          P.ring(e.x, e.y, '#ffe27a', 900, 0.7);
+          P.ring(e.x, e.y, '#ffffff', 620, 0.5);
+          this.addFx('fx_nova', e.x, e.y, Math.max(app.w, app.h) * 1.7, 0.7, 0.06);
+          this.shake = Math.max(this.shake, 14);
+          this.hitStop = 0.05;
+          app.sound.nova();
+          app.vibrate('heavy');
+          break;
+        case 'bossEscaped':
+          this.showToast('僵尸王摸到了脑子，这一波没有强化', '#ff9a8a');
+          break;
+      }
+    }
+    g.events.length = 0;
+  }
+
+  showToast(text, color, big) { this.toast = { text, color: color || '#fff3d6', t: 0, big: !!big }; }
+
+  // 播一张特效贴图。贴图缺失时 drawSwing 会跳过它，粒子效果不受影响。
+  // from 是刚出现时的大小比例（默认 0.4），全垒打那种要从很小扩到全场的用更小的值
+  addFx(key, x, y, size, life, from) {
+    if (this.fx.length > 40) this.fx.shift();
+    this.fx.push({ key, x, y, size, life, t: 0, rot: Math.random() * Math.PI * 2, from: from || 0.4 });
+  }
+
+  updateFx(dt) {
+    const list = this.fx;
+    for (let i = list.length - 1; i >= 0; i--) {
+      list[i].t += dt;
+      if (list[i].t >= list[i].life) list.splice(i, 1);
+    }
+  }
+
+  // 一局结束：还能看视频复活时只弹复活面板；这一局真正结束时才记账并弹出结算。
+  // 复活后对局会继续，所以不能在这里就写存档，否则同一局会被记两次。
+  finish() {
+    if (this.overlay) return;
+    const app = this.app;
+    const g = this.game;
+    app.sound.lose();
+    if (!this.reviveUsed && app.platform.hasRewardedAd()) {
+      this.result = { won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level, coins: Math.round(g.coinCount), maxCombo: g.maxCombo, achievements: [] };
+      this.overlay = 'revive';
+      return;
+    }
+    this.settle();
+  }
+
+  // 真正结束这一局：写入存档、上报排行榜、弹出结算
+  settle() {
+    const app = this.app;
+    const g = this.game;
+    const res = app.meta.finishRun({
+      wave: g.wave, kills: g.stats.kills, crits: g.stats.crits, bounces: g.stats.bounces,
+      bosses: g.stats.bosses, maxCombo: g.maxCombo, coins: g.coinCount, won: g.cleared,
+      relics: g.stats.relics, pickups: g.stats.pickups, shells: g.stats.shells,
+      seed: this.seed, fair: this.mode !== 'normal',
+    });
+    this.particles.clear();
+    this.result = { won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level, coins: res.coins, maxCombo: g.maxCombo, achievements: res.achievements, mode: this.mode, seed: this.seed };
+    // 结算面板上、 金币下面要显示的几行：成就、每日挑战成绩、好友挑战结果
+    const lines = [];
+    if (res.achievements && res.achievements.length) {
+      const a = res.achievements[0];
+      lines.push({ icon: 'trophy', color: '#6fd66b', text: '新成就：' + a.name + (res.achievements.length > 1 ? ' 等 ' + res.achievements.length + ' 项' : '') });
+    }
+    // 每日挑战：更新今天的最好成绩，刷新时发奖励
+    if (this.mode === 'daily') {
+      const daily = dailyFinish(app.save, g.wave, g.cleared, Date.now());
+      this.result.daily = daily;
+      app.platform.setLeaderboardScore('daily_' + Save.dayKey(), daily.best);
+      lines.push({ icon: 'star', color: '#ffe27a', text: daily.improved ? '今日最好 第 ' + daily.best + ' 波 · 奖励 +' + daily.reward : '今日最好 第 ' + daily.best + ' 波' });
+    }
+    // 好友挑战：超过好友的波次就算挑战成功
+    if (this.mode === 'challenge' && this.target > 0) {
+      const passed = settleChallenge(app.save, g.wave);
+      this.result.challenge = { target: this.target, passed };
+      app.save.save();
+      lines.push(passed
+        ? { icon: 'trophy', color: '#6fd66b', text: '挑战成功！超过了好友的第 ' + this.target + ' 波' }
+        : { icon: 'bolt', color: '#ff9a8a', text: '还差 ' + (this.target - g.wave + 1) + ' 波超过好友' });
+    }
+    this.result.lines = lines;
+    // 只有普通对局的成绩进历史最高榜
+    if (this.mode === 'normal') app.platform.setLeaderboardScore('best_wave', app.save.data.bestWave);
+    this.overlay = 'result';
+  }
+
+  revive() {
+    const app = this.app;
+    app.platform.showRewardedAd().then(ok => {
+      if (this.app.currentName !== 'play' || this.overlay !== 'revive') return;
+      if (!ok) { this.showToast('视频没有看完，无法复活'); return; }
+      this.reviveUsed = true;
+      this.game.revive();
+      this.overlay = null;
+      this.showToast('复活了，继续战斗', '#6fd66b');
+      app.sound.levelUp();
+    });
+  }
+
+  doubleCoins() {
+    const app = this.app;
+    app.platform.showRewardedAd().then(ok => {
+      if (this.app.currentName !== 'play' || this.overlay !== 'result' || !this.result) return;
+      if (!ok) { this.showToast('视频没有看完，金币没有翻倍'); return; }
+      app.save.addCoins(this.result.coins);
+      app.save.save();
+      this.result.coins *= 2;
+      this.doubled = true;
+      app.sound.coin();
+    });
+  }
+
+  shareResult() {
+    const app = this.app;
+    const res = this.result;
+    const card = app.meta.shareCard();
+    if (res) {
+      card.title = challengeTitle(res.wave);
+      // 分享链接里带上这一局的种子：好友点开就能打完全相同的一局僵尸。
+      // 每日挑战的种子只对当天的挑战有效，链接里不带，免得好友用天赋去打「同一局」
+      card.query = this.mode === 'daily' ? '' : buildChallengeQuery(res.wave, this.seed);
+    }
+    app.platform.share(card).then(ok => {
+      if (this.app.currentName !== 'play' || this.overlay !== 'result') return;
+      // ok 为 null 表示微信没有回调，不知道有没有真的分享出去：提示里只说链接已经带上
+      this.showToast(ok === false ? '分享没有完成' : '已带上挑战链接，好友点开就能打同一局', ok === false ? '#ff9a8a' : '#6fd66b');
+    });
+  }
+
+  leaveAfterRun() {
+    const app = this.app;
+    app.go('home');
+    app.platform.showInterstitial(120000);
+  }
+
+  saveTutorial() {
+    const app = this.app;
+    if (app.save.data.tutorialDone) return;
+    app.save.data.tutorialDone = true;
+    app.save.save();
+  }
+
+  // 弹层上各个按钮此刻的位置，供自动化测试与绘制使用
+  rects() { return overlayRects(this); }
+  choiceBoxes() { return choiceRects(this); }
+  choiceMaxScroll() { return attrMaxScroll(this); }
+  choiceBand() { return attrBand(this); }
+
+  // ---- 输入 ----
+  onPress(x, y) {
+    const app = this.app;
+    const g = this.game;
+    this.press = null;
+    // 升级界面里的列表：记下按下时的位置，用来区分「滑动列表」和「点选卡片」
+    this.drag = null;
+    if (this.overlay) { this.press = hitOverlay(this, x, y); return; }
+    if (g.state === 'levelup' || g.state === 'bossChoice') {
+      this.press = hitChoice(this, x, y);
+      // 只有没点在卡片上时才可能是滑动列表；点在卡片上时按下即选中项，小幅抖动不算滑动
+      this.drag = { x, y, scroll: this.attrScroll || 0, moved: false };
+      return;
+    }
+    const pause = pauseRect(this);
+    if (inside(pause, x, y)) { this.press = 'pause'; return; }
+    // 其余任何位置：按住就是握住支点
+    this.touch = { x, y };
+    g.setPointer(x, y);
+    if (this.guide === 1) this.guide = 2;
+  }
+
+  onMove(x, y) {
+    // 升级界面里上下拖动：滚动属性列表
+    if (this.drag && this.game.state === 'levelup') {
+      const dy = y - this.drag.y;
+      if (Math.abs(dy) > 8) this.drag.moved = true;
+      this.attrScroll = this.drag.scroll - dy;
+      const max = attrMaxScroll(this);
+      if (this.attrScroll < 0) this.attrScroll = 0;
+      if (this.attrScroll > max) this.attrScroll = max;
+      if (this.drag.moved) this.press = null;
+      return;
+    }
+    // 只有按住时移动才算拖动支点
+    if (!this.touch) return;
+    this.touch.x = x; this.touch.y = y;
+  }
+
+  onRelease(x, y) {
+    const app = this.app;
+    const g = this.game;
+    const p = this.press;
+    this.press = null;
+    this.drag = null;
+    this.touch = null;
+    g.release();
+
+    if (this.overlay) {
+      if (p && hitOverlay(this, x, y) === p) {
+        app.sound.uiTap();
+        if (p === 'resume') { this.overlay = null; app.sound.uiBack(); }
+        else if (p === 'again') {
+          this.saveTutorial();
+          // 每日挑战每天只有几次：回到挑战页，由玩家决定要不要用掉下一次
+          if (this.mode === 'daily') app.go('daily');
+          else this.enter(this.runParams);
+        }
+        else if (p === 'home') {
+          if (this.overlay === 'result') this.leaveAfterRun();
+          else { this.saveTutorial(); app.go('home'); }
+        }
+        else if (p === 'double') this.doubleCoins();
+        else if (p === 'share') this.shareResult();
+        else if (p === 'revive') this.revive();
+        else if (p === 'giveup') { this.settle(); app.sound.uiBack(); }
+      }
+      return;
+    }
+    if (p === 'pause') { if (inside(pauseRect(this), x, y)) { app.sound.uiTap(); this.overlay = 'pause'; } return; }
+    // 升级界面是在击杀时突然弹出的，这时手指往往还按在屏幕上。
+    // 这一下松手只是因为弹出了界面，不算点击，更不能当成选中了手指底下那张卡片
+    if (p && (g.state === 'levelup' || g.state === 'bossChoice')) {
+      if (hitChoice(this, x, y) === p) {
+        app.sound.uiTap();
+        if (g.state === 'levelup') g.pickRelic(p);
+        else g.pickBossRelic(p);
+      }
+    }
+  }
+}
+
+// ---- 绘制 ----
+import { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast } from './swingDraw.js';
+import { drawChoices, drawBossChoice, drawPause, drawResult, drawRevive } from './playOverlays.js';
+
+SwingScene.prototype.draw = function (ctx) {
+  const g = this.game;
+  drawSwing(ctx, this);
+  if (!this.overlay && g.state !== 'levelup' && g.state !== 'bossChoice') {
+    drawCombo(ctx, this);
+    // 通关横幅和新手引导在同一位置：横幅出现的那几秒先不画引导
+    if (this.guide === 1 && !(this.clearBanner > 0)) drawSwingGuide(ctx, this);
+    drawFingerHint(ctx, this);
+    drawClearBanner(ctx, this);
+    drawResumeHint(ctx, this);
+  }
+  if (g.state === 'levelup') drawChoices(ctx, this);
+  else if (g.state === 'bossChoice') drawBossChoice(ctx, this);
+  if (this.overlay === 'pause') drawPause(ctx, this);
+  else if (this.overlay === 'result') drawResult(ctx, this);
+  else if (this.overlay === 'revive') drawRevive(ctx, this);
+  // 提示文字画在最上层
+  drawPlayToast(ctx, this);
+};

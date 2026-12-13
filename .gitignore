@@ -1,0 +1,9 @@
+node_modules/
+dist/
+# 生图原图（约 70 MB）与开发截图（约 66 MB）不进仓库
+assets/raw/
+tools/shots/
+tools/_orig/
+*.log
+.DS_Store
+Thumbs.db

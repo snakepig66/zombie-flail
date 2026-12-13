@@ -1,0 +1,873 @@
+// 《向僵尸抡锤》规则层的测试：支点与链条、惯性甩动、扫中打爆、连锁、连击、波次与复活。
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Swing, xpNeed, waveHpMult } from '../src/game/swing.js';
+import { SWING, SWING_RELICS, SWING_BOSS_RELICS } from '../src/game/data.js';
+
+const FIELD = { left: 14, right: 361, top: 70, bottom: 640 };
+
+function make(seed) {
+  const g = new Swing({ seed: seed || 1, field: FIELD });
+  g.events.length = 0;
+  return g;
+}
+
+// 推进 n 帧，并把事件按类型收集起来
+function run(g, frames, each) {
+  const seen = [];
+  for (let i = 0; i < frames; i++) {
+    if (each) each(g, i);
+    g.update(1 / 60);
+    for (const e of g.events) seen.push(e);
+    g.events.length = 0;
+  }
+  return seen;
+}
+
+// 把一只僵尸放到链锤前方，静止不动
+function putShot(g, x, y, hp) {
+  g.shots.push({ id: 999 + g.shots.length, x, y, vx: 0, vy: 0, hp: hp || 10, maxHp: hp || 10, r: SWING.shotSize, boss: false, dead: false, hue: 40, hitFlash: 0 });
+  return g.shots[g.shots.length - 1];
+}
+
+test('链锤被链子拴在支点上，甩不出去', () => {
+  const g = make();
+  // 把链锤用力向右甩
+  g.core.vx = 2000;
+  run(g, 90);
+  const d = Math.hypot(g.core.x - g.pivot.x, g.core.y - g.pivot.y);
+  assert.ok(d <= g.chainLen + 1, '星核离支点的距离不应超过链长，实际 ' + d.toFixed(1) + ' / ' + g.chainLen);
+});
+
+test('手指是支点：支点跟着手指走，链锤被链子拖着走', () => {
+  const g = make();
+  const x0 = g.core.x;
+  // 把支点猛地拖到左边：链子绷直后会把链锤拽过去
+  g.setPivot(FIELD.left + 10, g.pivot.y);
+  run(g, 120);
+  assert.ok(g.core.x < x0 - 60, '支点移到左边后，星核应当被拖过去，实际只移动了 ' + (g.core.x - x0).toFixed(1));
+});
+
+test('甩得快才算攻击：慢慢挪动链锤不会打爆僵尸', () => {
+  const g = make();
+  const s = putShot(g, g.core.x, g.core.y);
+  g.core.vx = 0; g.core.vy = 0;
+  run(g, 30);
+  assert.equal(s.dead, false, '星核没有速度时不应打爆弹幕');
+  assert.equal(s.hp, 10);
+});
+
+test('高速扫过会打爆僵尸，速度越快伤害越高', () => {
+  const hit = speed => {
+    const g = make(3);
+    // 把僵尸放在链锤这一帧扫过的路径上：链锤垂在支点下方，向右甩时贴着底部弧线扫过去
+    const startY = g.core.y;
+    const s = putShot(g, g.core.x + 10, startY, 100000);
+    g.core.vx = speed;
+    g.update(1 / 60);
+    return 100000 - s.hp;
+  };
+  const slow = hit(1200), fast = hit(3600);
+  assert.ok(slow > 0, '扫中弹幕应当造成伤害');
+  assert.ok(fast > slow * 2, '甩得更快应当造成更高伤害，实际 ' + fast.toFixed(1) + ' 对 ' + slow.toFixed(1));
+});
+
+test('打爆僵尸会掉金币，金币落到底部就被收走', () => {
+  const g = make(4);
+  const s = putShot(g, g.core.x + 60, g.core.y, 1);
+  g.core.vx = 1500;
+  const ev = run(g, 240);
+  assert.ok(ev.some(e => e.type === 'kill'), '应当出现击杀事件');
+  assert.ok(ev.some(e => e.type === 'boom'), '应当出现爆炸事件');
+  assert.ok(g.coinCount > 0, '金币落到底部后应当被收走，实际 ' + g.coinCount);
+});
+
+test('连锁：一只僵尸爆炸会炸飞旁边的僵尸', () => {
+  const g = make(5);
+  const a = putShot(g, g.core.x + 60, g.core.y, 1);
+  putShot(g, a.x + 30, a.y, 1);
+  putShot(g, a.x + 60, a.y, 1);
+  g.core.vx = 1500;
+  const kills = run(g, 120).filter(e => e.type === 'kill').length;
+  assert.equal(kills, 3, '三颗挨着的弹幕应当全部被连锁引爆，实际 ' + kills);
+});
+
+test('连击：短时间内连续引爆会累加，超时后清零', () => {
+  const g = make(6);
+  g.explode(putShot(g, 100, 100, 1), 0);
+  g.explode(putShot(g, 300, 100, 1), 0);
+  assert.equal(g.combo, 2);
+  assert.equal(g.maxCombo, 2);
+  run(g, Math.ceil(SWING.comboWindow * 60) + 5);
+  assert.equal(g.combo, 0, '超过连击窗口后应当清零');
+  assert.equal(g.maxCombo, 2, '最高连击应当保留');
+});
+
+test('漏掉僵尸会扣生命，生命用完就失败', () => {
+  const g = make(7);
+  g.toSpawn = 0;
+  g.lives = 2;
+  g.grace = 0;
+  putShot(g, g.pivot.x, g.pivot.y, 10);
+  run(g, 2);
+  assert.equal(g.lives, 1);
+  // 等被击中后的无敌时间过去，下一颗才会再次造成伤害
+  run(g, Math.ceil(SWING.hitShield * 60) + 2);
+  putShot(g, g.pivot.x + 5, g.pivot.y, 10);
+  run(g, 2);
+  assert.equal(g.lives, 0);
+  assert.equal(g.state, 'over');
+});
+
+test('复活会恢复生命并清空场上僵尸，只能用一次', () => {
+  const g = make(8);
+  g.state = 'over'; g.lives = 0;
+  putShot(g, 200, 200, 10);
+  assert.equal(g.revive(), true);
+  assert.equal(g.lives, SWING.lives);
+  assert.equal(g.shots.length, 0, '复活后场上不应残留弹幕');
+  g.state = 'over';
+  assert.equal(g.revive(), false, '同一局不能复活两次');
+});
+
+test('升级后列出四项强化供自选，选了之后数值确实变化', () => {
+  const g = make(9);
+  g.pending = 1;
+  g.state = 'levelup';
+  g.choices = g.rollChoices();
+  assert.equal(g.choices.length, SWING.choices, '每次应当列出四项强化');
+  assert.equal(new Set(g.choices.map(c => c.id)).size, SWING.choices, '列出的强化不应当重复');
+  for (const c of g.choices) assert.ok(SWING_RELICS.some(r => r.id === c.id), '列出的应当都是强化：' + c.id);
+  // 连抽很多批：每一批都是四项、互不重复，而且八种强化都会轮到
+  const seen = new Set();
+  for (let i = 0; i < 60; i++) {
+    const list = g.rollChoices();
+    assert.equal(list.length, SWING.choices);
+    assert.equal(new Set(list.map(c => c.id)).size, SWING.choices);
+    for (const c of list) seen.add(c.id);
+  }
+  assert.equal(seen.size, SWING_RELICS.length, '每一项强化都应当有机会出现');
+  // 拿满的强化不再出现；全部拿满时一项都不列
+  g.relics.wind = 99;
+  for (let i = 0; i < 30; i++) assert.ok(!g.rollChoices().some(c => c.id === 'wind'), '拿满的强化不应当再出现');
+  for (const r of SWING_RELICS) g.relics[r.id] = r.max;
+  assert.equal(g.rollChoices().length, 0, '全部拿满时不列任何强化');
+  g.relics.wind = 0;
+  const before = g.handBoost;
+  g.choices = [{ id: 'wind', rarity: 'common' }];
+  assert.equal(g.pickRelic('wind'), true);
+  assert.ok(g.handBoost > before, '选了疾风之后手指的发力应当更强');
+  assert.equal(g.pickRelic('wind'), false, '同一轮不能重复选');
+});
+
+test('双锤：到等级才出现，只能拿一次，拿到后有两个锤头', () => {
+  const g = make(31);
+  assert.equal(g.twinOffered(), false, '一级时不该出现');
+  assert.equal(g.rollChoices().some(c => c.id === 'twin'), false);
+  assert.equal(g.core2, null);
+  g.level = SWING.twinLevel;
+  const list = g.rollChoices();
+  assert.equal(list.length, SWING.choices, '双锤占四项里的一格');
+  assert.equal(list[list.length - 1].id, 'twin', '双锤排在最后');
+  assert.equal(new Set(list.map(c => c.id)).size, list.length, '不应当重复');
+  g.pending = 1;
+  g.state = 'levelup';
+  g.choices = list;
+  assert.equal(g.pickRelic('twin'), true);
+  assert.equal(g.twin, true);
+  assert.ok(g.core2, '应当有第二个锤头');
+  assert.ok(g.events.some(e => e.type === 'twin'), '应当发出拿到双锤的事件');
+  assert.equal(g.twinOffered(), false, '拿过之后不再出现');
+  for (let i = 0; i < 20; i++) assert.equal(g.rollChoices().some(c => c.id === 'twin'), false);
+});
+
+test('双锤：第二个锤头拴在第一个锤头后面，甩起来不会脱链、不会飞出场地', () => {
+  const g = make(32);
+  g.addTwin();
+  let maxGap = 0, frames = 0;
+  for (let i = 0; i < 900; i++) {
+    g.setPivot(187 + Math.cos(i * 0.34) * 54, 400 + Math.sin(i * 0.34) * 54);
+    g.update(1 / 60);
+    if (g.state !== 'aim') { g.pickRelic(g.choices[0].id); continue; }
+    frames++;
+    const h = g.core2;
+    assert.ok(Number.isFinite(h.x) && Number.isFinite(h.y) && Number.isFinite(g.core2Speed), '第二个锤头的位置和速度不能是 NaN');
+    assert.ok(h.x >= FIELD.left && h.x <= FIELD.right && h.y >= FIELD.top && h.y <= FIELD.bottom, '第二个锤头不应当飞出场地');
+    maxGap = Math.max(maxGap, Math.hypot(h.x - g.core.x, h.y - g.core.y));
+  }
+  assert.ok(frames > 300, '应当真的抡了几百帧，实际 ' + frames);
+  assert.ok(maxGap <= g.chain2Len + 1e-6, '两节链子不会拉断，实际最长 ' + maxGap.toFixed(2));
+  assert.ok(g.core2Speed > 0, '第二个锤头应当在动');
+});
+
+test('双锤：第二个锤头也能打爆僵尸', () => {
+  const g = make(33);
+  g.addTwin();
+  g.toSpawn = 0;
+  const s = putShot(g, g.core2.x + 10, g.core2.y, 1);
+  g.core2.vx = 1500;
+  g.update(1 / 60);
+  assert.equal(s.dead, true, '第二个锤头应当能把僵尸打爆');
+  assert.ok(g.events.some(e => e.type === 'boom'), '应当有爆炸事件');
+  assert.ok(g.stats.bounces >= 1);
+});
+
+test('僵尸王强化会生效，叠层时效果递减', () => {
+  const g = make(10);
+  const atk = g.atk, len = g.chainLen, size = g.coreSize;
+  g.bossRelics.push('boss_power');
+  const one = g.atk;
+  assert.ok(one > atk, '力量觉醒应当提高伤害');
+  g.bossRelics.push('boss_power');
+  const two = g.atk;
+  assert.ok(two > one, '第二层仍然应当提高伤害');
+  assert.ok(two - one < one - atk, '第二层的提升应当比第一层小');
+  // 巨型锤头只放大锤头，不改链长：链子变长对匀速画圈的打法是陷阱
+  g.bossRelics.push('boss_reach');
+  assert.ok(g.coreSize > size);
+  assert.equal(g.chainLen, len);
+});
+
+test('波次越高僵尸越硬', () => {
+  let last = 0;
+  for (let w = 1; w <= 15; w++) {
+    assert.ok(waveHpMult(w) > last, '第 ' + w + ' 波的弹幕应当比上一波硬');
+    last = waveHpMult(w);
+  }
+});
+
+test('配置完整：强化与僵尸王强化都有名称和说明', () => {
+  assert.ok(SWING_RELICS.length >= 7);
+  assert.ok(SWING_BOSS_RELICS.length >= 2);
+  for (const r of SWING_RELICS.concat(SWING_BOSS_RELICS)) assert.ok(r.id && r.name && r.desc, r.id + ' 缺少名称或说明');
+});
+
+test('同一个种子产生完全相同的一局', () => {
+  const play = seed => {
+    const g = new Swing({ seed, field: FIELD });
+    for (let i = 0; i < 600; i++) {
+      // 画圈甩动
+      g.setPivot(187 + Math.cos(i * 0.12) * 90, 400 + Math.sin(i * 0.12) * 90);
+      if (g.state === 'levelup') g.pickRelic(g.choices[0].id);
+      else if (g.state === 'bossChoice') g.pickBossRelic(g.choices[0]);
+      g.update(1 / 60);
+    }
+    return [g.wave, g.stats.kills.toFixed(3), g.coinCount.toFixed(3), g.maxCombo, g.lives].join('|');
+  };
+  assert.equal(play(77), play(77));
+});
+
+test('开局保护：头几秒僵尸碰到支点不扣生命', () => {
+  const g = make(11);
+  g.toSpawn = 0;
+  putShot(g, g.pivot.x, g.pivot.y, 10);
+  run(g, 2);
+  assert.equal(g.lives, SWING.lives, '开局保护期内被弹幕碰到不应当扣生命');
+});
+
+test('被击中后短暂无敌：连续两只僵尸同时闯进来只扣一次', () => {
+  const g = make(12);
+  g.toSpawn = 0;
+  g.grace = 0;
+  putShot(g, g.pivot.x, g.pivot.y, 10);
+  putShot(g, g.pivot.x + 4, g.pivot.y, 10);
+  run(g, 2);
+  assert.equal(g.lives, SWING.lives - 1, '同时闯进来的两颗弹幕应当只扣 1 点生命，实际剩余 ' + g.lives);
+});
+
+test('僵尸一定会追上支点：把支点挪开也不会有僵尸永远留在场上', () => {
+  const g = make(13);
+  g.toSpawn = 0;
+  g.grace = 0;
+  g.lives = 99;
+  // 放一圈静止的僵尸，然后把支点挪到角落
+  const mine = [];
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * Math.PI * 2;
+    mine.push(putShot(g, g.pivot.x + Math.cos(a) * 200, g.pivot.y + Math.sin(a) * 200, 10));
+  }
+  g.setPivot(FIELD.left + 10, FIELD.top + 10);
+  // 只关掉后续生成，单独验证这 8 颗的去向
+  g.spawnShot = () => {};
+  run(g, 60 * 12);
+  const left = mine.filter(x => !x.dead).length;
+  assert.equal(left, 0, '12 秒后放进去的 8 颗弹幕应当全部被清掉，实际剩余 ' + left);
+});
+
+test('强化有稀有度：稀有度越高，一次选择抵的等级越多', () => {
+  const g = make(14);
+  let best = 0;
+  const kinds = new Set();
+  for (let i = 0; i < 200; i++) {
+    const cs = g.rollChoices();
+    for (const c of cs) {
+      kinds.add(c.rarity);
+      g.relics = {}; g.state = 'levelup'; g.pending = 1; g.choices = [c];
+      g.pickRelic(c.id);
+      best = Math.max(best, g.lv(c.id));
+    }
+  }
+  assert.ok(kinds.size >= 3, '多次抽取应当出现多种稀有度，实际 ' + [...kinds].join(','));
+  assert.ok(best >= 2, '高稀有度应当一次抵多级，实际最多 ' + best);
+});
+
+test('强化全部拿满后，升级折算成金币，不会卡在没有选项的三选一', () => {
+  const g = make(15);
+  for (const r of SWING_RELICS) g.relics[r.id] = r.max;
+  g.pending = 1;
+  g.state = 'aim';
+  g.toSpawn = 0;
+  g.wave = 3;
+  g.events.length = 0;
+  const coins = g.coinCount;
+  g.endWave();
+  assert.notEqual(g.state, 'levelup', '不应停在空的三选一');
+  assert.equal(g.pending, 0);
+  assert.ok(g.coinCount > coins, '应当折算成金币');
+  assert.ok(g.events.some(e => e.type === 'relicFull'));
+});
+
+test('升级会在击杀时立刻弹出，选择期间战场暂停', () => {
+  const g = make(21);
+  g.toSpawn = 0;
+  g.grace = 0;
+  const s = putShot(g, g.core.x + 10, g.core.y, 1);
+  g.core.vx = 1500;
+  // 击杀前把经验推到只差 1 点
+  g.xp = xpNeed(g.level) - 1;
+  g.update(1 / 60);
+  assert.equal(s.dead, true, '弹幕应当被打爆');
+  assert.equal(g.state, 'levelup', '经验一满就应当弹出升级界面，实际状态 ' + g.state);
+  assert.equal(g.choices.length, SWING.choices);
+  const t0 = g.time;
+  const lives = g.lives;
+  g.update(1);
+  g.update(1);
+  assert.equal(g.time, t0, '选择期间时间不应当流逝');
+  assert.equal(g.lives, lives, '选择期间不会受到伤害');
+  assert.equal(g.pickRelic('nope'), false, '不能选列表里没有的强化');
+  const id = g.choices[0].id;
+  assert.equal(g.pickRelic(id), true);
+  assert.equal(g.state, 'aim', '选完之后回到战斗');
+  assert.equal(g.pickRelic(id), false, '同一轮不能重复选');
+  g.update(1 / 60);
+  assert.ok(g.time > t0, '选完后战场恢复');
+});
+
+test('自选强化：想加什么就加什么，稀有度决定一次加几级', () => {
+  const g = make(22);
+  g.pending = 1;
+  g.state = 'levelup';
+  g.choices = [{ id: 'sharp', rarity: 'legendary' }, { id: 'wind', rarity: 'common' }];
+  const atk = g.atk;
+  assert.equal(g.pickRelic('sharp'), true);
+  assert.equal(g.lv('sharp'), 6, '传奇稀有度一次抵 6 级');
+  assert.ok(g.atk > atk * 1.8, '伤害应当明显提高');
+  assert.equal(g.lv('wind'), 0, '没选的强化不受影响');
+});
+
+test('铁锅僵尸：必须砸碎全部铁锅才能伤到本体', () => {
+  const g = make(23);
+  g.rng.next = () => 0.99;            // 不出暴击
+  const s = putShot(g, g.core.x + 10, g.core.y, 10);
+  s.shell = 3;
+  g.core.vx = 2400;
+  // 第一次撞击：碎一层壳，本体不掉血
+  g.update(1 / 60);
+  assert.equal(s.shell, 2, '一次撞击只碎一层壳');
+  assert.equal(s.hp, 10, '还有甲壳时本体不掉血');
+  assert.equal(s.dead, false);
+  // 等击壳间隔过去，再撞两次
+  for (let i = 0; i < 10; i++) g.update(1 / 60);
+  g.core.x = s.x - 10; g.core.y = s.y; g.core.vx = 2400; g.core.vy = 0;
+  g.update(1 / 60);
+  assert.equal(s.shell, 1);
+  for (let i = 0; i < 10; i++) g.update(1 / 60);
+  g.core.x = s.x - 10; g.core.y = s.y; g.core.vx = 2400; g.core.vy = 0;
+  g.update(1 / 60);
+  assert.equal(s.shell, 0, '三次撞击碎完三层壳');
+  // 壳碎完了，下一次撞击才伤到本体
+  for (let i = 0; i < 10; i++) g.update(1 / 60);
+  g.core.x = s.x - 10; g.core.y = s.y; g.core.vx = 2400; g.core.vy = 0;
+  g.update(1 / 60);
+  assert.ok(s.hp < 10 || s.dead, '甲壳碎完后本体应当受伤');
+});
+
+test('砸锅：每次撞击多砸碎几口铁锅，暴击也多砸碎一层', () => {
+  const g = make(24);
+  g.relics.break = 2;
+  g.rng.next = () => 0.99;
+  const s = putShot(g, g.core.x + 10, g.core.y, 10);
+  s.shell = 5;
+  g.core.vx = 2400;
+  g.update(1 / 60);
+  assert.equal(s.shell, 2, '破甲 2 级时一次撞击碎 3 层');
+  assert.equal(g.stats.shells, 3);
+});
+
+test('爆炸会震掉相邻铁锅僵尸的全部铁锅，但打不到本体', () => {
+  const g = make(25);
+  const a = putShot(g, g.core.x + 60, g.core.y, 1);
+  const b = putShot(g, a.x + 30, a.y, 5);
+  b.shell = 2;
+  g.core.vx = 1500;
+  run(g, 3);
+  assert.equal(a.dead, true, '没有甲壳的弹幕被打爆');
+  assert.equal(b.dead, false, '有甲壳的弹幕不会被连锁直接引爆');
+  assert.equal(b.shell, 0, '爆炸震掉全部甲壳');
+  assert.equal(b.hp, 5, '爆炸打不到甲壳弹幕的本体');
+});
+
+test('第 3 波起会出现铁锅僵尸，通关前都是一层', () => {
+  let armored = 0, total = 0, maxShell = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const g = new Swing({ seed, field: FIELD });
+    for (let w = 1; w <= 15; w++) {
+      if (w > 1) g.startWave(w);
+      g.toSpawn = Math.min(g.toSpawn, 40);
+      while (g.toSpawn > 0) { g.toSpawn--; g.spawnShot(); }
+    }
+    for (const s of g.shots) { total++; if (s.maxShell > 0) { armored++; maxShell = Math.max(maxShell, s.maxShell); } }
+  }
+  assert.ok(armored > 0, '第 3 波之后应当出现甲壳弹幕');
+  assert.ok(armored / total > 0.15 && armored / total < 0.5, '甲壳弹幕占比应当适中，实际 ' + (armored / total * 100).toFixed(0) + '%');
+  assert.equal(maxShell, 1, '通关前的甲壳应当只有一层：两层壳会让匀速画圈的打法直接停住');
+});
+test('铁锅层数：通关前一层，无尽模式里每 5 波加一层，最多三层', () => {
+  const shells = w => { const g = make(5); g.wave = w; g.armorBudget = 1; g.toSpawn = 3; g.spawnShot('basic'); return g.shots[g.shots.length - 1].shell; };
+  assert.equal(shells(2), 0, '第 2 波还没有甲壳');
+  assert.equal(shells(3), 1);
+  assert.equal(shells(8), 1);
+  assert.equal(shells(15), 1, '通关前的最后一波仍是一层');
+  assert.equal(shells(16), 2, '进入无尽模式后变成两层');
+  assert.equal(shells(20), 2);
+  assert.equal(shells(21), 3, '第 21 波起三层');
+  assert.equal(shells(40), 3, '最多三层');
+});
+
+
+test('前两波没有铁锅僵尸', () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const g = new Swing({ seed, field: FIELD });
+    g.startWave(1);
+    while (g.toSpawn > 0) { g.toSpawn--; g.spawnShot(); }
+    g.startWave(2);
+    while (g.toSpawn > 0) { g.toSpawn--; g.spawnShot(); }
+    assert.equal(g.shots.filter(s => s.shell > 0).length, 0, '第 1、2 波不应当出现甲壳弹幕');
+  }
+});
+
+test('无尽模式：撑过第 15 波后继续往下打，难度递增', () => {
+  const g = make(26);
+  g.wave = SWING.waves;
+  g.state = 'aim';
+  g.toSpawn = 0;
+  g.shots.length = 0;
+  g.pending = 0;
+  g.bossDown = true;      // 第 15 波的僵尸王已经被打掉
+  g.events.length = 0;
+  g.endWave();
+  assert.equal(g.cleared, true, '撑过第 15 波应当记为已通关');
+  assert.ok(g.events.some(e => e.type === 'clear'), '通关时应当发出通关事件');
+  // 第 15 波是僵尸王波：先选僵尸王强化
+  assert.equal(g.state, 'bossChoice', '通关后仍然先选首领强化');
+  assert.equal(g.pickBossRelic(g.choices[0]), true);
+  assert.equal(g.state, 'aim');
+  assert.equal(g.wave, SWING.waves + 1, '通关后进入下一波，实际第 ' + g.wave + ' 波');
+  // 难度逐波递增
+  let lastCount = 0, lastGap = 99, lastHp = 0, lastSpeed = 0;
+  for (let w = 1; w <= 30; w++) {
+    g.startWave(w);
+    const count = g.toSpawn;
+    assert.ok(count >= lastCount, '第 ' + w + ' 波的弹幕数不应少于上一波');
+    assert.ok(g.spawnGap <= lastGap + 1e-9, '第 ' + w + ' 波的间隔不应长于上一波');
+    lastCount = count; lastGap = g.spawnGap;
+    // 只比较普通僵尸：指定种类，避开铁锅名额与僵尸王生成的时机
+    g.wave = w; g.toSpawn = 3; g.armorBudget = 0;
+    g.spawnShot('basic');
+    const s = g.shots[g.shots.length - 1];
+    if (w > 15) {
+      assert.ok(s.hp > lastHp, '无尽模式里第 ' + w + ' 波的弹幕应当比上一波硬');
+      assert.ok(Math.hypot(s.vx, s.vy) > lastSpeed, '无尽模式里第 ' + w + ' 波的弹幕应当比上一波快');
+    }
+    lastHp = s.hp; lastSpeed = Math.hypot(s.vx, s.vy);
+  }
+});
+
+test('无尽模式里强化全部拿满后，升级折算成伤害与金币', () => {
+  const g = make(27);
+  for (const r of SWING_RELICS) g.relics[r.id] = r.max;
+  g.pending = 2;
+  g.state = 'aim';
+  g.wave = 20;
+  const atk = g.atk, coins = g.coinCount;
+  g.events.length = 0;
+  g.xp = 0;
+  g.explode(putShot(g, 100, 100, 1), 0);
+  g.explode(putShot(g, 300, 100, 1), 0);
+  g.explode(putShot(g, 300, 300, 1), 0);
+  g.update(1 / 60);
+  assert.equal(g.state, 'aim', '没有可选的强化时不应停在升级界面');
+  assert.equal(g.pending, 0);
+  assert.equal(g.overloads, 2);
+  assert.ok(g.atk > atk, '多出来的升级应当折算成伤害');
+  assert.ok(g.coinCount > coins);
+});
+
+test('通关之后僵尸王波照样出现，僵尸王强化照样可选', () => {
+  const g = make(28);
+  g.wave = 20;
+  g.state = 'aim';
+  g.toSpawn = 0;
+  g.shots.length = 0;
+  g.cleared = true;
+  g.bossDown = true;
+  g.endWave();
+  assert.equal(g.state, 'bossChoice', '无尽模式里每 5 波仍然有首领强化');
+  assert.equal(g.pickBossRelic(g.choices[0]), true);
+  assert.equal(g.wave, 21);
+  assert.equal(g.state, 'aim');
+});
+
+// ---- 僵尸种类 ----
+
+test('钱袋僵尸：第 2 波起每波一只，不伤人，打中掉一大把金币', () => {
+  // 第 1 波没有钱袋僵尸
+  const first = make(30);
+  first.lives = 99;
+  const seen1 = [];
+  for (let i = 0; i < 60 * 60 && first.wave === 1; i++) {
+    first.update(1 / 60);
+    for (const e of first.events) seen1.push(e);
+    first.events.length = 0;
+  }
+  assert.ok(first.wave >= 2, '第 1 波应当已经打完');
+  assert.equal(seen1.some(e => e.type === 'goldSpawn'), false, '第 1 波不应当出现金库弹');
+  // 第 2 波放到一半时出现
+  const g = make(30);
+  g.startWave(2);
+  g.lives = 99;
+  let gold = null;
+  for (let i = 0; i < 60 * 60 && !gold; i++) { g.update(1 / 60); g.events.length = 0; gold = g.shots.find(s => s.kind === 'gold'); }
+  assert.ok(gold, '第 2 波应当出现金库弹');
+  // 它飞到支点身上也不扣生命
+  g.grace = 0;
+  g.toSpawn = 0;
+  g.shots = [gold];
+  gold.x = g.pivot.x; gold.y = g.pivot.y;
+  run(g, 5);
+  assert.equal(g.lives, 99, '金库弹碰到支点不应当扣生命');
+  assert.equal(gold.dead, false);
+  // 打中：掉一大把金币，给 3 点经验
+  g.shots = [gold];
+  gold.x = g.core.x + 10; gold.y = g.core.y;
+  g.core.vx = 2400; g.core.vy = 0;
+  const xp = g.xp;
+  g.update(1 / 60);
+  assert.equal(gold.dead, true, '金库弹应当被打爆');
+  assert.ok(g.coins.length >= SWING.goldCoins, '金库弹应当掉一大把金币，实际 ' + g.coins.length);
+  assert.equal(g.xp - xp, SWING.goldXp);
+});
+
+test('钱袋僵尸：场上没有别的僵尸时会加速离开', () => {
+  const g = make(31);
+  g.toSpawn = 0;
+  g.spawnGold();
+  const gold = g.shots[0];
+  const x0 = gold.x, y0 = gold.y;
+  run(g, 30);
+  const fast = Math.hypot(gold.x - x0, gold.y - y0);
+  assert.ok(fast > SWING.goldSpeed * 2, '没有别的弹幕时应当加速离开，30 帧只飞了 ' + fast.toFixed(1));
+});
+
+test('寄生僵尸：打爆后裂成两只小僵尸，小僵尸不给经验', () => {
+  const g = make(32);
+  g.toSpawn = 0;
+  const s = putShot(g, 100, 100, 1);
+  s.kind = 'split';
+  g.explode(s, 0);
+  const shards = g.shots.filter(x => x.kind === 'shard');
+  assert.equal(shards.length, SWING.splitCount, '应当裂成 ' + SWING.splitCount + ' 颗碎片');
+  assert.ok(g.events.some(e => e.type === 'split'));
+  const xp = g.xp;
+  assert.equal(xp, 1, '分裂弹本身给 1 点经验');
+  // 碎片刚裂出来时不吃爆炸
+  for (const sh of shards) assert.ok(sh.fresh > 0);
+  for (const sh of shards) g.explode(sh, 0);
+  assert.equal(g.xp, xp, '碎片不应当给经验');
+});
+
+test('寄生僵尸：小僵尸刚裂出来的一小段时间里打不到、也伤不了人', () => {
+  const g = make(33);
+  g.toSpawn = 0;
+  g.grace = 0;
+  // 保护期内：链锤扫不到它
+  const s = putShot(g, g.core.x + 10, g.core.y, 10);
+  s.fresh = SWING.freshTime;
+  g.core.vx = 2400; g.core.vy = 0;
+  g.update(1 / 60);
+  assert.equal(s.hp, 10, '保护期内星核不应当打中碎片');
+  // 保护期内：它压在支点上也不扣生命
+  const g2 = make(33);
+  g2.toSpawn = 0;
+  g2.grace = 0;
+  const t = putShot(g2, g2.pivot.x, g2.pivot.y, 10);
+  t.kind = 'shard';
+  t.fresh = SWING.freshTime;
+  run(g2, 10);
+  assert.equal(g2.lives, SWING.lives, '保护期内碎片不应当伤人');
+  run(g2, 30);
+  assert.equal(g2.lives, SWING.lives - 1, '保护期过后碎片照样会伤人');
+});
+
+test('狂奔僵尸：靠近支点后蓄力，再沿直线冲出去，方向定死', () => {
+  const g = make(34);
+  g.toSpawn = 0;
+  g.grace = 0;
+  g.lives = 99;
+  const s = putShot(g, g.pivot.x + 150, g.pivot.y, 100000);
+  s.kind = 'dash'; s.phase = 'approach'; s.dashCd = 0; s.baseSpeed = SWING.shotSpeed; s.born = g.time;
+  g.update(1 / 60);
+  assert.equal(s.phase, 'windup', '进入蓄力范围后应当停下来蓄力');
+  assert.ok(g.events.some(e => e.type === 'dashWarn'));
+  const ev = run(g, Math.ceil(SWING.dashWindup * 60) + 1);
+  assert.equal(s.phase, 'dash', '蓄力结束后应当冲出去');
+  assert.ok(ev.some(e => e.type === 'dash'));
+  const sp = Math.hypot(s.vx, s.vy);
+  assert.ok(Math.abs(sp - SWING.shotSpeed * SWING.dashSpeed) < 30, '冲刺速度应当是基准速度的 ' + SWING.dashSpeed + ' 倍，实际 ' + sp.toFixed(0));
+  // 冲刺途中把支点挪到另一边：方向不变
+  const a0 = Math.atan2(s.vy, s.vx);
+  g.target.x = FIELD.left + 5; g.target.y = FIELD.top + 5;
+  run(g, 10);
+  const a1 = Math.atan2(s.vy, s.vx);
+  assert.ok(Math.abs(a1 - a0) < 1e-6, '冲刺途中不应当转向');
+  // 冲完之后回到普通追踪，速度降回来
+  run(g, Math.ceil(SWING.dashTime * 60));
+  assert.equal(s.phase, 'approach');
+  assert.ok(Math.hypot(s.vx, s.vy) < sp * 0.5, '冲完后速度应当降回正常水平');
+});
+
+test('僵尸王：每过几秒在身边放出小僵尸，场上数量有上限', () => {
+  const g = make(35);
+  g.wave = 5;
+  g.toSpawn = 0;
+  g.spawnShot();
+  const boss = g.shots[g.shots.length - 1];
+  assert.equal(boss.boss, true, '第 5 波的最后一只应当是首领');
+  g.toSpawn = 0;
+  g.lives = 99;
+  g.grace = 0;
+  // 僵尸王飞得慢：基准速度是普通僵尸的 bossSpeed 倍
+  const basic = make(35);
+  basic.wave = 5; basic.toSpawn = 10; basic.armorBudget = 0;
+  basic.spawnShot('basic');
+  assert.ok(Math.hypot(boss.vx, boss.vy) < Math.hypot(basic.shots[0].vx, basic.shots[0].vy) * 0.7, '首领应当比普通弹幕飞得慢');
+  const ev = run(g, Math.ceil(SWING.bossSummonGap * 0.7 * 60) + 3);
+  assert.ok(ev.some(e => e.type === 'summon'), '首领应当召唤小弹幕');
+  assert.ok(g.shots.some(s => s.minion), '场上应当有小弹幕');
+  // 反复召唤：场上小僵尸不超过上限
+  for (let i = 0; i < 20; i++) g.summonMinions(boss);
+  assert.ok(g.shots.filter(s => s.minion).length <= SWING.bossMinionMax, '小弹幕数量不应当超过上限');
+});
+
+// ---- 暴走 ----
+
+test('暴走：连击攒满后进入，伤害、体型、范围都变大，慢速也能打爆', () => {
+  const g = make(36);
+  g.toSpawn = 0;
+  g.charge = 99.5;
+  const atk = g.atk, size = g.coreSize, blast = g.blastRadius;
+  g.explode(putShot(g, 100, 100, 1), 0);
+  assert.ok(g.overdrive > 0, '超载槽攒满后应当进入超载');
+  assert.ok(g.events.some(e => e.type === 'overdrive'));
+  assert.ok(g.atk > atk * 1.4 && g.coreSize > size * 1.2 && g.blastRadius > blast * 1.3);
+  assert.equal(g.charge, 0, '进入超载后超载槽清零');
+  // 慢速也能打：平时要 600 以上的速度，暴走时只要一半
+  assert.ok(g.hitSpeed < SWING.minHitSpeed);
+  const s = putShot(g, g.core.x + 10, g.core.y, 100000);
+  g.core.vx = SWING.minHitSpeed * 0.7; g.core.vy = 0;
+  g.update(1 / 60);
+  assert.ok(s.hp < 100000, '超载时慢速扫过也应当造成伤害');
+  // 结束
+  g.shots.length = 0;
+  const ev = run(g, Math.ceil(SWING.overdriveTime * 60) + 3);
+  assert.equal(g.overdrive, 0);
+  assert.ok(ev.some(e => e.type === 'overdriveEnd'));
+  assert.equal(g.hitSpeed, SWING.minHitSpeed);
+});
+
+// ---- 僵尸王强化 ----
+
+test('僵尸王强化：打掉僵尸王才有，从还没拿满的里面抽两项，全部拿满后不再打断', () => {
+  const g = make(37);
+  g.wave = 5; g.state = 'aim'; g.toSpawn = 0; g.shots.length = 0;
+  g.endWave();
+  assert.equal(g.state, 'aim', '首领没有被打掉时不应当弹出二选一');
+  assert.ok(g.events.some(e => e.type === 'bossEscaped'));
+  assert.equal(g.wave, 6);
+  // 打掉了僵尸王
+  g.wave = 10; g.state = 'aim'; g.toSpawn = 0; g.shots.length = 0; g.bossDown = true;
+  g.endWave();
+  assert.equal(g.state, 'bossChoice');
+  assert.equal(g.choices.length, 2);
+  for (const id of g.choices) {
+    const def = SWING_BOSS_RELICS.find(r => r.id === id);
+    assert.ok(def, '选项必须是首领强化表里的：' + id);
+    assert.equal(g.bossCount(id), 0);
+  }
+  assert.notEqual(g.choices[0], g.choices[1], '两项不应当重复');
+  // 全部拿满
+  for (const r of SWING_BOSS_RELICS) for (let i = 0; i < (r.max || 1); i++) g.bossRelics.push(r.id);
+  g.wave = 15; g.state = 'aim'; g.toSpawn = 0; g.shots.length = 0; g.pending = 0; g.bossDown = true;
+  g.endWave();
+  assert.equal(g.state, 'aim', '全部拿满后不应当再弹出空的二选一');
+  assert.equal(g.wave, 16);
+});
+
+test('续命：生命上限 +1 并立刻回满', () => {
+  const g = make(38);
+  g.wave = 5; g.state = 'bossChoice'; g.choices = ['boss_vital'];
+  g.lives = 1;
+  assert.equal(g.pickBossRelic('boss_vital'), true);
+  assert.equal(g.maxLives, SWING.lives + 1);
+  assert.equal(g.lives, SWING.lives + 1);
+});
+
+test('全垒打：每 25 连击一次，震碎全场铁锅并重创所有僵尸', () => {
+  const g = make(39);
+  g.bossRelics.push('boss_nova');
+  g.toSpawn = 0;
+  g.combo = SWING.novaCombo - 1;
+  const a = putShot(g, 300, 300, 100000);
+  const b = putShot(g, 300, 320, 100000);
+  b.shell = 2; b.maxShell = 2;
+  g.explode(putShot(g, 100, 100, 1), 0);
+  assert.ok(g.events.some(e => e.type === 'nova'), '第 25 连击应当触发星爆');
+  assert.ok(a.hp < 100000, '星爆应当伤到远处的弹幕');
+  assert.equal(b.shell, 0, '星爆应当震碎甲壳');
+  assert.equal(b.hp, 100000, '甲壳碎掉的那一下不伤本体');
+});
+
+// ---- 每日词条 ----
+
+test('每日词条：生命、链长、体型、僵尸速度、僵尸生命、僵尸数量都能改', () => {
+  const base = new Swing({ seed: 1, field: FIELD });
+  const g = new Swing({ seed: 1, field: FIELD, mods: { life: -1, reach: 1.5, size: 1.2, shotSpeed: 0.3, shotHp: 1, count: 1.5 } });
+  assert.equal(g.lives, SWING.lives - 1);
+  assert.equal(g.maxLives, SWING.lives - 1);
+  assert.ok(Math.abs(g.chainLen - SWING.chainLen * 1.5) < 1e-9);
+  assert.ok(Math.abs(g.coreSize - SWING.coreSize * 1.2) < 1e-9);
+  assert.ok(g.toSpawn > base.toSpawn, '弹幕数量应当变多');
+  g.wave = 3; g.toSpawn = 10; g.armorBudget = 0;
+  base.wave = 3; base.toSpawn = 10; base.armorBudget = 0;
+  g.spawnShot('basic');
+  base.spawnShot('basic');
+  const a = g.shots[g.shots.length - 1], b = base.shots[base.shots.length - 1];
+  assert.ok(Math.abs(Math.hypot(a.vx, a.vy) / Math.hypot(b.vx, b.vy) - 1.3) < 1e-6, '弹幕速度应当是 1.3 倍');
+  assert.ok(Math.abs(a.hp / b.hp - 2) < 1e-6, '弹幕生命应当是 2 倍');
+  // 生命最多减到 1
+  const poor = new Swing({ seed: 1, field: FIELD, mods: { life: -9 } });
+  assert.equal(poor.lives, 1);
+});
+
+// ---- 世界场地与镜头 ----
+// 对局用的场地：比屏幕大的不规则椭圆，中心在世界原点；field 只说明屏幕有多大
+const SCREEN = { left: 0, right: 390, top: 0, bottom: 844 };
+
+function makeWorld(seed) {
+  const g = new Swing({ seed: seed || 1, field: SCREEN, world: { seed: seed || 1 } });
+  g.events.length = 0;
+  // 不放僵尸：物理与镜头测试里不需要它们
+  g.toSpawn = 1; g.spawnTimer = 1e9; g.goldAt = -1;
+  return g;
+}
+
+test('世界场地：比屏幕大，边界有起伏，脑子和锤头都出不去', () => {
+  const g = makeWorld(41);
+  assert.ok(g.world, '应当有世界场地');
+  assert.ok(g.worldR(0) > 195 && g.worldR(Math.PI) > 195, '左右边界应当在屏幕外');
+  assert.ok(g.worldR(Math.PI / 2) > 422 && g.worldR(-Math.PI / 2) > 422, '上下边界应当在屏幕外');
+  const radii = [];
+  for (let i = 0; i < 36; i++) radii.push(g.worldR(i / 36 * Math.PI * 2));
+  assert.ok(Math.max(...radii) - Math.min(...radii) > 100, '边界不应当是规整的圆或方框');
+  // 手指一直往右边推：脑子停在边界内侧
+  for (let i = 0; i < 400; i++) { g.setPointer(390, 422); g.update(1 / 60); }
+  const p = g.pivot;
+  assert.ok(Math.hypot(p.x, p.y) <= g.worldR(Math.atan2(p.y, p.x)) - SWING.guardRadius + 1e-6, '脑子不应当滑出边界');
+  assert.ok(p.x > 300, '手指在右边缘时脑子应当到了场地右侧，实际 x=' + p.x.toFixed(0));
+  // 链锤被甩出去以后同样出不去
+  for (let i = 0; i < 600; i++) {
+    g.setPointer(390, 422); g.update(1 / 60);
+    const c = g.core;
+    assert.ok(Math.hypot(c.x, c.y) <= g.worldR(Math.atan2(c.y, c.x)) - g.coreSize + 1e-6, '链锤不应当飞出边界');
+  }
+});
+
+test('世界场地：锤头撞到边界会弹回来，没碰到时不动它', () => {
+  const g = makeWorld(44);
+  const a = 0.7, R = g.worldR(a);
+  const c = { x: Math.cos(a) * (R + 30), y: Math.sin(a) * (R + 30), vx: 1500, vy: 0 };
+  g.events.length = 0;
+  assert.equal(g.bounceCore(c, 15), true);
+  assert.ok(Math.hypot(c.x, c.y) <= R - 15 - 6 + 1e-6, '应当被拉回场内');
+  const n = g.worldNormal(a);
+  assert.ok(c.vx * n.x + c.vy * n.y < 0, '速度应当指向场内');
+  assert.ok(g.events.some(e => e.type === 'wall'), '应当溅出火花');
+  const c2 = { x: 10, y: 10, vx: 0, vy: 0 };
+  assert.equal(g.bounceCore(c2, 15), false);
+  assert.deepEqual(c2, { x: 10, y: 10, vx: 0, vy: 0 });
+});
+
+test('镜头：手指在屏幕中心画圈时镜头不动；往一边挪，脑子滑过去，镜头跟着滑、慢一些', () => {
+  const g = makeWorld(42);
+  for (let i = 0; i < 300; i++) {
+    g.setPointer(195 + Math.cos(i * 0.34) * 54, 422 + Math.sin(i * 0.34) * 54);
+    g.update(1 / 60);
+  }
+  assert.ok(Math.hypot(g.camLP.x, g.camLP.y) < 15, '圆心在屏幕中心时，脑子应当停在世界中心附近');
+  assert.ok(Math.hypot(g.cam.x, g.cam.y) < 5, '抡锤不应当带着镜头抖');
+  // 手指停在屏幕中心下方 200 像素：脑子滑到世界下方，镜头停在「脑子位置 × 跟随比例」
+  for (let i = 0; i < 900; i++) { g.setPointer(195, 622); g.update(1 / 60); }
+  assert.ok(g.pivot.y > 350, '脑子应当停在世界中心下方，实际 y=' + g.pivot.y.toFixed(0));
+  assert.ok(g.pivot.y < g.worldR(Math.PI / 2) - SWING.guardRadius, '且仍在场地内');
+  assert.ok(Math.abs(g.cam.y - g.pivot.y * g.world.k) < 1, '镜头应当停在「脑子位置 × 跟随比例」，实际 ' + g.cam.y.toFixed(0));
+  assert.ok(g.cam.y > 150, '镜头应当跟着滑下去');
+  // 脑子始终留在屏幕里
+  const sx = g.pivot.x - g.view.left, sy = g.pivot.y - g.view.top;
+  assert.ok(sx > 40 && sx < 350 && sy > 60 && sy < 780, '脑子在屏幕上的位置 ' + sx.toFixed(0) + ',' + sy.toFixed(0));
+  assert.equal(g.view.right - g.view.left, 390, '视野宽度应当等于屏幕宽度');
+});
+
+test('世界场地：僵尸出现在视野外、离脑子够远，而且不会被误清', () => {
+  const g = makeWorld(43);
+  g.grace = 1e9;
+  for (let n = 0; n < 60; n++) {
+    // 手指停在屏幕各处
+    const sx = 20 + (n * 53) % 350, sy = 120 + (n * 97) % 680;
+    for (let i = 0; i < 20; i++) { g.setPointer(sx, sy); g.update(1 / 60); }
+    g.shots.length = 0; g.toSpawn = 1; g.spawnTimer = 1e9;
+    g.spawnShot('basic');
+    const s = g.shots[g.shots.length - 1], v = g.view;
+    assert.ok(s.x < v.left || s.x > v.right || s.y < v.top || s.y > v.bottom, '僵尸应当出现在视野外');
+    const d = Math.hypot(s.x - g.pivot.x, s.y - g.pivot.y);
+    assert.ok(d >= SWING.spawnMinDist - 1e-6 && d < SWING.farLimit, '出生距离 ' + d.toFixed(0));
+    g.update(1 / 60);
+    assert.equal(s.dead, false, '刚出生的僵尸不应当被清掉');
+  }
+});
+
+test('世界场地：完整打一局，位置和速度始终是有限数', () => {
+  const g = new Swing({ seed: 77, field: SCREEN, world: { seed: 2 } });
+  let i = 0;
+  for (; g.state !== 'over' && i < 60 * 60 * 3; i++) {
+    if (g.state === 'levelup') g.pickRelic(g.choices[0].id);
+    else if (g.state === 'bossChoice') g.pickBossRelic(g.choices[0]);
+    else g.setPointer(195 + Math.cos(i * 0.34) * 54, 600 + Math.sin(i * 0.34) * 54);
+    g.update(1 / 60);
+    g.events.length = 0;
+  }
+  assert.ok(g.stats.kills > 20, '应当打爆了不少僵尸，实际 ' + g.stats.kills);
+  assert.ok(g.wave >= 3, '应当打到了第 3 波以后，实际第 ' + g.wave + ' 波');
+  for (const v of [g.pivot.x, g.pivot.y, g.core.x, g.core.y, g.core.vx, g.core.vy, g.cam.x, g.cam.y]) assert.ok(Number.isFinite(v));
+});

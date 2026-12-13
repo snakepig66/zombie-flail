@@ -1,0 +1,1317 @@
+// 《向僵尸抡锤》的对局画面：夜空里的荒地、铁链与链锤、涌来的僵尸、爆炸与金币雨。
+// 入口是 drawSwing(ctx, scene)，由场景每帧调用。
+
+import { C, font } from '../ui/theme.js';
+import { roundRect, outlinedText, progressBar, glassButton, woodPanel } from '../ui/widgets.js';
+import { drawIcon } from '../ui/icons.js';
+import { SWING } from '../game/data.js';
+import { xpNeed } from '../game/swing.js';
+import { stageOf } from '../game/stages.js';
+import { pauseRect } from './playLayout.js';
+
+function hue(h, s, l, a) {
+  return 'hsla(' + (h | 0) + ',' + (s == null ? 85 : s) + '%,' + (l == null ? 60 : l) + '%,' + (a == null ? 1 : a) + ')';
+}
+
+// 数值兜底：测试里会手工塞只有 id/x/y/vx/vy/hp/r/boss/dead/hue/hitFlash 的弹幕，
+// 别的字段（kind、phase、timer、aim、summon、shell、maxShell、fresh、maxHp）都可能没有。
+// 缺什么都不能让画布收到 NaN
+function num(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
+
+// ---- 贴图 ----
+// 有贴图时，僵尸、链锤、脑子整张画成图；贴图还没加载好或加载失败时，用下面原有的程序化画法。
+// 贴图里的僵尸头朝右，往左走时水平翻转。
+function assetOf(scene, key) {
+  const app = scene && scene.app;
+  return app && app.assets ? app.assets.get(key) : null;
+}
+
+// 白色剪影：受击闪白时盖在贴图上。按图片对象缓存，每张图只生成一次；平台不支持离屏画布时返回 null
+const silhouettes = new WeakMap();
+function silhouetteOf(scene, img) {
+  let c = silhouettes.get(img);
+  if (c !== undefined) return c;
+  c = null;
+  const platform = scene && scene.app && scene.app.platform;
+  if (platform && platform.createOffscreen) {
+    const off = platform.createOffscreen(img.width, img.height);
+    const octx = off ? off.getContext('2d') : null;
+    if (octx) {
+      octx.drawImage(img, 0, 0);
+      octx.globalCompositeOperation = 'source-in';
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(0, 0, img.width, img.height);
+      c = off;
+    }
+  }
+  silhouettes.set(img, c);
+  return c;
+}
+
+// 一只贴图僵尸。画在已经平移到僵尸中心的画布上；h 是整张图的高度（由碰撞半径折算），图心对准中心。
+// 走路时左右摇摆、上下颠一下；受击时放大——有受击贴图就换成受击贴图，没有就盖一层白色剪影；
+// 脚下有一小片影子，让它站在地上。
+function drawZombieSprite(ctx, scene, sh, img, r, ang, h, isHit) {
+  const t = num(scene.t, 0);
+  const ph = t * 7 + num(sh.id, 0) * 0.7;
+  const flash = num(sh.hitFlash, 0);
+  const w = h * img.width / img.height;
+  // 朝向：方向接近上下时保持上一次朝向，免得来回闪
+  const c = Math.cos(ang);
+  if (c > 0.2) sh._face = 1; else if (c < -0.2) sh._face = -1;
+  const face = sh._face || 1;
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.beginPath(); ctx.ellipse(0, h * 0.46, w * 0.34, Math.max(1, r * 0.13), 0, 0, Math.PI * 2); ctx.fill();
+  ctx.save();
+  // 狂奔僵尸冲出去时身体前倾
+  ctx.rotate(Math.sin(ph) * 0.09 + (sh.phase === 'dash' ? 0.3 * face : 0));
+  ctx.translate(0, -Math.abs(Math.sin(ph)) * r * 0.12);
+  if (flash > 0) ctx.scale(1.12, 1.12);
+  ctx.scale(face, 1);
+  ctx.drawImage(img, -w / 2, -h / 2, w, h);
+  if (flash > 0 && !isHit) {
+    const sil = silhouetteOf(scene, img);
+    if (sil) {
+      ctx.globalAlpha = Math.min(1, flash / 0.1);
+      ctx.drawImage(sil, -w / 2, -h / 2, w, h);
+      ctx.globalAlpha = 1;
+    }
+  }
+  ctx.restore();
+}
+
+// 特效贴图：撞击火花、爆炸、爪痕。scene.fx 里每一项是 { key, x, y, size, rot, t, life }，
+// 刚出现时猛地放大，之后淡出。贴图缺失时这一项不画（粒子效果还在）
+function drawFx(ctx, scene) {
+  const list = scene.fx;
+  if (!list || !list.length) return;
+  for (const f of list) {
+    const img = assetOf(scene, f.key);
+    if (!img) continue;
+    const k = Math.max(0, Math.min(1, num(f.t, 0) / Math.max(0.01, num(f.life, 0.2))));
+    const grow = 1 - (1 - k) * (1 - k);          // 先快后慢地放大
+    const from = Math.max(0, Math.min(1, num(f.from, 0.4)));
+    const w = f.size * (from + (1 - from) * grow);
+    const h = w * img.height / img.width;
+    ctx.save();
+    ctx.globalAlpha = k < 0.45 ? 1 : Math.max(0, 1 - (k - 0.45) / 0.55);
+    ctx.translate(f.x, f.y);
+    ctx.rotate(num(f.rot, 0));
+    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    ctx.restore();
+  }
+}
+
+export function drawSwing(ctx, scene) {
+  const app = scene.app;
+  const g = scene.game;
+  const w = app.w, h = app.h;
+  const s = w / 375;
+  const world = g.world || null;      // 世界场地（对局）或 null（主页展示对局的矩形场地）
+
+  // 背景：每关一张场地背景图，没有图时是深夜的天空渐变。
+  // scene.clearBg 为 true 时不画（主页的微缩对局直接画在夜空上）
+  ctx.save();
+  if (scene.shake > 0) ctx.translate((Math.random() - 0.5) * scene.shake, (Math.random() - 0.5) * scene.shake);
+  // 世界场地：下面画的全是世界坐标，镜头把它们平移到屏幕上
+  if (world) ctx.translate(-g.view.left, -g.view.top);
+  const bgImg = scene.clearBg ? null : assetOf(scene, stageOf(g.wave).key);
+  if (world) {
+    drawWorldGround(ctx, g, bgImg);
+  } else if (bgImg) {
+    // 四周多画出去一点，震屏时不会露出边
+    const bw = w + 24, bh = h + 24;
+    const k = Math.max(bw / bgImg.width, bh / bgImg.height);
+    ctx.drawImage(bgImg, (w - bgImg.width * k) / 2, (h - bgImg.height * k) / 2, bgImg.width * k, bgImg.height * k);
+    // 压暗一层：僵尸、链锤和金币才看得清
+    ctx.fillStyle = 'rgba(8,10,30,0.4)';
+    ctx.fillRect(-12, -12, bw, bh);
+  } else if (!scene.clearBg) {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, C.skyTop);
+    bg.addColorStop(0.55, C.skyMid);
+    bg.addColorStop(1, C.skyBottom);
+    ctx.fillStyle = bg;
+    ctx.fillRect(-12, -12, w + 24, h + 24);
+  }
+
+  if (!world) drawArena(ctx, scene, !!bgImg);
+
+  // 僵尸
+  for (const sh of g.shots) if (!sh.dead) drawShot(ctx, scene, sh);
+
+  // 世界场地：场地外盖一层雾，边界一圈黄铜。画在僵尸上面：僵尸是从雾里走进来的
+  if (world) drawWorldEdge(ctx, g);
+
+  // 脑子和它的防护圈：僵尸闯进来就会扣生命
+  drawGuard(ctx, scene);
+
+  // 金币
+  for (const c of g.coins) drawIcon(ctx, 'coin', c.x, c.y, 7 * s);
+
+  // 飞溅的火星
+  for (const b of g.bolts) {
+    const k = Math.max(0, Math.min(1, num(b.maxLife, 0) > 0 ? num(b.life, 0) / b.maxLife : 0));
+    ctx.globalAlpha = k;
+    ctx.fillStyle = '#fff3c8';
+    ctx.beginPath(); ctx.arc(b.x, b.y, 2.6 * s * k, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  scene.particles.draw(ctx);
+  scene.particles.drawText(ctx);
+  drawFx(ctx, scene);
+
+  // 链条与链锤画在最上面：它们是主角
+  drawChain(ctx, scene);
+
+  ctx.restore();
+
+  // 升级或首领选择期间不画顶部状态栏：它的波次、等级是亮黄色大字，会和弹层标题叠在一起
+  const choosing = g.state === 'levelup' || g.state === 'bossChoice';
+  if (!choosing && !scene.noHud) drawSwingHud(ctx, scene);
+}
+
+// 场地：夜里荒地上的一块空地，黄铜边框。铺着关卡背景图时只压一层很淡的暗色，地面细节透出来
+function drawArena(ctx, scene, hasBg) {
+  const app = scene.app;
+  const f = scene.game.field;
+  const s = app.w / 375;
+  const x = f.left - 8, y = f.top - 8, w = f.right - f.left + 16, h = f.bottom - f.top + 16;
+  const g = ctx.createRadialGradient(app.w / 2, (f.top + f.bottom) / 2 - 40, 20, app.w / 2, (f.top + f.bottom) / 2, h * 0.7);
+  g.addColorStop(0, hasBg ? 'rgba(16,30,36,0.16)' : 'rgba(44,76,64,0.6)');
+  g.addColorStop(1, hasBg ? 'rgba(6,12,22,0.5)' : 'rgba(10,24,22,0.8)');
+  ctx.fillStyle = g;
+  roundRect(ctx, x, y, w, h, 18 * s);
+  ctx.fill();
+  // 地面上几圈淡淡的同心弧线
+  ctx.save();
+  roundRect(ctx, x, y, w, h, 18 * s);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+  ctx.lineWidth = 1;
+  const cx = app.w / 2, cy = (f.top + f.bottom) / 2;
+  for (let r = 54 * s; r < h; r += 54 * s) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.restore();
+  ctx.strokeStyle = C.brass;
+  ctx.lineWidth = 3;
+  roundRect(ctx, x, y, w, h, 18 * s);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,240,200,0.25)';
+  ctx.lineWidth = 1;
+  roundRect(ctx, x + 4 * s, y + 4 * s, w - 8 * s, h - 8 * s, 14 * s);
+  ctx.stroke();
+}
+
+// 场地边界的一圈：按角度取半径连起来。pad 为正时向内收，append 为真时接在当前路径后面（用来挖洞）
+function worldPath(ctx, g, pad, append) {
+  if (!append) ctx.beginPath();
+  const N = 96;
+  for (let i = 0; i <= N; i++) {
+    const a = i / N * Math.PI * 2;
+    const r = g.worldR(a) - pad;
+    const x = Math.cos(a) * r, y = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+// 世界场地的地面：整张地面图铺在场地范围内，场地外是雾
+function drawWorldGround(ctx, g, bgImg) {
+  const wd = g.world, v = g.view;
+  const grow = 1 + wd.wob2 + wd.wob3;
+  const bx = wd.wx * grow + 6, by = wd.wy * grow + 6;      // 地面图要盖住的包围盒
+  // 包围盒之外先铺一层雾色：镜头滑到场地边缘时，屏幕外侧不会露出底色
+  ctx.fillStyle = '#05070f';
+  ctx.fillRect(v.left - 40, v.top - 40, v.right - v.left + 80, v.bottom - v.top + 80);
+  if (bgImg) {
+    const k = Math.max(2 * bx / bgImg.width, 2 * by / bgImg.height);
+    ctx.drawImage(bgImg, -bgImg.width * k / 2, -bgImg.height * k / 2, bgImg.width * k, bgImg.height * k);
+  } else {
+    ctx.fillStyle = '#1d2c28';
+    ctx.fillRect(-bx, -by, 2 * bx, 2 * by);
+  }
+  // 场地内压一层很淡的暗色（中间稍亮），地面细节透出来；再画几圈以场地中心为圆心的淡弧线
+  ctx.save();
+  worldPath(ctx, g, 0);
+  ctx.clip();
+  const far = Math.max(bx, by);
+  const tint = ctx.createRadialGradient(0, 0, 40, 0, 0, far);
+  tint.addColorStop(0, bgImg ? 'rgba(16,30,36,0.08)' : 'rgba(44,76,64,0.6)');
+  tint.addColorStop(1, bgImg ? 'rgba(6,12,22,0.42)' : 'rgba(10,24,22,0.8)');
+  ctx.fillStyle = tint;
+  ctx.fillRect(-bx, -by, 2 * bx, 2 * by);
+  ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+  ctx.lineWidth = 1;
+  for (let r = 60; r < far; r += 60) { ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.restore();
+}
+
+// 世界场地的边界：场地外盖一层雾，边界是一圈黄铜
+function drawWorldEdge(ctx, g) {
+  const v = g.view, m = 60;
+  // 视野矩形减去场地，剩下的一圈用奇偶规则填满
+  ctx.beginPath();
+  ctx.rect(v.left - m, v.top - m, v.right - v.left + 2 * m, v.bottom - v.top + 2 * m);
+  worldPath(ctx, g, 0, true);
+  ctx.fillStyle = 'rgba(5,7,18,0.6)';
+  ctx.fill('evenodd');
+  // 边界内侧一圈柔和的暗边：雾和地面过渡得自然一点
+  worldPath(ctx, g, -24);
+  ctx.strokeStyle = 'rgba(5,7,18,0.3)';
+  ctx.lineWidth = 48;
+  ctx.stroke();
+  worldPath(ctx, g, 0);
+  ctx.strokeStyle = C.brass;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  worldPath(ctx, g, -5);
+  ctx.strokeStyle = 'rgba(255,240,200,0.25)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+// 贴在屏幕上的界面（状态栏、提示、横幅）按这个矩形排：对局里由场景给出；主页展示对局没有场景对象，用场地本身
+function screenRect(scene) {
+  return typeof scene.field === 'function' ? scene.field() : scene.game.field;
+}
+
+// 支点：要护住的那颗脑子。外面那圈旋转的虚线是防护圈——别让僵尸碰到脑子
+function drawGuard(ctx, scene) {
+  const app = scene.app;
+  const g = scene.game;
+  const p = g.pivot;
+  const s = app.w / 375;
+  const t = num(scene.t, 0);
+  const R = SWING.guardRadius;
+  const pulse = 0.5 + Math.sin(t * 4) * 0.2;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(243,207,109,' + pulse.toFixed(2) + ')';
+  ctx.lineWidth = 2 * s;
+  ctx.setLineDash([6 * s, 8 * s]);
+  ctx.lineDashOffset = -t * 30;
+  ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  const brain = assetOf(scene, 'brain');
+  if (brain) {
+    const bw = 31 * s, bh = bw * brain.height / brain.width;
+    const k = 1 + Math.sin(t * 4) * 0.04;
+    ctx.drawImage(brain, p.x - bw * k / 2, p.y - bh * k / 2, bw * k, bh * k);
+  } else {
+    drawBrain(ctx, p.x, p.y, 12.5 * s, s);
+  }
+  ctx.restore();
+}
+
+// 脑子：左右两个半球、中间一道沟、几道弯曲的脑回
+function drawBrain(ctx, x, y, r, s) {
+  const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.4, r * 0.1, x, y, r * 1.2);
+  g.addColorStop(0, '#ffe3ec');
+  g.addColorStop(0.45, '#ff9fbc');
+  g.addColorStop(1, '#e0668e');
+  ctx.fillStyle = g;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  // 两个半球的轮廓：顶上和底下各有一个小凹口
+  ctx.beginPath();
+  ctx.moveTo(x, y - r * 0.8);
+  ctx.bezierCurveTo(x + r * 0.36, y - r * 1.04, x + r * 0.98, y - r * 0.74, x + r * 0.97, y - r * 0.12);
+  ctx.bezierCurveTo(x + r * 1.03, y + r * 0.44, x + r * 0.62, y + r * 0.88, x + r * 0.12, y + r * 0.84);
+  ctx.lineTo(x, y + r * 0.76);
+  ctx.lineTo(x - r * 0.12, y + r * 0.84);
+  ctx.bezierCurveTo(x - r * 0.62, y + r * 0.88, x - r * 1.03, y + r * 0.44, x - r * 0.97, y - r * 0.12);
+  ctx.bezierCurveTo(x - r * 0.98, y - r * 0.74, x - r * 0.36, y - r * 1.04, x, y - r * 0.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = C.ink; ctx.lineWidth = Math.max(1.5, 2 * s); ctx.stroke();
+  // 中间那道沟
+  ctx.strokeStyle = '#b4476f'; ctx.lineWidth = Math.max(1.2, 1.7 * s);
+  ctx.beginPath();
+  ctx.moveTo(x, y - r * 0.78);
+  ctx.quadraticCurveTo(x + r * 0.09, y, x, y + r * 0.74);
+  ctx.stroke();
+  // 脑回：每个半球三道弯
+  ctx.lineWidth = Math.max(1, 1.3 * s);
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(x + side * r * 0.16, y - r * 0.56);
+    ctx.quadraticCurveTo(x + side * r * 0.56, y - r * 0.64, x + side * r * 0.72, y - r * 0.3);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x + side * r * 0.2, y - r * 0.1);
+    ctx.quadraticCurveTo(x + side * r * 0.62, y - r * 0.22, x + side * r * 0.8, y + r * 0.1);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x + side * r * 0.18, y + r * 0.36);
+    ctx.quadraticCurveTo(x + side * r * 0.52, y + r * 0.24, x + side * r * 0.62, y + r * 0.54);
+    ctx.stroke();
+  }
+  // 一点高光
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.beginPath(); ctx.ellipse(x - r * 0.44, y - r * 0.5, r * 0.2, r * 0.11, -0.6, 0, Math.PI * 2); ctx.fill();
+}
+
+// 各路僵尸的配色与体型。skin 皮肤、dark 描边、cloth 衣服；
+// headK 头占整只的多少，headX 头朝前进方向探出多少
+const Z_BASIC = { skin: '#a9c08f', dark: '#1b2615', cloth: '#57485c', headK: 0.56, headX: 0.26 };
+const Z_SHARD = { skin: '#b79bd8', dark: '#221334', cloth: '#3f3452', headK: 0.66, headX: 0.14, simple: true };
+const Z_MINION = { skin: '#a4aeb4', dark: '#1a2024', cloth: '#474e55', headK: 0.66, headX: 0.14, simple: true };
+const Z_SPLIT = { skin: '#c79cec', dark: '#24113a', cloth: '#4c2b68', headK: 0.74, headX: 0.06, cores: true };
+const Z_DASH = { skin: '#f2895b', dark: '#381206', cloth: '#6c2b1c', headK: 0.56, headX: 0.28, lean: 0.24, band: true, angry: true };
+const Z_BOSS = { skin: '#93b07e', dark: '#151f10', cloth: '#3b2a52', headK: 0.52, headX: 0.2, bodyK: 1.5, cape: true, crown: true, angry: true };
+
+// 贴图：每种僵尸用哪一张图，以及整张图的高度是碰撞半径的多少倍
+const SPRITE_H = {
+  zombie_basic: 2.7, zombie_pot: 2.7, zombie_bag: 2.9, zombie_twin: 2.7,
+  zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6,
+};
+function zombieKey(sh, kind) {
+  if (sh.boss) return 'zombie_king';
+  if (kind === 'gold') return 'zombie_bag';
+  if (kind === 'split') return 'zombie_twin';
+  if (kind === 'dash') return 'zombie_runner';
+  if (kind === 'shard' || sh.minion) return 'zombie_small';
+  // 铁锅僵尸：壳还在的时候戴锅，壳碎了露出本来的样子
+  return num(sh.shell, 0) > 0 ? 'zombie_pot' : 'zombie_basic';
+}
+
+// 僵尸：朝前进方向伸着两只小短手。不同种类有各自的造型：钱袋僵尸抱着钱袋，
+// 寄生僵尸身体里有两个核，狂奔僵尸绑着红头带、蓄力时有瞄准线，铁锅僵尸头上扣着铁锅，
+// 首领是戴王冠、披披风的僵尸王
+function drawShot(ctx, scene, sh) {
+  const app = scene.app;
+  const s = app.w / 375;
+  const t = num(scene.t, 0);
+  const kind = sh.kind || 'basic';
+  const r = Math.max(1, num(sh.r, 16));
+  if (kind === 'gold') { drawGoldShot(ctx, scene, sh, s, r); return; }
+
+  const ang = Math.atan2(num(sh.vy, 0), num(sh.vx, 0));
+
+  // 狂奔僵尸蓄力时：一条指向支点的闪烁瞄准线，告诉玩家它马上要冲过来
+  if (kind === 'dash' && sh.phase === 'windup') {
+    const k = Math.max(0, Math.min(1, 1 - Math.max(0, num(sh.timer, 0)) / (SWING.dashWindup > 0 ? SWING.dashWindup : 0.55)));
+    const aim = num(sh.aim, ang);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,90,78,' + (0.35 + 0.5 * k).toFixed(2) + ')';
+    ctx.lineWidth = (2 + 2 * k) * s;
+    ctx.setLineDash([10 * s, 8 * s]);
+    ctx.lineDashOffset = -t * 90;
+    ctx.beginPath();
+    ctx.moveTo(sh.x, sh.y);
+    ctx.lineTo(sh.x + Math.cos(aim) * 420 * s, sh.y + Math.sin(aim) * 420 * s);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 蓄力圈：越接近冲出去收得越紧
+    ctx.strokeStyle = 'rgba(255,180,120,' + (0.9 - 0.5 * k).toFixed(2) + ')';
+    ctx.lineWidth = 2 * s;
+    ctx.beginPath(); ctx.arc(sh.x, sh.y, r * (2.6 - 1.4 * k), 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // 尾迹的渐变只建一次，之后每帧靠平移、旋转来画。
+  // 无尽模式后期同屏几十只僵尸，每帧每只都新建渐变会明显拖慢低端机
+  if (!sh._paint || sh._paintR !== r || sh._paintHue !== sh.hue || sh._paintKind !== kind) {
+    const tg = ctx.createLinearGradient(0, 0, -r * 2.6, 0);
+    tg.addColorStop(0, hue(sh.hue, 30, 80, 0.32));
+    tg.addColorStop(1, hue(sh.hue, 30, 80, 0));
+    sh._paint = { tg }; sh._paintR = r; sh._paintHue = sh.hue; sh._paintKind = kind;
+  }
+  // 尾迹：身后扬起的一抹尘土，冲刺时拖得更长。僵尸王有披风指路，不用再画
+  if (!sh.boss) {
+    ctx.save();
+    ctx.translate(sh.x, sh.y);
+    ctx.rotate(ang);
+    ctx.scale(sh.phase === 'dash' ? 1.75 : 1, 1);
+    ctx.fillStyle = sh._paint.tg;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.55);
+    ctx.lineTo(-r * 2.6, 0);
+    ctx.lineTo(0, r * 0.55);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 本体：僵尸。身体和手朝前进方向，头探在最前面
+  const st = sh.boss ? Z_BOSS : kind === 'split' ? Z_SPLIT : kind === 'dash' ? Z_DASH : kind === 'shard' ? Z_SHARD : sh.minion ? Z_MINION : Z_BASIC;
+  const key = zombieKey(sh, kind);
+  const img = assetOf(scene, key);
+  ctx.save();
+  ctx.translate(sh.x, sh.y);
+  if (img) {
+    const hit = num(sh.hitFlash, 0) > 0 ? assetOf(scene, key + '_hit') : null;
+    drawZombieSprite(ctx, scene, sh, hit || img, r, ang, r * SPRITE_H[key], !!hit);
+  } else drawZombie(ctx, scene, sh, s, r, st, ang);
+  ctx.restore();
+  // 头顶的位置：血条和铁锅层数的小盾牌都画在它上面
+  const top = img ? sh.y - r * SPRITE_H[key] / 2 : sh.y - r;
+
+  if (sh.boss) {
+    // 即将召唤小僵尸时：外面一圈收缩的粉紫光环
+    if (sh.summon != null && num(sh.summon, 1) < 0.9) {
+      const k = Math.max(0, num(sh.summon, 0)) / 0.9;
+      ctx.strokeStyle = 'rgba(255,140,220,' + (0.8 - 0.5 * k).toFixed(2) + ')';
+      ctx.lineWidth = 3 * s;
+      ctx.beginPath(); ctx.arc(sh.x, sh.y, r + 12 * s + 40 * s * k, 0, Math.PI * 2); ctx.stroke();
+    }
+    // 生命条
+    const bw = r * 2.2;
+    const maxHp = num(sh.maxHp, 0) > 0 ? sh.maxHp : Math.max(1, num(sh.hp, 1));
+    const ratio = Math.max(0, Math.min(1, num(sh.hp, 0) / maxHp));
+    ctx.fillStyle = 'rgba(10,8,20,0.7)';
+    roundRect(ctx, sh.x - bw / 2, top - 14 * s, bw, 5 * s, 2.5 * s); ctx.fill();
+    ctx.fillStyle = C.critRed;
+    roundRect(ctx, sh.x - bw / 2, top - 14 * s, Math.max(1, bw * ratio), 5 * s, 2.5 * s); ctx.fill();
+  }
+  // 带甲壳的：头顶一排小盾牌，一个是一层壳，碎掉的变暗。画在钢板外面，不要贴着钢板边缘
+  else if (num(sh.shell, 0) > 0 || num(sh.maxShell, 0) > 0) {
+    const n = Math.max(1, Math.floor(num(sh.maxShell, 0) || num(sh.shell, 0)));
+    const left = Math.max(0, Math.floor(num(sh.shell, 0)));
+    const gw = 12 * s, gh = 7 * s, gap = 3 * s;
+    const x0 = sh.x - (n * gw + (n - 1) * gap) / 2;
+    const y = top - 26 * s;
+    for (let i = 0; i < n; i++) {
+      const x = x0 + i * (gw + gap);
+      ctx.beginPath();
+      ctx.moveTo(x + gw / 2, y);
+      ctx.lineTo(x + gw, y + gh * 0.3);
+      ctx.lineTo(x + gw * 0.78, y + gh * 0.85);
+      ctx.lineTo(x + gw / 2, y + gh);
+      ctx.lineTo(x + gw * 0.22, y + gh * 0.85);
+      ctx.lineTo(x, y + gh * 0.3);
+      ctx.closePath();
+      ctx.fillStyle = i < left ? '#e8ecf2' : 'rgba(232,236,242,0.16)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(14,16,26,0.8)';
+      ctx.lineWidth = 1.2 * s;
+      ctx.stroke();
+    }
+  }
+}
+
+// 一只僵尸：身体和两只小短手朝前进方向（+x），头探在最前面。
+// 头始终正着画——脸、乱发、铁锅、王冠才看得清；身体和手跟着速度方向转。
+// 画在已经平移到弹幕中心的画布上，ang 是速度方向
+function drawZombie(ctx, scene, sh, s, r, st, ang) {
+  const t = num(scene.t, 0);
+  const id = num(sh.id, 0);
+  const flash = sh.hitFlash > 0;
+  const skin = flash ? '#ffffff' : st.skin;
+  const cloth = flash ? '#ffffff' : st.cloth;
+  const dark = st.dark;
+  const hr = r * st.headK;
+  const hx = r * st.headX;
+  const lw = Math.max(1.2, r * 0.09);
+  const ph = t * 7 + id * 0.7;
+  const sway = Math.sin(ph) * 0.16;              // 走起来左右摇摆
+  const wave = Math.sin(ph * 1.3) * r * 0.06;    // 两只手一上一下地晃
+  const layers = Math.max(0, Math.floor(num(sh.shell, 0)));
+
+  ctx.save();
+  ctx.rotate(sway);
+
+  // 身体和手：转成前进方向朝 +x，拖在头的后面
+  ctx.save();
+  ctx.rotate(ang);
+  // 披风（僵尸王）
+  if (st.cape) drawCape(ctx, r, dark, lw, flash);
+  // 身体：破衣服的深色圆角块，拖在头的后面（僵尸王的身体比头宽，是一副宽肩膀）
+  const bw = r * (st.bodyK ? 1.0 : 0.95), bh = r * (st.bodyK || (st.simple ? 0.9 : 1.1));
+  const bx = st.bodyK ? -r * 0.3 : -r * 0.525;
+  ctx.save();
+  ctx.translate(bx, 0);
+  if (st.lean) ctx.rotate(st.lean);   // 狂奔僵尸身体前倾
+  roundRect(ctx, -bw / 2, -bh / 2, bw, bh, r * 0.4);
+  ctx.fillStyle = cloth; ctx.fill();
+  ctx.strokeStyle = dark; ctx.lineWidth = lw; ctx.stroke();
+  ctx.restore();
+  // 两只小短手：朝前进方向伸着，从头两边探出来
+  if (!st.simple) {
+    const ay = r * (st.bodyK ? 0.62 : 0.45);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = dark; ctx.lineWidth = r * 0.32;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.12, -ay + wave); ctx.lineTo(r * 1.0, -ay * 0.88 - wave);
+    ctx.moveTo(-r * 0.12, ay - wave); ctx.lineTo(r * 1.0, ay * 0.88 + wave);
+    ctx.stroke();
+    ctx.strokeStyle = skin; ctx.lineWidth = r * 0.18;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.12, -ay + wave); ctx.lineTo(r * 1.0, -ay * 0.88 - wave);
+    ctx.moveTo(-r * 0.12, ay - wave); ctx.lineTo(r * 1.0, ay * 0.88 + wave);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 头：朝前进方向探出去，但始终正着画
+  ctx.save();
+  ctx.translate(Math.cos(ang) * hx, Math.sin(ang) * hx);
+  ctx.fillStyle = skin;
+  ctx.beginPath(); ctx.arc(0, 0, hr, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = dark; ctx.lineWidth = lw; ctx.stroke();
+  // 脸
+  drawFace(ctx, scene, sh, hr, st, dark, layers);
+  // 头顶一撮乱发（扣着铁锅的时候被锅盖住，戴王冠的僵尸王也不画）
+  if (!st.simple && layers === 0 && !st.crown) {
+    ctx.strokeStyle = dark; ctx.lineWidth = Math.max(1.2, r * 0.09); ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-hr * 0.3, -hr * 0.9); ctx.lineTo(-hr * 0.5, -hr * 1.3);
+    ctx.moveTo(0, -hr * 0.98); ctx.lineTo(hr * 0.08, -hr * 1.44);
+    ctx.moveTo(hr * 0.3, -hr * 0.9); ctx.lineTo(hr * 0.54, -hr * 1.24);
+    ctx.stroke();
+  }
+  // 红头带（狂奔僵尸）：横跨额头的一道红带，脑后飘着两根带子
+  if (st.band) {
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = flash ? '#ffffff' : '#d92b20';
+    ctx.lineWidth = Math.max(2, hr * 0.3);
+    ctx.beginPath(); ctx.arc(0, 0, hr * 0.8, -2.85, -0.29); ctx.stroke();
+    ctx.lineWidth = Math.max(1.5, hr * 0.2);
+    ctx.beginPath();
+    ctx.moveTo(-hr * 0.78, -hr * 0.36); ctx.lineTo(-hr * 1.42, -hr * 0.7);
+    ctx.moveTo(-hr * 0.8, -hr * 0.22); ctx.lineTo(-hr * 1.38, -hr * 0.06);
+    ctx.stroke();
+  }
+  // 铁锅（带甲壳的）
+  if (layers > 0) drawPot(ctx, hr, layers, dark, lw, flash);
+  // 王冠（僵尸王）
+  if (st.crown) drawCrown(ctx, hr, dark, lw);
+  ctx.restore();
+
+  // 最外层那一圈钢板：套在整只僵尸外面
+  if (layers > 0) drawPlate(ctx, scene, r, layers, dark, s, flash);
+
+  ctx.restore();
+}
+
+// 僵尸的脸：两只大小不一的白眼睛、一颗门牙。寄生僵尸身体里是两个深色的核。画在头的位置上
+function drawFace(ctx, scene, sh, hr, st, dark, layers) {
+  const t = num(scene.t, 0);
+  if (st.cores) {
+    // 两个深色的核，像两张并排的脸：一看就知道打爆会变成两只
+    const wob = Math.sin(t * 6 + num(sh.id, 0)) * hr * 0.05;
+    for (const side of [-1, 1]) {
+      const cx = side * (hr * 0.46 - wob), cy = side * hr * 0.04, cr = hr * 0.37;
+      ctx.fillStyle = 'rgba(46,12,74,0.92)';
+      ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = Math.max(0.8, hr * 0.07);
+      ctx.stroke();
+      // 每个核里一张脸：一只大眼、一只小眼、一颗牙
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(cx - cr * 0.34, cy - cr * 0.16, cr * 0.28, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + cr * 0.34, cy - cr * 0.1, cr * 0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillRect(cx - cr * 0.12, cy + cr * 0.3, cr * 0.24, cr * 0.24);
+    }
+    return;
+  }
+  // 扣着铁锅的时候眼睛往下挪一点，别被锅沿挡住
+  const ey = layers > 0 ? 0.02 : -0.12;
+  const big = { x: -hr * 0.22, y: hr * ey, r: hr * 0.32 };
+  const small = { x: hr * 0.34, y: hr * (ey + 0.08), r: hr * 0.21 };
+  // 眼白：一只大一只小
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = dark; ctx.lineWidth = Math.max(0.8, hr * 0.08);
+  ctx.beginPath(); ctx.arc(big.x, big.y, big.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(small.x, small.y, small.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // 眼珠
+  ctx.fillStyle = dark;
+  ctx.beginPath(); ctx.arc(big.x + big.r * 0.2, big.y + big.r * 0.1, big.r * 0.42, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(small.x + small.r * 0.2, small.y + small.r * 0.1, small.r * 0.45, 0, Math.PI * 2); ctx.fill();
+  // 凶相：眉毛往中间压
+  if (st.angry) {
+    ctx.strokeStyle = dark; ctx.lineWidth = Math.max(1, hr * 0.12); ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(big.x - big.r * 0.95, big.y - big.r * 1.25); ctx.lineTo(big.x + big.r * 0.75, big.y - big.r * 0.75);
+    ctx.moveTo(small.x + small.r * 1.0, small.y - small.r * 1.5); ctx.lineTo(small.x - small.r * 0.8, small.y - small.r * 0.85);
+    ctx.stroke();
+  }
+  // 嘴：一条短线，下面挂一颗门牙
+  ctx.strokeStyle = dark; ctx.lineWidth = Math.max(1, hr * 0.1); ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-hr * 0.3, hr * 0.48); ctx.lineTo(hr * 0.3, hr * 0.48);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-hr * 0.08, hr * 0.48, hr * 0.16, hr * 0.2);
+}
+
+// 僵尸王的披风：从肩膀往后展开，后摆是波浪边。画在身体所在的（转成前进方向的）画布上
+function drawCape(ctx, r, dark, lw, flash) {
+  ctx.beginPath();
+  ctx.moveTo(r * 0.1, -r * 0.86);
+  ctx.quadraticCurveTo(-r * 0.75, -r * 1.2, -r * 1.32, -r * 0.78);
+  ctx.quadraticCurveTo(-r * 1.6, -r * 0.4, -r * 1.26, -r * 0.16);
+  ctx.quadraticCurveTo(-r * 1.62, r * 0.14, -r * 1.32, r * 0.5);
+  ctx.quadraticCurveTo(-r * 1.5, r * 0.9, -r * 1.1, r * 0.98);
+  ctx.quadraticCurveTo(-r * 0.6, r * 1.16, r * 0.1, r * 0.86);
+  ctx.closePath();
+  ctx.fillStyle = flash ? '#ffffff' : '#4a2a7c';
+  ctx.fill();
+  ctx.strokeStyle = dark; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.stroke();
+  if (!flash) {
+    // 披风上的两道褶
+    ctx.strokeStyle = 'rgba(18,6,38,0.55)'; ctx.lineWidth = lw; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.1, -r * 0.5); ctx.quadraticCurveTo(-r * 0.7, -r * 0.56, -r * 1.1, -r * 0.42);
+    ctx.moveTo(-r * 0.1, r * 0.5); ctx.quadraticCurveTo(-r * 0.7, r * 0.56, -r * 1.05, r * 0.6);
+    ctx.stroke();
+  }
+}
+
+// 铁锅僵尸头上扣的铁锅：锅底朝上，顶上一颗把手，两侧各一只锅耳。层数越多锅越厚。画在头的位置上
+function drawPot(ctx, hr, layers, dark, lw, flash) {
+  const pr = hr * (1.08 + 0.05 * layers);
+  const rimY = -hr * 0.36;
+  const th = Math.asin(Math.max(-0.9, Math.min(0, rimY / pr)));
+  const half = pr * Math.cos(th);
+  ctx.beginPath();
+  ctx.arc(0, 0, pr, Math.PI - th, Math.PI * 2 + th);
+  ctx.closePath();
+  ctx.fillStyle = flash ? '#ffffff' : '#5d646d';
+  ctx.fill();
+  ctx.strokeStyle = dark; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.stroke();
+  // 锅沿：一道亮边，层数越多越厚
+  ctx.strokeStyle = flash ? '#ffffff' : '#9aa3ae';
+  ctx.lineWidth = Math.max(1.2, hr * 0.1 * (1 + 0.5 * (layers - 1)));
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-half, rimY); ctx.lineTo(half, rimY);
+  ctx.stroke();
+  // 两侧的锅耳
+  ctx.strokeStyle = dark; ctx.lineWidth = Math.max(2, hr * 0.24);
+  ctx.beginPath();
+  ctx.moveTo(-half, rimY); ctx.lineTo(-half - hr * 0.2, rimY - hr * 0.12);
+  ctx.moveTo(half, rimY); ctx.lineTo(half + hr * 0.2, rimY - hr * 0.12);
+  ctx.stroke();
+  ctx.strokeStyle = flash ? '#ffffff' : '#7c8590'; ctx.lineWidth = Math.max(1, hr * 0.12);
+  ctx.beginPath();
+  ctx.moveTo(-half, rimY); ctx.lineTo(-half - hr * 0.2, rimY - hr * 0.12);
+  ctx.moveTo(half, rimY); ctx.lineTo(half + hr * 0.2, rimY - hr * 0.12);
+  ctx.stroke();
+  // 锅底的把手
+  ctx.fillStyle = flash ? '#ffffff' : '#3d424a';
+  ctx.beginPath(); ctx.arc(0, -pr - hr * 0.1, Math.max(1.5, hr * 0.18), 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = dark; ctx.lineWidth = lw * 0.8; ctx.stroke();
+  if (!flash) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = Math.max(1, hr * 0.08);
+    ctx.beginPath(); ctx.arc(0, 0, pr * 0.72, -2.3, -1.5); ctx.stroke();
+  }
+}
+
+// 最外层的钢板：一圈带铆钉的铁环，跟着时间慢慢转，看上去有分量
+function drawPlate(ctx, scene, r, layers, dark, s, flash) {
+  const rr = r * 1.22;
+  const thick = (3.2 + layers * 1.4) * s;
+  ctx.save();
+  ctx.rotate(num(scene.t, 0) * 0.6);
+  ctx.strokeStyle = dark; ctx.lineWidth = thick + 2 * s;
+  ctx.beginPath(); ctx.arc(0, 0, rr, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = flash ? '#ffffff' : '#aeb7c3';
+  ctx.lineWidth = thick;
+  ctx.beginPath(); ctx.arc(0, 0, rr, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = flash ? '#ffffff' : '#3d424a';
+  const n = 6 + layers * 2;
+  for (let i = 0; i < n; i++) {
+    const a = i * Math.PI * 2 / n;
+    ctx.beginPath(); ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr, Math.max(1, thick * 0.28), 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// 僵尸王的金王冠：三根尖，冠沿一道金边，中间一颗红宝石。画在头的位置上
+function drawCrown(ctx, hr, dark, lw) {
+  const cw = hr * 0.6, ch = hr * 0.4, cy = -hr * 0.95;
+  ctx.beginPath();
+  ctx.moveTo(-cw, cy + ch);
+  ctx.lineTo(-cw * 0.95, cy);
+  ctx.lineTo(-cw * 0.4, cy + ch * 0.55);
+  ctx.lineTo(0, cy - ch * 0.2);
+  ctx.lineTo(cw * 0.4, cy + ch * 0.55);
+  ctx.lineTo(cw * 0.95, cy);
+  ctx.lineTo(cw, cy + ch);
+  ctx.closePath();
+  ctx.fillStyle = C.brassLight; ctx.fill();
+  ctx.strokeStyle = dark; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.stroke();
+  ctx.fillStyle = C.brass;
+  ctx.fillRect(-cw, cy + ch - hr * 0.15, cw * 2, hr * 0.15);
+  ctx.fillStyle = C.critRed;
+  ctx.beginPath(); ctx.arc(0, cy + ch * 0.42, Math.max(1, hr * 0.09), 0, Math.PI * 2); ctx.fill();
+}
+
+// 钱袋僵尸：一只抱着鼓鼓的钱袋的僵尸，外面一圈呼吸的金色光环，四颗小星星绕着转
+function drawGoldShot(ctx, scene, sh, s, r) {
+  const t = num(scene.t, 0);
+  const pulse = 0.5 + Math.sin(t * 7) * 0.5;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,226,122,' + (0.25 + 0.45 * pulse).toFixed(2) + ')';
+  ctx.lineWidth = 2 * s;
+  ctx.beginPath(); ctx.arc(sh.x, sh.y, r * (1.5 + 0.3 * pulse), 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+
+  const img = assetOf(scene, 'zombie_bag');
+  if (img) {
+    const ang = Math.atan2(num(sh.vy, 0), num(sh.vx, 0));
+    const hit = num(sh.hitFlash, 0) > 0 ? assetOf(scene, 'zombie_bag_hit') : null;
+    ctx.save();
+    ctx.translate(sh.x, sh.y);
+    drawZombieSprite(ctx, scene, sh, hit || img, r, ang, r * SPRITE_H.zombie_bag, !!hit);
+    ctx.restore();
+  } else {
+    drawGoldZombie(ctx, scene, sh, s, r);
+  }
+
+  for (let i = 0; i < 4; i++) {
+    const a = t * 2.4 + i * Math.PI / 2;
+    const k = 0.5 + 0.5 * Math.sin(t * 5 + i * 1.7);
+    ctx.fillStyle = 'rgba(255,250,220,' + (0.35 + 0.6 * k).toFixed(2) + ')';
+    ctx.beginPath(); ctx.arc(sh.x + Math.cos(a) * r * 1.9, sh.y + Math.sin(a) * r * 1.9, (1.2 + 1.4 * k) * s, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// 钱袋僵尸的程序化画法：站着抱一只钱袋
+function drawGoldZombie(ctx, scene, sh, s, r) {
+  const t = num(scene.t, 0);
+  const flash = sh.hitFlash > 0;
+  const skin = flash ? '#ffffff' : '#a9c08f';
+  const dark = '#1b2615';
+  const lw = Math.max(1.2, r * 0.09);
+  const sway = Math.sin(t * 7 + num(sh.id, 0) * 0.7) * 0.14;
+  const hr = r * 0.5, hy = -r * 0.42;
+  ctx.save();
+  ctx.translate(sh.x, sh.y);
+  if (flash) ctx.scale(1.12, 1.12);
+  ctx.rotate(sway);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // 身体
+  roundRect(ctx, -r * 0.56, -r * 0.16, r * 1.12, r * 0.95, r * 0.3);
+  ctx.fillStyle = flash ? '#ffffff' : '#4b4356'; ctx.fill();
+  ctx.strokeStyle = dark; ctx.lineWidth = lw; ctx.stroke();
+  // 头
+  ctx.fillStyle = skin;
+  ctx.beginPath(); ctx.arc(0, hy, hr, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = dark; ctx.lineWidth = lw; ctx.stroke();
+  // 脸：两只大小不一的白眼睛、一颗门牙
+  ctx.fillStyle = '#ffffff'; ctx.lineWidth = Math.max(0.8, hr * 0.09);
+  ctx.beginPath(); ctx.arc(-hr * 0.26, hy - hr * 0.14, hr * 0.32, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(hr * 0.3, hy - hr * 0.06, hr * 0.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = dark;
+  ctx.beginPath(); ctx.arc(-hr * 0.2, hy - hr * 0.12, hr * 0.13, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(hr * 0.34, hy - hr * 0.05, hr * 0.09, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = dark; ctx.lineWidth = Math.max(1, hr * 0.11);
+  ctx.beginPath(); ctx.moveTo(-hr * 0.3, hy + hr * 0.42); ctx.lineTo(hr * 0.3, hy + hr * 0.42); ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-hr * 0.08, hy + hr * 0.42, hr * 0.16, hr * 0.2);
+  // 钱袋
+  drawMoneyBag(ctx, 0, r * 0.46, r * 0.72, dark, lw, flash);
+  // 抱着钱袋的两只小短手
+  ctx.strokeStyle = dark; ctx.lineWidth = r * 0.32;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.72, r * 0.1); ctx.lineTo(-r * 0.36, r * 0.5);
+  ctx.moveTo(r * 0.72, r * 0.1); ctx.lineTo(r * 0.36, r * 0.5);
+  ctx.stroke();
+  ctx.strokeStyle = skin; ctx.lineWidth = r * 0.17;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.72, r * 0.1); ctx.lineTo(-r * 0.36, r * 0.5);
+  ctx.moveTo(r * 0.72, r * 0.1); ctx.lineTo(r * 0.36, r * 0.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 钱袋：袋口扎着，下面鼓鼓的，袋子上一个「¥」
+function drawMoneyBag(ctx, x, y, u, dark, lw, flash) {
+  ctx.beginPath();
+  ctx.moveTo(x - u * 0.3, y - u * 0.6);
+  ctx.quadraticCurveTo(x - u * 1.02, y - u * 0.08, x - u * 0.66, y + u * 0.58);
+  ctx.quadraticCurveTo(x, y + u * 1.0, x + u * 0.66, y + u * 0.58);
+  ctx.quadraticCurveTo(x + u * 1.02, y - u * 0.08, x + u * 0.3, y - u * 0.6);
+  ctx.closePath();
+  ctx.fillStyle = flash ? '#ffffff' : '#e2b055';
+  ctx.fill();
+  ctx.strokeStyle = dark; ctx.lineWidth = lw; ctx.stroke();
+  // 扎袋口的绳子
+  ctx.strokeStyle = dark; ctx.lineWidth = Math.max(1, lw * 0.9); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x - u * 0.32, y - u * 0.6); ctx.lineTo(x + u * 0.32, y - u * 0.6); ctx.stroke();
+  // 袋子上的「¥」：两撇一竖加两横
+  const cy = y + u * 0.2, v = u * 0.52;
+  ctx.strokeStyle = flash ? dark : '#5a3008';
+  ctx.lineWidth = Math.max(1.2, u * 0.17);
+  ctx.beginPath();
+  ctx.moveTo(x - v * 0.62, cy - v * 0.85); ctx.lineTo(x, cy - v * 0.05); ctx.lineTo(x + v * 0.62, cy - v * 0.85);
+  ctx.moveTo(x, cy - v * 0.05); ctx.lineTo(x, cy + v * 0.9);
+  ctx.moveTo(x - v * 0.62, cy + v * 0.14); ctx.lineTo(x + v * 0.62, cy + v * 0.14);
+  ctx.moveTo(x - v * 0.62, cy + v * 0.5); ctx.lineTo(x + v * 0.62, cy + v * 0.5);
+  ctx.stroke();
+}
+
+// 链条与链锤：按最近十几帧的真实位置画拖尾，甩得越快拖尾越长越亮
+function drawChain(ctx, scene) {
+  const app = scene.app;
+  const g = scene.game;
+  const c = g.core;
+  const p = g.pivot;
+  const s = app.w / 375;
+  const t = num(scene.t, 0);
+  const sp = g.coreSpeed || 0;
+  const hot = Math.min(1, sp / SWING.launchRef);
+  const od = g.overdrive > 0;
+
+  // 拖尾：一条经过所有记录点的平滑曲线，从链锤往回越来越细、越来越透明。
+  // 用中点二次贝塞尔把折线抹圆，再叠三层颜色：外层橙红光晕、中层金黄、内层白热的芯。
+  // 拖尾：先画两个锤头的，再画链条和锤头
+  drawTrail(ctx, c, scene.trail, g.coreSize, od, t);
+  const h2 = g.core2 || null;
+  if (h2) drawTrail(ctx, h2, scene.trail2, g.coreSize * 0.8, od, t);
+
+  // 链锤皮肤：装备了哪种链锤就用哪种外观，没有对应皮肤时用默认的那张
+  const hammer = assetOf(scene, 'hammer_' + (scene.ball || 'amber')) || assetOf(scene, 'hammer');
+  const flame = od ? assetOf(scene, 'fx_flame') : null;
+  drawLinks(ctx, p.x, p.y, c.x, c.y, s);
+  drawHammer(ctx, c, p.x, p.y, hammer, flame, g.coreSize, s, t, od, hot);
+  // 双锤：第二个锤头拴在第一个锤头后面
+  if (h2) {
+    drawLinks(ctx, c.x, c.y, h2.x, h2.y, s);
+    drawHammer(ctx, h2, c.x, c.y, hammer, flame, g.coreSize, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef));
+  }
+}
+
+// 拖尾：一条经过所有记录点的平滑曲线，从链锤往回越来越细、越来越透明。
+// 用中点二次贝塞尔把折线抹圆，再叠三层颜色：外层橙红光晕、中层金黄、内层白热的芯。
+// head 是锤头的当前位置，trail 是它最近十几帧的位置（从旧到新）
+function drawTrail(ctx, head, trail, base, od, t) {
+  if (!trail || trail.length <= 2) return;
+  // 只保留链锤真的在动的部分：从尾部起，去掉速度太慢时堆在原地的点
+  const pts = [head];
+  for (let i = trail.length - 1; i >= 0; i--) pts.push(trail[i]);
+  // 按离链锤的距离决定每一节的粗细与透明度
+  const lens = [0];
+  for (let i = 1; i < pts.length; i++) lens.push(lens[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  const total = lens[lens.length - 1] || 1;
+  ctx.save();
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'round';
+  // 每一小段用平头直线连接。圆头会让相邻两段在接缝处叠出一块亮斑。
+  // 段的两端各向外延伸一点盖住接缝，粗细按两端各自离链锤的距离取值。
+  // 先把折线抹成曲线：每一小段按 Catmull-Rom 样条再细分成若干节，
+  // 然后沿着曲线铺一条宽度逐节变化的带子。相邻两节共用同一条边，不重叠也不留缝
+  // 用不过冲的方式把折线抹圆：以每个折点为中点、相邻折点为端点的二次贝塞尔。
+  // 折点本身一定在曲线上，所以急转弯时曲线不会甩出折线之外，带子也就不会自交
+  const curve = [];
+  const SUB = 6;
+  const kAt = i => 1 - lens[i] / total;   // 1 在链锤处，0 在尾尖
+  const push = (x, y, k) => curve.push({ x, y, k });
+  push(pts[0].x, pts[0].y, kAt(0));
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1];
+    // 从上一段的中点出发，绕过折点，到下一段的中点
+    const ax = (p0.x + p1.x) / 2, ay = (p0.y + p1.y) / 2, bx = (p1.x + p2.x) / 2, by = (p1.y + p2.y) / 2;
+    for (let j = 0; j < SUB; j++) {
+      const tt = (j + 1) / SUB, u = 1 - tt;
+      push(u * u * ax + 2 * u * tt * p1.x + tt * tt * bx, u * u * ay + 2 * u * tt * p1.y + tt * tt * by, kAt(i));
+    }
+  }
+  const last = pts.length - 1;
+  push(pts[last].x, pts[last].y, kAt(last));
+  // flame 为真时带子的边沿会抖动，看上去像火舌
+  const ribbon = (width, color, flame) => {
+    // 每一节两侧的端点：沿法线各偏移半个宽度
+    const edge = i => {
+      const a = curve[Math.max(0, i - 1)], b = curve[Math.min(curve.length - 1, i + 1)];
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const wob = flame ? 1 + 0.2 * Math.sin(t * 26 + i * 0.9) : 1;
+      const hw = Math.max(0.5, width * curve[i].k * wob) / 2;
+      // 在急转弯的地方，带子的外侧会鼓出一个尖角。用转角的余弦收窄侧边，转得越急越窄
+      const inA = curve[i].x - a.x, inB = curve[i].y - a.y;
+      const outA = b.x - curve[i].x, outB = b.y - curve[i].y;
+      const la = Math.hypot(inA, inB) || 1, lb = Math.hypot(outA, outB) || 1;
+      const turn = Math.max(0.6, (inA * outA + inB * outB) / (la * lb));
+      const w = hw * turn;
+      const nx = -(b.y - a.y) / len * w, ny = (b.x - a.x) / len * w;
+      return [curve[i].x + nx, curve[i].y + ny, curve[i].x - nx, curve[i].y - ny];
+    };
+    let prev = edge(0);
+    for (let i = 1; i < curve.length; i++) {
+      const cur = edge(i);
+      if (curve[i].k > 0.02 && (curve[i].x !== curve[i - 1].x || curve[i].y !== curve[i - 1].y)) {
+        ctx.fillStyle = color((curve[i - 1].k + curve[i].k) / 2);
+        ctx.beginPath();
+        ctx.moveTo(prev[0], prev[1]); ctx.lineTo(cur[0], cur[1]); ctx.lineTo(cur[2], cur[3]); ctx.lineTo(prev[2], prev[3]);
+        ctx.closePath();
+        ctx.fill();
+      }
+      prev = cur;
+    }
+  };
+  // 三遍描同一条线：光晕、橙金、白热的芯。颜色全部是暖色且饱和度高，
+  // 透明度再低也只会变淡，不会在深蓝背景上发灰。
+  if (od) {
+    // 暴走时整条拖尾变成鲜红的火焰：外层深红、中层橙红、内层亮黄
+    ribbon(base * 3.7, k => 'rgba(176,20,12,' + (0.62 * k * k).toFixed(3) + ')', true);
+    ribbon(base * 2.3, k => 'rgba(255,74,20,' + (0.9 * k * k).toFixed(3) + ')', true);
+    ribbon(base * 1.1, k => 'rgba(255,232,110,' + (1.0 * k * k * k).toFixed(3) + ')', true);
+  } else {
+    ribbon(base * 3.4, k => 'rgba(255,92,10,' + (0.34 * k * k).toFixed(3) + ')');
+    ribbon(base * 2.1, k => 'rgba(255,164,34,' + (0.72 * k * k).toFixed(3) + ')');
+    ribbon(base * 1.0, k => 'rgba(255,244,214,' + (1.0 * k * k * k).toFixed(3) + ')');
+  }
+  ctx.restore();
+}
+
+// 一段链条：从 (ax, ay) 到 (bx, by) 的一串深灰铁环。相邻两环一横一竖，看上去才像扣在一起
+function drawLinks(ctx, ax, ay, bx, by, s) {
+  const dx = bx - ax, dy = by - ay;
+  const d = Math.hypot(dx, dy) || 1;
+  const links = Math.max(4, Math.round(d / (12 * s)));
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(Math.atan2(dy, dx));
+  for (let i = 1; i < links; i++) {
+    const x = d * i / links;
+    ctx.beginPath();
+    if (i % 2) ctx.ellipse(x, 0, 6.6 * s, 3.5 * s, 0, 0, Math.PI * 2);
+    else ctx.ellipse(x, 0, 3.5 * s, 6.6 * s, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = '#0f1114'; ctx.lineWidth = 3.4 * s; ctx.stroke();
+    ctx.strokeStyle = '#5d656f'; ctx.lineWidth = 1.6 * s; ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// 一个锤头。(fromX, fromY) 是这条链的另一端：贴图跟着链条的方向转。flame 是暴走时的火焰光环贴图（没有就是 null）
+function drawHammer(ctx, c, fromX, fromY, hammer, flame, r, s, t, od, hot) {
+  ctx.save();
+  // 甩得快时外层发光
+  if (hot > 0.15) {
+    ctx.globalAlpha = hot * 0.55;
+    const glow = ctx.createRadialGradient(c.x, c.y, r * 0.6, c.x, c.y, r * (2.2 + hot));
+    glow.addColorStop(0, od ? 'rgba(255,214,180,0.9)' : 'rgba(255,240,180,0.9)');
+    glow.addColorStop(1, od ? 'rgba(255,50,20,0)' : 'rgba(255,140,60,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(c.x, c.y, r * (2.2 + hot), 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  if (hammer) {
+    // 贴图：连刺带球整张画，跟着链条的方向转
+    const d = r * 2.7;
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(Math.atan2(c.y - fromY, c.x - fromX));
+    ctx.drawImage(hammer, -d / 2, -d / 2, d, d);
+    ctx.restore();
+  } else {
+    drawHammerBall(ctx, c, r);
+  }
+  // 暴走时链锤外面套一圈跳动的红色光环
+  if (od) {
+    if (flame) {
+      // 火焰光环贴图：绕着锤头转，大小跟着心跳
+      const d = r * 4.4 * (1 + Math.sin(t * 18) * 0.07);
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(t * 2.6);
+      ctx.drawImage(flame, -d / 2, -d / 2, d, d);
+      ctx.restore();
+    }
+    const k = 0.5 + Math.sin(t * 18) * 0.5;
+    ctx.strokeStyle = 'rgba(255,64,44,' + (0.55 + 0.4 * k).toFixed(2) + ')';
+    ctx.lineWidth = 2.5 * s;
+    ctx.beginPath(); ctx.arc(c.x, c.y, r * (1.7 + 0.35 * k), 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// 链锤的程序化画法：短刺先画，铁球盖住它们的根部；铁球上几颗铆钉，右上角一道高光
+function drawHammerBall(ctx, c, r) {
+  ctx.fillStyle = '#3b4048';
+  ctx.strokeStyle = C.ink; ctx.lineWidth = Math.max(1, r * 0.08);
+  ctx.lineJoin = 'round';
+  const spikes = 6;
+  for (let i = 0; i < spikes; i++) {
+    const a = -Math.PI / 2 + 0.52 + i * Math.PI * 2 / spikes;
+    const cs = Math.cos(a), sn = Math.sin(a), w = r * 0.2;
+    ctx.beginPath();
+    ctx.moveTo(c.x + cs * r * 0.85 - sn * w, c.y + sn * r * 0.85 + cs * w);
+    ctx.lineTo(c.x + cs * r * 1.3, c.y + sn * r * 1.3);
+    ctx.lineTo(c.x + cs * r * 0.85 + sn * w, c.y + sn * r * 0.85 - cs * w);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  }
+  const cg = ctx.createRadialGradient(c.x - r * 0.3, c.y - r * 0.35, r * 0.1, c.x, c.y, r);
+  cg.addColorStop(0, '#bcc5cf');
+  cg.addColorStop(0.45, '#6a727d');
+  cg.addColorStop(1, '#2c3037');
+  ctx.fillStyle = cg;
+  ctx.beginPath(); ctx.arc(c.x, c.y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = C.ink; ctx.lineWidth = Math.max(2, r * 0.13); ctx.stroke();
+  // 铆钉
+  ctx.fillStyle = 'rgba(232,238,246,0.95)';
+  for (const q of [[0.38, 0.34], [-0.14, 0.5], [0.5, -0.1], [-0.45, 0.12]]) {
+    ctx.beginPath(); ctx.arc(c.x + q[0] * r, c.y + q[1] * r, Math.max(1.2, r * 0.1), 0, Math.PI * 2); ctx.fill();
+  }
+  // 右上角的一道高光
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+  ctx.lineWidth = Math.max(1.2, r * 0.13);
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(c.x, c.y, r * 0.62, -1.25, -0.5); ctx.stroke();
+}
+
+// 顶部状态栏：波次、生命、金币、等级与经验条、暂停按钮
+function drawSwingHud(ctx, scene) {
+  const app = scene.app;
+  const g = scene.game;
+  const s = app.w / 375;
+  const w = app.w;
+  const hud = screenRect(scene);
+  const topH = hud.top;
+  const t = num(scene.t, 0);
+  // 状态栏：一块从上往下渐隐的深色玻璃，下沿一道黄铜细线。
+  // 铺着关卡背景图时玻璃更透，背景的上面一截透出来
+  const glass = assetOf(scene, stageOf(g.wave).key) ? 0.8 : 1;
+  const grad = ctx.createLinearGradient(0, 0, 0, topH);
+  grad.addColorStop(0, 'rgba(8,11,32,' + (0.96 * glass).toFixed(3) + ')');
+  grad.addColorStop(0.7, 'rgba(11,15,42,' + (0.82 * glass).toFixed(3) + ')');
+  grad.addColorStop(1, 'rgba(11,15,42,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, topH);
+  const line = ctx.createLinearGradient(0, 0, w, 0);
+  line.addColorStop(0, 'rgba(201,150,46,0)');
+  line.addColorStop(0.5, 'rgba(201,150,46,0.85)');
+  line.addColorStop(1, 'rgba(201,150,46,0)');
+  ctx.fillStyle = line;
+  ctx.fillRect(0, topH - 1.5, w, 1.5);
+
+  const side = Math.max(12, w * 0.04);
+  const p = pauseRect(scene);
+  const rightLimit = p.x - 10 * s;
+  const y1 = app.safeTop + 12 * s;
+  const y2 = y1 + 32 * s;
+  ctx.textBaseline = 'middle';
+  // 第一行：波次
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.cream;
+  ctx.font = font(20 * s, 900);
+  const waveText = '第 ' + g.wave + ' 波';
+  ctx.fillText(waveText, side, y1 + 10 * s);
+  const waveRight = side + ctx.measureText(waveText).width;
+  let ex = waveRight + 12 * s;
+  ctx.font = font(12 * s, 400);
+  const suffix = g.cleared ? '无尽' : '/ ' + SWING.waves;
+  const suffixW = ctx.measureText(suffix).width;
+  if (rightLimit - waveRight - 40 * s > suffixW + 70 * s) {
+    ctx.fillStyle = g.cleared ? C.hpGreen : C.creamDim;
+    ctx.fillText(suffix, waveRight + 5 * s, y1 + 12 * s);
+    ex = waveRight + 5 * s + suffixW + 12 * s;
+  }
+  const ew = Math.max(36 * s, rightLimit - ex - 34 * s);
+  const prog = g.xp / xpNeed(g.level);
+  progressBar(ctx, ex, y1 + 5 * s, ew, 10 * s, prog, C.xpTeal);
+  ctx.fillStyle = C.brassLight;
+  ctx.font = font(13 * s, 800);
+  ctx.textAlign = 'right';
+  ctx.fillText('Lv.' + g.level, rightLimit, y1 + 10 * s + 1);
+  // 第二行：金币
+  ctx.textAlign = 'left';
+  drawIcon(ctx, 'coin', side + 8 * s, y2, 8 * s);
+  ctx.fillStyle = C.brassLight;
+  ctx.font = font(14 * s, 800);
+  const coinText = String(Math.floor(g.coinCount));
+  ctx.fillText(coinText, side + 20 * s, y2 + 1);
+  // 第二行：金币后面跟着当前关卡名
+  const st = stageOf(g.wave);
+  ctx.fillStyle = C.creamDim;
+  ctx.font = font(11 * s, 500);
+  ctx.fillText('第 ' + st.no + ' 关 · ' + st.name, side + 28 * s + ctx.measureText(coinText).width, y2 + 1);
+  // 第二行：生命，从右边往左排
+  let hx = rightLimit;
+  const total = Math.max(g.maxLives, g.lives);
+  for (let i = 0; i < total; i++) {
+    hx -= 22 * s;
+    drawIcon(ctx, 'heart', hx + 9 * s, y2, 9 * s, i < g.lives ? C.healRed : '#4a2a28');
+  }
+  // 暂停按钮
+  const oy = glassButton(ctx, p.x, p.y, p.w, p.h, scene.press === 'pause', null, null, s);
+  drawIcon(ctx, 'pause', p.x + p.w / 2, p.y + oy + p.h / 2, 10 * s, C.brassLight);
+
+  // 暴走槽：压在状态栏下沿的一道细条。攒满后变成鲜红色的倒计时
+  const ow = Math.min(w * 0.42, 170 * s), ox = (w - ow) / 2, oyBar = topH - 13 * s;
+  const od = g.overdrive > 0;
+  const ratio = Math.max(0, Math.min(1, od ? g.overdrive / SWING.overdriveTime : (g.charge || 0) / 100));
+  ctx.fillStyle = 'rgba(8,11,32,0.78)';
+  roundRect(ctx, ox, oyBar, ow, 6 * s, 3 * s); ctx.fill();
+  if (ratio > 0.01) {
+    ctx.fillStyle = od ? (Math.sin(t * 20) > 0 ? '#ffffff' : C.critRed) : C.brassLight;
+    roundRect(ctx, ox, oyBar, Math.max(6 * s, ow * ratio), 6 * s, 3 * s); ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(243,207,109,0.5)';
+  ctx.lineWidth = 1;
+  roundRect(ctx, ox, oyBar, ow, 6 * s, 3 * s); ctx.stroke();
+  ctx.fillStyle = od ? '#ffb0a0' : C.creamDim;
+  ctx.font = font(10 * s, 700);
+  ctx.textAlign = 'right';
+  ctx.fillText(od ? '暴走中' : '暴走', ox - 6 * s, oyBar + 3 * s + 1);
+  ctx.textAlign = 'left';
+  ctx.fillText(String(g.overdrives || 0), ox + ow + 6 * s, oyBar + 3 * s + 1);
+
+  // 每日挑战 / 好友挑战：场地左上角的一枚小标签；好友挑战在右上角显示要超过的波次
+  if (scene.modeLabel) {
+    ctx.font = font(11 * s, 800);
+    const tw = ctx.measureText(scene.modeLabel).width + 18 * s;
+    const ty = hud.top + 10 * s, tx = hud.left + 6 * s;
+    ctx.fillStyle = 'rgba(8,11,32,0.78)';
+    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.fill();
+    ctx.strokeStyle = 'rgba(243,207,109,0.55)'; ctx.lineWidth = 1;
+    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.stroke();
+    ctx.fillStyle = C.brassLight;
+    ctx.textAlign = 'left';
+    ctx.fillText(scene.modeLabel, tx + 9 * s, ty + 11 * s + 1);
+  }
+  if (scene.target > 0) {
+    const txt = scene.targetPassed ? '已超过好友' : '目标 第 ' + scene.target + ' 波';
+    ctx.font = font(11 * s, 800);
+    const tw = ctx.measureText(txt).width + 18 * s;
+    const ty = hud.top + 10 * s, tx = hud.right - 6 * s - tw;
+    ctx.fillStyle = 'rgba(8,11,32,0.78)';
+    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.fill();
+    ctx.strokeStyle = scene.targetPassed ? 'rgba(111,214,107,0.8)' : 'rgba(255,107,94,0.7)'; ctx.lineWidth = 1;
+    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.stroke();
+    ctx.fillStyle = scene.targetPassed ? C.hpGreen : '#ff9a8a';
+    ctx.textAlign = 'left';
+    ctx.fillText(txt, tx + 9 * s, ty + 11 * s + 1);
+  }
+}
+
+// 连击数字：甩出一片的时候跳出来，越大越亮
+export function drawCombo(ctx, scene) {
+  const app = scene.app;
+  const g = scene.game;
+  if (!g || g.combo < 3 || g.comboTimer <= 0) return;
+  const s = app.w / 375;
+  const left = g.comboTimer / SWING.comboWindow;
+  const pop = Math.min(1, (1 - left) * 6 + 0.25);
+  const size = (30 + Math.min(22, g.combo * 1.4)) * s * (0.7 + pop * 0.3);
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, left * 3);
+  ctx.translate(app.w / 2, screenRect(scene).top + 56 * s);
+  ctx.rotate(-0.06);
+  outlinedText(ctx, g.combo + ' 连击', 0, 0, size, g.combo >= 10 ? '#ffb03a' : C.cream, { line: size * 0.16 });
+  ctx.restore();
+}
+
+// 升级界面关闭后手指是松开的：提醒玩家重新按住，才接着抡链锤。一按下去就不再显示
+export function drawResumeHint(ctx, scene) {
+  const app = scene.app;
+  const g = scene.game;
+  if (scene.touch || scene.overlay || g.state !== 'aim' || !(scene.resumeHint > 0)) return;
+  const s = app.w / 375;
+  const alpha = Math.min(1, scene.resumeHint / 0.4) * (0.75 + Math.sin(num(scene.t, 0) * 5) * 0.25);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  outlinedText(ctx, '按住屏幕，继续抡链锤', app.w / 2, screenRect(scene).bottom - 54 * s, 17 * s, C.brassLight, { line: 4 * s });
+  ctx.restore();
+}
+
+// 通关横幅：撑过全部波次时出现，告诉玩家已经进入无尽模式
+export function drawClearBanner(ctx, scene) {
+  if (!(scene.clearBanner > 0)) return;
+  const app = scene.app;
+  const s = app.w / 375;
+  const total = 4;
+  const t = scene.clearBanner;
+  // 前 0.3 秒从上滑入，最后 0.6 秒淡出
+  const slide = Math.min(1, (total - t) / 0.3);
+  const alpha = Math.min(1, t / 0.6);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(0, (1 - slide) * -60 * s);
+  const bw = app.w * 0.82, bh = 92 * s;
+  const bx = (app.w - bw) / 2, by = screenRect(scene).top + 30 * s;
+  ctx.fillStyle = 'rgba(12,30,18,0.9)';
+  roundRect(ctx, bx, by, bw, bh, 16 * s);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(111,214,107,0.7)';
+  ctx.lineWidth = 2 * s;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  outlinedText(ctx, '通关！', app.w / 2, by + 32 * s, 28 * s, C.hpGreen);
+  ctx.fillStyle = C.cream;
+  ctx.font = font(14 * s, 700);
+  ctx.fillText('已进入无尽模式，看你能撑到第几波', app.w / 2, by + 64 * s);
+  ctx.restore();
+}
+
+// 新手引导：告诉玩家怎么甩
+export function drawSwingGuide(ctx, scene) {
+  const app = scene.app;
+  const g = scene.game;
+  const s = app.w / 375;
+  const bw = app.w * 0.8, bh = 96 * s;
+  // 放在场地上方：那里是空的，不会挡住链锤、链条和脑子
+  const bx = (app.w - bw) / 2, by = screenRect(scene).top + 26 * s;
+  woodPanel(ctx, bx, by, bw, bh, { radius: 14 * s, top: '#2f3878', bottom: '#161c4e' });
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = C.brassLight;
+  ctx.font = font(17 * s, 900);
+  ctx.fillText('按住屏幕画圈，把链锤抡起来', app.w / 2, by + 30 * s);
+  ctx.fillStyle = C.cream;
+  ctx.font = font(13 * s, 400);
+  ctx.fillText('甩得越快越痛。别让僵尸碰到中间的脑子', app.w / 2, by + 58 * s);
+  ctx.fillStyle = C.creamDim;
+  ctx.font = font(12 * s, 400);
+  ctx.fillText('一只被打爆会炸飞旁边的，连得越多金币越多', app.w / 2, by + 79 * s);
+}
+
+// 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出
+export function drawFingerHint(ctx, scene) {
+  const g = scene.game;
+  if (!scene.finger || scene.overlay || g.state !== 'aim') return;
+  const fade = Math.max(0, 1 - g.stats.kills / 3);
+  if (fade <= 0) return;
+  const s = scene.app.w / 375;
+  const cx = g.pivot.x - (g.world ? g.view.left : 0), cy = g.pivot.y - (g.world ? g.view.top : 0), r = 54 * s;
+  const a = num(scene.t, 0) * 3.4;
+  ctx.save();
+  ctx.globalAlpha = fade;
+  // 要画的圆
+  ctx.strokeStyle = 'rgba(255,243,214,0.22)';
+  ctx.lineWidth = 2 * s;
+  ctx.setLineDash([4 * s, 7 * s]);
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  // 手指刚划过的一段弧线
+  ctx.strokeStyle = 'rgba(255,243,214,0.7)';
+  ctx.lineWidth = 4 * s;
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(cx, cy, r, a - 1.1, a); ctx.stroke();
+  // 手指：一个带描边的半透明圆点
+  const fx = cx + Math.cos(a) * r, fy = cy + Math.sin(a) * r;
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.beginPath(); ctx.arc(fx, fy, 11 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(18,12,8,0.7)';
+  ctx.lineWidth = 2 * s;
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 波次与首领出现的提示文字
+export function drawPlayToast(ctx, scene) {
+  const app = scene.app;
+  const t = scene.toast;
+  if (!t) return;
+  const s = app.w / 375;
+  const a = t.t < 0.2 ? t.t / 0.2 : t.t > 1.5 ? Math.max(0, (2 - t.t) / 0.5) : 1;
+  const rise = Math.min(1, t.t / 0.3);
+  ctx.save();
+  ctx.globalAlpha = a;
+  // big：通关这类重大提示用更大的字
+  const size = (t.big ? 46 : 24) * s;
+  ctx.font = font(size, 900);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  const y = screenRect(scene).top + (t.big ? 130 : 70) * s + (1 - rise) * 14 * s;
+  ctx.lineWidth = (t.big ? 10 : 6) * s;
+  ctx.strokeStyle = C.ink;
+  ctx.strokeText(t.text, app.w / 2, y);
+  ctx.fillStyle = t.color;
+  ctx.fillText(t.text, app.w / 2, y);
+  ctx.restore();
+}

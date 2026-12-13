@@ -1,0 +1,245 @@
+// 游戏配置数据：强化、天赋、链锤、每日任务、成就、签到，以及对局数值。
+// 数值依据 docs/design.md。
+
+// 稀有度：出现概率与数值倍率
+export const RARITY = {
+  common: { name: '普通', odds: 55, mult: 1 },
+  rare: { name: '稀有', odds: 27, mult: 2 },
+  epic: { name: '史诗', odds: 13, mult: 3.5 },
+  legendary: { name: '传奇', odds: 5, mult: 6 },
+};
+export const RARITY_KEYS = ['common', 'rare', 'epic', 'legendary'];
+
+// 天赋：金币升级，各 10 级
+export const TALENTS = [
+  { id: 'sharp', name: '重磅', desc: '链锤伤害 +{v}%', per: 8, max: 10, base: 20, grow: 1.5 },
+  { id: 'balls', name: '大锤', desc: '每 3 级锤头变大 6%', per: 0, max: 10, base: 150, grow: 1.6 },
+  { id: 'life', name: '续命', desc: '每 4 级起始生命 +1', per: 0, max: 10, base: 300, grow: 1.6 },
+  { id: 'gold', name: '拾荒', desc: '金币获取 +{v}%', per: 10, max: 10, base: 60, grow: 1.5 },
+  { id: 'bounce', name: '麒麟臂', desc: '每 3 级手臂发力 +12%', per: 0, max: 10, max2: 10, base: 120, grow: 1.55 },
+  { id: 'luck', name: '好运', desc: '稀有以上的强化概率 +{v}%', per: 2, max: 10, base: 100, grow: 1.6 },
+];
+export const TALENT_BY_ID = {};
+for (const t of TALENTS) TALENT_BY_ID[t.id] = t;
+
+// 链锤（玩家装备的武器）：id、名称、解锁价、锤头色、被动
+export const BALLS = [
+  { id: 'amber', name: '生锈铁锤', cost: 0, core: '#ffb03a', passive: '最初的链锤，没有特殊效果', mods: {} },
+  { id: 'jade', name: '青铜锤', cost: 800, core: '#58d68d', passive: '链锤伤害 +10%', mods: { atk: 0.10 } },
+  { id: 'ocean', name: '寒冰锤', cost: 3000, core: '#4fb3ff', passive: '爆炸范围 +12%', mods: { chain: 0.12 } },
+  { id: 'crimson', name: '赤焰锤', cost: 8000, core: '#ff5a4e', passive: '暴击率 +8%', mods: { crit: 0.08 } },
+  { id: 'stardust', name: '轻羽锤', cost: 20000, core: '#e6d6ff', passive: '手臂发力 +20%', mods: { hand: 0.2 } },
+  { id: 'sol', name: '黄金锤', cost: 50000, core: '#ffe27a', passive: '金币 +25%，链锤伤害 +6%', mods: { gold: 0.25, atk: 0.06 } },
+];
+export const BALL_BY_ID = {};
+for (const b of BALLS) BALL_BY_ID[b.id] = b;
+
+// 每日任务：id、名称、统计字段、目标数量、奖励金币
+export const DAILY_QUESTS = [
+  { id: 'q_kill', name: '打爆 {n} 只僵尸', stat: 'kills', target: 80, reward: 120 },
+  { id: 'q_boss', name: '打倒 {n} 只僵尸王', stat: 'bosses', target: 2, reward: 150 },
+  { id: 'q_wave', name: '单局撑到第 {n} 波', stat: 'bestWaveRun', target: 6, reward: 100 },
+  { id: 'q_crit', name: '打出 {n} 次爆头', stat: 'crits', target: 30, reward: 100 },
+  { id: 'q_coin', name: '收集 {n} 枚金币', stat: 'pickups', target: 25, reward: 90 },
+  { id: 'q_relic', name: '选择 {n} 次链锤强化', stat: 'relics', target: 8, reward: 110 },
+  { id: 'q_run', name: '完成 {n} 局游戏', stat: 'runs', target: 3, reward: 80 },
+  { id: 'q_combo', name: '单局打出 {n} 连击', stat: 'bestCombo', target: 12, reward: 130 },
+];
+export const QUEST_BY_ID = {};
+for (const q of DAILY_QUESTS) QUEST_BY_ID[q.id] = q;
+
+// 成就：id、名称、说明、统计字段、目标、奖励（金币或钻石）
+export const ACHIEVEMENTS = [
+  { id: 'a_kill1', name: '初次挥锤', desc: '累计打爆 50 只僵尸', stat: 'totalKills', target: 50, coins: 100 },
+  { id: 'a_kill2', name: '横扫千军', desc: '累计打爆 500 只僵尸', stat: 'totalKills', target: 500, coins: 300 },
+  { id: 'a_kill3', name: '僵尸粉碎机', desc: '累计打爆 3000 只僵尸', stat: 'totalKills', target: 3000, coins: 1000 },
+  { id: 'a_kill4', name: '末世传说', desc: '累计打爆 10000 只僵尸', stat: 'totalKills', target: 10000, gems: 20 },
+  { id: 'a_wave1', name: '站稳脚跟', desc: '撑到第 5 波', stat: 'bestWave', target: 5, coins: 150 },
+  { id: 'a_wave2', name: '中流砥柱', desc: '撑到第 10 波', stat: 'bestWave', target: 10, coins: 400 },
+  { id: 'a_wave3', name: '营地守望者', desc: '通关第 15 波', stat: 'bestWave', target: 15, gems: 30 },
+  { id: 'a_wave4', name: '无尽旅人', desc: '无尽模式中撑到第 20 波', stat: 'bestWave', target: 20, gems: 40 },
+  { id: 'a_wave5', name: '无尽行者', desc: '无尽模式中撑到第 30 波', stat: 'bestWave', target: 30, gems: 80 },
+  { id: 'a_shell1', name: '砸锅高手', desc: '累计砸碎 100 口铁锅', stat: 'shells', target: 100, coins: 250 },
+  { id: 'a_shell2', name: '铁锅克星', desc: '累计砸碎 1000 口铁锅', stat: 'shells', target: 1000, gems: 30 },
+  { id: 'a_run1', name: '再来一局', desc: '完成 5 局游戏', stat: 'totalRuns', target: 5, coins: 120 },
+  { id: 'a_run2', name: '抡锤常客', desc: '完成 50 局游戏', stat: 'totalRuns', target: 50, coins: 500 },
+  { id: 'a_run3', name: '千锤百炼', desc: '完成 200 局游戏', stat: 'totalRuns', target: 200, gems: 30 },
+  { id: 'a_crit1', name: '要害打击', desc: '累计打出 100 次爆头', stat: 'crits', target: 100, coins: 120 },
+  { id: 'a_crit2', name: '爆头大师', desc: '累计打出 1000 次爆头', stat: 'crits', target: 1000, coins: 400 },
+  { id: 'a_crit3', name: '致命一击', desc: '累计打出 5000 次爆头', stat: 'crits', target: 5000, gems: 25 },
+  { id: 'a_bounce1', name: '锤无虚发', desc: '链锤累计命中 500 次', stat: 'bounces', target: 500, coins: 100 },
+  { id: 'a_bounce2', name: '势不可挡', desc: '链锤累计命中 5000 次', stat: 'bounces', target: 5000, coins: 350 },
+  { id: 'a_boss1', name: '僵尸王终结者', desc: '打倒 1 只僵尸王', stat: 'bosses', target: 1, coins: 200 },
+  { id: 'a_boss2', name: '僵尸王克星', desc: '累计打倒 20 只僵尸王', stat: 'bosses', target: 20, coins: 600 },
+  { id: 'a_boss3', name: '尸潮清扫者', desc: '累计打倒 60 只僵尸王', stat: 'bosses', target: 60, gems: 40 },
+  { id: 'a_combo', name: '连锁反应', desc: '单局打出 20 连击', stat: 'maxCombo', target: 20, coins: 200 },
+  { id: 'a_ball1', name: '军火库', desc: '解锁 3 种链锤', stat: 'ballCount', target: 3, coins: 300 },
+  { id: 'a_ball2', name: '链锤大全', desc: '解锁全部 6 种链锤', stat: 'ballCount', target: 6, gems: 50 },
+  { id: 'a_coin', name: '小有积蓄', desc: '累计获得 10000 金币', stat: 'coinsEarned', target: 10000, coins: 500 },
+  { id: 'a_talent', name: '精益求精', desc: '任意天赋升到 10 级', stat: 'maxTalent', target: 10, coins: 400 },
+  { id: 'a_win', name: '通关！', desc: '撑过全部 15 波', stat: 'runsWon', target: 1, gems: 60 },
+];
+export const ACHIEVEMENT_BY_ID = {};
+for (const a of ACHIEVEMENTS) ACHIEVEMENT_BY_ID[a.id] = a;
+
+// 签到：7 天一轮循环
+export const CHECKIN = [
+  { day: 1, coins: 100 },
+  { day: 2, coins: 150 },
+  { day: 3, coins: 200, gems: 5 },
+  { day: 4, coins: 250 },
+  { day: 5, coins: 300 },
+  { day: 6, coins: 350, gems: 5 },
+  { day: 7, coins: 800, gems: 20 },
+];
+
+// 主页每天一次「看视频领金币」的金额
+export const FREE_AD_COINS = 60;
+
+// 《向僵尸抡锤》的强化：手指是支点，链锤被链子拴在支点上，甩动它去扫飞僵尸。
+// line: 臂 / 锤 / 力 / 尸
+export const SWING_RELICS = [
+  { id: 'wind', name: '麒麟臂', line: '臂', desc: '手臂发力 +{v}%，链锤更容易甩到高速', per: 12, max: 5, icon: 'wind' },
+  { id: 'giant', name: '大锤', line: '锤', desc: '锤头变大 {v}%，更容易扫中僵尸', per: 14, max: 5, icon: 'giant' },
+  { id: 'sharp', name: '重磅', line: '力', desc: '链锤伤害 +{v}%', per: 15, max: 9, icon: 'sharp' },
+  { id: 'scope', name: '破绽', line: '力', desc: '暴击率 +{v}%', per: 6, max: 8, icon: 'scope' },
+  { id: 'heavy', name: '爆头', line: '力', desc: '暴击伤害 +{v}%', per: 30, max: 5, icon: 'heavy' },
+  { id: 'break', name: '砸锅', line: '力', desc: '每次撞击多砸碎 {v} 口铁锅', per: 1, max: 3, icon: 'break' },
+  { id: 'chain', name: '炸飞', line: '尸', desc: '爆炸范围 +{v}%，一次扫飞更多僵尸', per: 25, max: 5, icon: 'chain' },
+  { id: 'magnet', name: '拾荒', line: '尸', desc: '金币获取 +{v}%', per: 20, max: 3, icon: 'magnet' },
+];
+export const SWING_RELIC_BY_ID = {};
+for (const r of SWING_RELICS) SWING_RELIC_BY_ID[r.id] = r;
+
+// 僵尸王强化：每打完第 5 的倍数波，从还没拿满的里面抽两项二选一。
+// max 是同一局里最多能拿几层；超过一层时效果递减（见 swing.js 的 bossCount 用法）。
+export const SWING_BOSS_RELICS = [
+  { id: 'boss_power', name: '天生神力', desc: '链锤伤害 +60%', max: 3 },
+  { id: 'boss_reach', name: '巨型锤头', desc: '锤头变大 45%', max: 3 },
+  { id: 'boss_swift', name: '抡圆了', desc: '手臂发力 +40%，更容易甩到高速', max: 2 },
+  { id: 'boss_nova', name: '全垒打', desc: '每 25 连击抡出一记冲击波：震碎全场铁锅，重创所有僵尸', max: 1 },
+  { id: 'boss_vital', name: '续命', desc: '生命上限 +1，并立刻回满', max: 2 },
+  { id: 'boss_magnet', name: '搜刮', desc: '金币获取 +80%', max: 2 },
+];
+
+// 双锤：升到一定等级后出现在升级列表里的特殊选项，只能拿一次。
+// 第二个锤头拴在第一个锤头后面（像一根两节的链子），由第一个锤头甩着走
+export const SWING_TWIN = { id: 'twin', name: '双锤', desc: '再拴上一把链锤：两个锤头一起抡', max: 1 };
+
+// 《向僵尸抡锤》的基础数值
+export const SWING = {
+  damage: 9,            // 链锤基础伤害（再乘以甩动速度）
+  coreSize: 15,         // 锤头半径
+  chainLen: 120,        // 链条长度
+  lives: 3,             // 生命：漏掉一只僵尸扣 1 点
+  critChance: 0.08,
+  critMult: 2,
+  gravity: 900,         // 链锤受到的重力（会让它自然垂在支点下方）
+  airDrag: 0.985,       // 空气阻力，每帧保留的速度比例
+  minHitSpeed: 600,     // 低于这个速度扫到僵尸不算命中
+  launchRef: 2400,      // 伤害的参考速度：达到它时伤害为 1 倍
+  sparkSpeed: 1800,     // 超过这个速度开始甩出火星
+  powerMax: 4,           // 甩得飞快时伤害最多到这个倍数
+  chainRadius: 120,     // 爆炸波及半径：够大才能一次炸飞一整片
+  chainDepth: 2,        // 连锁层数
+  chainDamage: 6,       // 连锁伤害是链锤伤害的倍数
+  comboWindow: 1.1,     // 连击的时间窗口（秒）
+  xpPerLevel: 10,
+  xpGrow: 4,
+  waves: 15,            // 撑过这么多波算通关，之后进入无尽模式，一直打到失败为止
+  endlessHp: 0.10,      // 通关之后每再打一波，僵尸生命额外增长的比例
+  endlessSpeed: 0.05,   // 通关之后每再打一波，僵尸速度额外增长的比例
+  armorWave: 3,         // 从这一波开始出现铁锅僵尸
+  armorHp: 0.6,         // 铁锅僵尸去掉铁锅之后的生命，是普通僵尸的多少倍
+  armorShareMax: 0.5,   // 铁锅僵尸最多占一半
+  shellMax: 3,          // 铁锅最多有几口（无尽模式里才会出现三口）
+  pierceCrit: 1,        // 爆头时额外砸碎的铁锅层数
+  overload: 0.04,       // 强化全部拿满后，每次升级链锤伤害提升的比例
+  perWave: 4,           // 每波基础僵尸数
+  perWaveGrow: 0.65,    // 每多一波多几只
+  perWaveLate: 0.36,    // 第 10 波之后每波额外多几只（按「超出第 10 波几波」的平方累加）
+  perWaveEndless: 2.4,  // 无尽模式里每再打一波多几只
+  spawnGap: 2.35,       // 两只僵尸的间隔（秒），随波次缩短
+  minSpawnGap: 0.4,     // 间隔的下限
+  // 僵尸从场地外多远处出现。必须小于「飞出场地多远就消散」的 160，否则僵尸一出生就被清掉
+  spawnMargin: 110,
+  spawnMinDist: 220,    // 出现位置离支点至少多远：太近的僵尸一出生就贴脸，玩家来不及反应
+  shotSpeed: 95,        // 僵尸飞行速度：慢一些，玩家才来得及抡过去
+  shotSize: 16,
+  shotHp: 9,
+  bossHp: 130,
+  bossSize: 38,
+  bossSpeed: 0.42,       // 僵尸王的飞行速度是普通僵尸的多少倍（匀速，不加速）
+  hpGrow: 0.30,         // 每波僵尸生命增长。升级改成击杀后立即自选，玩家成长更快，所以僵尸也要更硬
+  relicMax: 9,
+  choices: 4,           // 每次升级列几项强化（从没拿满的里面随机抽）
+  twinLevel: 8,         // 从这一级开始，升级列表里会出现「双锤」，直到被拿走
+  chain2Len: 70,        // 第二个锤头的链长
+  twinDamage: 0.7,      // 第二个锤头的伤害是第一个的多少倍
+  twinHand: 0.6,        // 手指拖拽力作用在第二个锤头上的比例
+  // ---- 场地与镜头 ----
+  // 对局的场地是一个比屏幕大的不规则椭圆（世界），镜头只跟着脑子走一部分，所以屏幕中心附近抡锤时画面是稳的。
+  // 没有传 world 的对局（主页的展示对局、只传 field 的测试）场地就是那个矩形，镜头不动。
+  worldW: 430,           // 场地半宽（屏幕宽 390 时约 2.2 倍）
+  worldH: 700,           // 场地半高
+  worldWob2: 0.05,       // 边界的两瓣起伏
+  worldWob3: 0.035,      // 边界的三瓣起伏
+  camK: 0.56,            // 镜头跟着脑子走的比例：脑子在世界里离中心越远，镜头偏得越多
+  camLag: 0.6,           // 镜头跟随的时间常数（秒）：抡锤时的小幅晃动被滤掉，不会带着画面抖
+  camMargin: 80,         // 不管镜头多滞后，脑子离屏幕边缘至少这么远
+  farLimit: 1200,        // 僵尸离脑子这么远就消散（世界比屏幕大，旧的「飞出场地 160」会把刚出生的僵尸清掉）
+  pivotSpring: 520,     // 支点追手指的弹簧强度
+  pivotDamp: 0.82,      // 支点的阻尼（每帧保留的速度比例）
+  pivotMaxSpeed: 900,   // 支点追手指的最高速度：手指甩得比它快，链锤才会被甩出去
+  handPower: 9,         // 手指拖拽力直接作用在链锤上的强度
+  chainBounce: 0.35,    // 链子绷直时保留的弹性
+  guardRadius: 30,      // 脑子周围的保护圈：僵尸闯进来就算被击中
+  openGrace: 4,          // 开局保护（秒）：这段时间僵尸碰到脑子不扣生命
+  hitShield: 1.2,        // 被击中后的无敌时间（秒）
+  hitGap: 0.05,          // 同一只僵尸两次砸碎铁锅之间的最短间隔（秒）
+  shotTurn: 1.6,         // 僵尸转向脑子的速度（弧度/秒）
+  shotAccel: 0.12,       // 僵尸越走越快的加速度（每秒）
+  shotLifetime: 9,        // 僵尸在场上最多待这么久，之后直线冲向脑子
+  // ---- 僵尸种类 ----
+  // 钱袋僵尸：每波一只，横穿场地，不伤人；打中就掉一大把金币。场上没有别的僵尸时它会加速离开
+  goldWave: 2,           // 从这一波开始出现
+  goldSpeed: 62,
+  goldSize: 15,
+  goldCoins: 10,         // 基础掉落，再加「波次 / 2」
+  goldXp: 3,
+  // 寄生僵尸：被打爆后裂成两只小僵尸，小僵尸飞出去再绕回来
+  splitWave: 4,          // 从这一波开始出现
+  splitShare: 0.08,      // 第 4 波时占这一波僵尸的比例，每波 +0.02
+  splitShareMax: 0.18,
+  splitHp: 1.4,          // 寄生僵尸的生命是普通僵尸的多少倍
+  splitCount: 2,         // 裂成几只小僵尸
+  shardHp: 0.35,         // 小僵尸生命是普通僵尸的多少倍
+  shardSpeed: 1.5,       // 小僵尸飞出去的速度是普通僵尸的多少倍
+  freshTime: 0.35,       // 小僵尸刚裂出来的这段时间里不会被链锤打中、不会被爆炸波及、也不会伤人
+  // 狂奔僵尸：靠近脑子后停下来瞄准，然后沿直线冲过去；方向在冲出去的那一刻定死，可以躲
+  dashWave: 6,
+  dashShare: 0.06,       // 第 6 波时占这一波僵尸的比例，每波 +0.02
+  dashShareMax: 0.16,
+  dashHp: 0.7,
+  dashRange: 170,        // 离脑子多近时开始蓄力
+  dashWindup: 0.55,      // 蓄力（瞄准）多久
+  dashTime: 0.8,         // 冲刺多久
+  dashSpeed: 5.8,        // 冲刺速度是普通僵尸的多少倍
+  dashCooldown: 3,       // 两次冲刺之间至少隔多久
+  // 僵尸王：每过几秒在身边放出几只小僵尸
+  bossSummonGap: 5,
+  bossMinions: 4,
+  bossMinionMax: 10,     // 场上同时最多有几只小僵尸
+  minionHp: 0.6,
+  // ---- 暴走 ----
+  // 连击攒满暴走槽后进入暴走：锤头变大、伤害更高、爆炸更远、慢速也能打爆僵尸
+  chargeKill: 1,         // 每打爆一只僵尸攒多少
+  chargeCombo: 0.04,     // 连击每高 1 点额外攒多少（最多按 25 连击算）
+  overdriveTime: 6,
+  overdriveAtk: 1.5,
+  overdriveSize: 1.25,
+  overdriveChain: 1.4,
+  // ---- 全垒打（僵尸王强化） ----
+  novaCombo: 25,         // 每多少连击触发一次
+  novaDamage: 1.5,       // 冲击波伤害是连锁伤害的多少倍
+};

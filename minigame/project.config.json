@@ -1,0 +1,13 @@
+{
+  "description": "向僵尸抡锤",
+  "appid": "touristappid",
+  "projectname": "marble-realm",
+  "compileType": "game",
+  "libVersion": "3.4.10",
+  "setting": {
+    "es6": false,
+    "minified": true,
+    "urlCheck": true,
+    "uploadWithSourceMap": false
+  }
+}

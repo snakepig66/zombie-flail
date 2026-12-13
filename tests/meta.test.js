@@ -1,0 +1,233 @@
+// 存档与局外进度的测试：迁移、天赋、弹珠、任务、成就、签到、结算。
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Save, migrate, defaultSave } from '../src/core/save.js';
+import { Meta } from '../src/game/meta.js';
+import '../src/game/metaDaily.js';
+import { talentCost } from '../src/game/metaValues.js';
+import { TALENTS, BALLS, ACHIEVEMENTS, DAILY_QUESTS } from '../src/game/data.js';
+
+// 每个测试用自己的假存储，互不影响
+function fresh() {
+  const store = {};
+  const platform = {
+    read: (k, f) => (k in store ? JSON.parse(store[k]) : f),
+    write: (k, v) => { store[k] = JSON.stringify(v); },
+  };
+  const save = new Save(platform);
+  return { save, store, meta: new Meta(save) };
+}
+
+test('新存档带全部默认值', () => {
+  const d = defaultSave();
+  assert.equal(d.coins, 0);
+  assert.equal(d.ball, 'amber');
+  assert.deepEqual(d.balls, ['amber']);
+  assert.equal(d.settings.music, true);
+  assert.equal(d.tutorialDone, false);
+});
+
+test('旧存档里无效的弹珠会被纠正', () => {
+  assert.equal(migrate({ balls: ['ember'], ball: 'ember' }).ball, 'amber', '早期写错的 id 应当被换成初始弹珠');
+  assert.deepEqual(migrate({ balls: ['x', 'jade'], ball: 'x' }).balls, ['jade']);
+  assert.deepEqual(migrate({ balls: 'not-an-array', ball: 3 }).balls, ['amber']);
+  assert.deepEqual(migrate({ balls: ['amber', 'sol'], ball: 'sol' }).balls, ['amber', 'sol'], '有效的存档不应被改动');
+});
+
+test('负数和不是数字的货币会被归零', () => {
+  const d = migrate({ coins: -50, gems: 'abc', level: NaN });
+  assert.equal(d.coins, 0);
+  assert.equal(d.gems, 0);
+  assert.equal(d.level, 1);
+});
+
+test('存档能写入再读回来', () => {
+  const { save, store } = fresh();
+  save.addCoins(123);
+  save.data.bestWave = 7;
+  save.save();
+  const again = new Save({ read: (k, f) => (k in store ? JSON.parse(store[k]) : f), write: () => {} });
+  assert.equal(again.data.coins, 123);
+  assert.equal(again.data.bestWave, 7);
+});
+
+test('金币不会变成负数', () => {
+  const { save } = fresh();
+  save.addCoins(10);
+  save.addCoins(-100);
+  assert.equal(save.data.coins, 0);
+});
+
+test('天赋的花费随等级递增，上限 10 级', () => {
+  for (const t of TALENTS) {
+    assert.equal(t.max, 10);
+    let last = 0;
+    for (let lv = 0; lv < 10; lv++) {
+      const cost = talentCost(t.id, lv);
+      assert.ok(cost > last, t.name + ' 第 ' + lv + ' 级的花费应当比上一级高');
+      last = cost;
+    }
+  }
+});
+
+test('买天赋会扣金币并升级', () => {
+  const { meta, save } = fresh();
+  save.data.coins = 1000;
+  const cost = meta.talentCost('sharp');
+  assert.deepEqual(meta.buyTalent('sharp'), { ok: true, level: 1 });
+  assert.equal(save.data.coins, 1000 - cost);
+  assert.equal(meta.talentLevel('sharp'), 1);
+  assert.ok(meta.talentCost('sharp') > cost, '升级后下一次应当更贵');
+});
+
+test('金币不够、已满级、不存在时不能买天赋', () => {
+  const { meta, save } = fresh();
+  assert.equal(meta.buyTalent('sharp').reason, 'poor');
+  save.data.coins = 999999;
+  save.data.talents.gold = 10;
+  assert.equal(meta.buyTalent('gold').reason, 'maxed');
+  assert.equal(meta.buyTalent('no-such-talent').reason, 'no-talent');
+  assert.equal(save.data.coins, 999999, '失败时不应扣金币');
+});
+
+test('弹珠：未拥有不能装备，买了才能装备', () => {
+  const { meta, save } = fresh();
+  assert.equal(meta.equipBall('jade'), false);
+  assert.equal(meta.buyBall('jade').reason, 'poor');
+  save.data.coins = BALLS[1].cost;
+  assert.deepEqual(meta.buyBall('jade'), { ok: true });
+  assert.equal(save.data.coins, 0);
+  assert.equal(meta.buyBall('jade').reason, 'owned', '同一颗弹珠不能买两次');
+  assert.equal(meta.equipBall('jade'), true);
+  assert.deepEqual(meta.ballMods(), { atk: 0.1 }, '装备后的被动应当生效');
+});
+
+test('每天抽 3 个不重复的任务，同一天不会重抽', () => {
+  const { meta } = fresh();
+  const first = meta.data.questsOrder;
+  assert.equal(first.length, 3);
+  assert.equal(new Set(first).size, 3);
+  for (const id of first) assert.ok(DAILY_QUESTS.some(q => q.id === id), '任务 ' + id + ' 应当存在于任务池');
+  assert.equal(meta.ensureDay(), false, '同一天再调用不应刷新');
+  assert.deepEqual(meta.data.questsOrder, first);
+});
+
+test('任务进度：累加类任务累加，最佳类任务取较大值', () => {
+  const { meta } = fresh();
+  meta.data.questsOrder = ['q_kill', 'q_wave'];
+  meta.reportRun({ kills: 30, bestWaveRun: 4 });
+  meta.reportRun({ kills: 25, bestWaveRun: 2 });
+  const q = Object.fromEntries(meta.todayQuests().map(x => [x.id, x.progress]));
+  assert.equal(q.q_kill, 55, '击杀数应当累加');
+  assert.equal(q.q_wave, 4, '单局最高波次应当取较大值');
+});
+
+test('任务：没完成不能领，领过不能再领，不属于今天也不能领', () => {
+  const { meta, save } = fresh();
+  save.data.coins = 0;
+  meta.data.questsOrder = ['q_run'];
+  assert.equal(meta.claimQuest('q_run').reason, 'not-done');
+  assert.equal(meta.claimQuest('q_kill').reason, 'not-today');
+  meta.reportRun({ runs: 3 });
+  const res = meta.claimQuest('q_run');
+  assert.equal(res.ok, true);
+  assert.equal(save.data.coins, res.coins);
+  assert.equal(meta.claimQuest('q_run').reason, 'claimed');
+  assert.equal(save.data.coins, res.coins, '重复领取不应再加金币');
+});
+
+test('成就达成后自动发放奖励，且只发一次', () => {
+  const { meta, save } = fresh();
+  save.data.totalKills = 50;
+  const got = meta.claimAchievements();
+  assert.deepEqual(got.map(a => a.id), ['a_kill1']);
+  assert.equal(save.data.coins, 100);
+  assert.equal(meta.claimAchievements().length, 0, '第二次不应重复发放');
+  assert.equal(save.data.coins, 100);
+});
+
+test('成就统计的每一项都有对应的取值', () => {
+  const { save } = fresh();
+  const { statValue } = require_metaValues();
+  for (const a of ACHIEVEMENTS) assert.equal(typeof statValue(save.data, a.stat), 'number', '成就 ' + a.id + ' 的统计项 ' + a.stat + ' 应当返回数字');
+});
+
+test('一局结束后写入纪录、任务进度并发放金币', () => {
+  const { meta, save } = fresh();
+  meta.data.questsOrder = ['q_kill'];
+  const res = meta.finishRun({ wave: 6, kills: 70, crits: 9, bounces: 40, bosses: 1, maxCombo: 15, coins: 80, won: false, relics: 3, pickups: 12 });
+  assert.equal(res.coins, 80, '本局的金币收入');
+  // 这一局同时达成了几个成就，它们的奖励会和本局收入一起发放
+  const achievementCoins = res.achievements.reduce((sum, a) => sum + (a.coins || 0), 0);
+  assert.ok(achievementCoins > 0, '这一局应当达成至少一个成就');
+  assert.equal(save.data.coins, 80 + achievementCoins, '总金币 = 本局收入 + 成就奖励');
+  assert.equal(save.data.bestWave, 6);
+  assert.equal(save.data.totalRuns, 1);
+  assert.equal(save.data.totalKills, 70);
+  assert.equal(save.data.stats.bosses, 1);
+  assert.equal(save.data.stats.maxCombo, 15);
+  assert.equal(meta.data.quests.q_kill, 70);
+  assert.ok(res.achievements.some(a => a.id === 'a_boss1'), '击败首领应当达成「巨人杀手」');
+});
+
+test('金币加成天赋会提高一局的金币收入', () => {
+  const a = fresh(), b = fresh();
+  b.save.data.talents.gold = 10;   // 金币 +100%
+  const ra = a.meta.finishRun({ wave: 1, coins: 100 });
+  const rb = b.meta.finishRun({ wave: 1, coins: 100 });
+  assert.equal(ra.coins, 100);
+  assert.equal(rb.coins, 200);
+});
+
+test('签到：每天只能签一次，奖励按天数递增', () => {
+  const { meta, save } = fresh();
+  const day1 = new Date(2026, 11, 9, 10, 0).getTime();
+  assert.equal(meta.checkin(day1).ok, true);
+  assert.equal(meta.checkin(day1).reason, 'done', '同一天不能签第二次');
+  assert.equal(save.data.coins, 100);
+  meta.checkin(day1 + 86400000);
+  assert.equal(save.data.coins, 250, '第二天的奖励是 150');
+});
+
+test('签到第 7 天有钻石大奖', () => {
+  const { meta, save } = fresh();
+  const start = new Date(2026, 11, 3, 10, 0).getTime();
+  for (let i = 0; i < 7; i++) meta.checkin(start + i * 86400000);
+  assert.equal(save.data.gems, 30, '第 3、6、7 天各有一天钻石：5 + 5 + 20');
+});
+
+test('离线奖励：离开超过 5 分钟才有，按分钟计算', () => {
+  const { meta, save } = fresh();
+  const now = Date.now();
+  save.data.lastSeen = now - 60 * 1000;
+  assert.equal(meta.offlineReward(now), null, '离开 1 分钟没有奖励');
+  save.data.lastSeen = now - 2 * 3600 * 1000;
+  assert.deepEqual(meta.offlineReward(now), { seconds: 7200, coins: 120 });
+  assert.equal(save.data.coins, 120);
+});
+
+// 成就统计的取值函数
+function require_metaValues() {
+  return { statValue: statValueRef };
+}
+import { statValue as statValueRef } from '../src/game/metaValues.js';
+
+test('每日免费金币：一天只能领一次，跨天恢复', () => {
+  const { meta, save } = fresh();
+  const day1 = new Date(2026, 11, 9, 10, 0).getTime();
+  assert.equal(meta.freeAdReady(day1), true);
+  assert.equal(meta.claimFreeAd(day1), 60, '第一次领取应当发 60 金币');
+  assert.equal(save.data.coins, 60);
+  assert.equal(meta.freeAdReady(day1), false, '同一天不能领第二次');
+  assert.equal(meta.claimFreeAd(day1), 0, '重复领取不应当发钱');
+  assert.equal(save.data.coins, 60);
+  assert.equal(meta.freeAdReady(day1 + 86400000), true, '第二天恢复');
+  assert.equal(meta.claimFreeAd(day1 + 86400000), 60);
+  assert.equal(save.data.coins, 120);
+});
+
+test('旧存档没有 freeAdDay 字段时按「今天没领过」处理', () => {
+  const old = migrate({ coins: 5 });
+  assert.equal(old.freeAdDay, '');
+});

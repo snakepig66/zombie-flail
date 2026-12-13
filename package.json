@@ -1,0 +1,15 @@
+{
+  "name": "marble-realm",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "向僵尸抡锤：一款可直接上线微信小游戏的物理动作游戏",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && node --test \"tests/*.test.js\"",
+    "check": "node scripts/check.mjs",
+    "serve": "node scripts/serve.mjs 5178",
+    "sim": "node tools/swingsim.mjs 200 0",
+    "playthrough": "node scripts/playthrough.mjs 390 844 420"
+  }
+}
