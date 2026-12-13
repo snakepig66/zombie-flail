@@ -79,6 +79,7 @@
   没有 `wx` 时平台层自动走浏览器分支：画布铺满窗口、存档在 localStorage、没有广告和好友排行榜、分享把挑战链接复制到剪贴板。
   已发布到 tx1（腾讯云广州 119.29.240.249）：`/var/www/xiangjiangshi`，独立的 nginx 站点 `xiangjiangshi`，按 IP 走 80 端口，不影响现有的 dsh 站点。
   配置在仓库 `deploy/xiangjiangshi.nginx.conf`，说明在 `deploy/README.md`。
+- **摇杆难度**：摇杆原地抡通关率 56%、平均 19.7 波（直接按住 61%、20.2 波），两种操作基本持平；摇杆边走边抡只有 11%、9.1 波。
 - **测试**：198 条自动化测试；浏览器真实鼠标完整对局；网页版触摸实机验证 17 项；模拟微信环境连打 5 局；数值模拟每档 200 局无卡死。
 - **公开仓库**：https://github.com/snakepig66/zombie-flail （公开，任何人可 fork 后提 PR；写权限只有仓库主人）。
   仓库里有 `CONTRIBUTING.md`、PR 模板、Issue 模板和 GitHub Actions（每个 PR 与每次推送自动跑自检和全部测试）。
