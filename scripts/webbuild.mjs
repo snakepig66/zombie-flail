@@ -82,20 +82,53 @@ const html = `<!DOCTYPE html>
 <link rel="manifest" href="manifest.json">
 <style>
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1a0f08; overflow: hidden; overscroll-behavior: none; }
-  /* 画布铺满窗口；刘海和底部横条的距离通过自定义属性交给游戏，游戏据此安排顶部状态栏和底部按钮 */
+  /* 画布是一块竖屏的手机画面：窗口是竖屏时铺满；窗口比 9:16 宽时（电脑浏览器、平板竖屏、手机横屏）保持 9:16、
+     按窗口高度定尺寸、居中显示，两边留深色底。尺寸由页面脚本按窗口大小计算后写进 CSS 变量。
+     刘海和底部横条的距离通过自定义属性交给游戏，游戏据此安排顶部状态栏和底部按钮 */
   #game {
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
-    position: fixed; left: 0; top: 0; width: 100%; height: 100%;
+    position: fixed; left: var(--game-left, 0px); top: var(--game-top, 0px); width: var(--game-w, 100%); height: var(--game-h, 100%);
     display: block; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
     background: #2b1a10;
   }
+  /* 手机横着拿时游戏画面只有窄窄一条：提示竖过来。电脑（鼠标）横屏不受影响 */
+  #rotate { display: none; position: fixed; left: 0; right: 0; bottom: 22px; text-align: center; color: #f3cf6d; font: 600 15px/1.4 "PingFang SC", "Microsoft YaHei", sans-serif; pointer-events: none; }
+  @media (orientation: landscape) and (pointer: coarse) { #rotate { display: block; } }
   #boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: #f3cf6d; font: 600 16px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif; text-align: center; padding: 24px; }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="rotate">请把手机竖过来玩</div>
 <div id="boot">正在加载…</div>
+<script>
+  // 画布尺寸：竖屏窗口里铺满；宽窗口里保持手机竖屏比例（最窄 3:4，最宽 9:19.5）并居中。
+  // 游戏按画布的 CSS 像素排版，逻辑坐标和窗口坐标只在缩放后有差别，点击由浏览器自动换算。
+  (function () {
+    var c = document.getElementById('game');
+    // 触屏设备（手机、平板）竖着拿时铺满窗口；鼠标设备（电脑浏览器）只要窗口比 9:16 宽就收窄成 9:16；横着拿的手机也收窄成 9:16。
+    var touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    function fit() {
+      var ww = window.innerWidth, wh = window.innerHeight;
+      var limit = touch ? 1 : 0.6;
+      var w = ww, h = wh;
+      if (w / h > limit) w = h * 9 / 16;
+      // 逻辑尺寸：游戏按手机宽度排版（320~430），画布按这个尺寸绘制后整体放大（或缩小）到显示尺寸。
+      // 铺满窗口时逻辑尺寸就是窗口尺寸；收窄时取整（差不到 1 像素，肉眼看不出）
+      var lw = Math.max(320, Math.min(w, 430));
+      var lh = lw === w ? h : Math.round(h * lw / w);
+      c.dataset.logicalW = lw; c.dataset.logicalH = lh;
+      c.style.setProperty('--game-w', w + 'px');
+      c.style.setProperty('--game-h', h + 'px');
+      c.style.setProperty('--game-left', Math.round((ww - w) / 2) + 'px');
+      c.style.setProperty('--game-top', Math.round((wh - h) / 2) + 'px');
+    }
+    fit();
+    window.addEventListener('resize', fit);
+    window.addEventListener('orientationchange', fit);
+  })();
+</script>
 <script src="game.js"></script>
 <script>
   // 游戏入口在 game.js 里启动后挂在 window.__game 上；加载失败时把原因显示出来，而不是留一块黑屏

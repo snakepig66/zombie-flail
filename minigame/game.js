@@ -9135,9 +9135,21 @@ function createPlatform() {
     if (done) done(ok);
   }
 
+  // 网页版画布的逻辑尺寸（游戏排版用的坐标）：页面脚本写在 data-logical-w / data-logical-h 上；
+  // 页面没有给（调试页）就等于显示尺寸。宽窗口里画布保持手机比例并被 CSS 放大，所以显示尺寸和逻辑尺寸不一样。
+  function logicalSize(rect) {
+    const r = rect || canvas.getBoundingClientRect();
+    const w = parseFloat(canvas.dataset ? canvas.dataset.logicalW : '') || r.width;
+    const h = parseFloat(canvas.dataset ? canvas.dataset.logicalH : '') || r.height;
+    return { w, h };
+  }
+
+  // 指针事件的位置换算成逻辑坐标：画布被放大或缩小后，浏览器给的还是显示坐标
   function browserPoint(e) {
     const rect = canvas.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    const l = logicalSize(rect);
+    const kx = rect.width > 0 ? l.w / rect.width : 1, ky = rect.height > 0 ? l.h / rect.height : 1;
+    return { x: (e.clientX - rect.left) * kx, y: (e.clientY - rect.top) * ky };
   }
 
   function mountPointer() {
@@ -9195,8 +9207,11 @@ function createPlatform() {
         });
         return { width: info.windowWidth, height: info.windowHeight, dpr: Math.min(info.pixelRatio || 1, 3), safeTop, safeBottom, capsuleRight };
       }
+      // 网页版：画布显示出来的 CSS 尺寸（宽窗口里画布保持手机比例、居中）；逻辑尺寸由页面脚本写在 data-logical-w / data-logical-h 上。
+      // 页面没有给出逻辑尺寸时（调试页），就按显示尺寸算。安全区取自页面的 env(safe-area-inset-*)（刘海、底部横条）
       const rect = canvas.getBoundingClientRect();
-      // 网页版的画布铺满窗口；这里量到的是 CSS 像素。安全区取自页面的 env(safe-area-inset-*)（刘海、底部横条）
+      const l = logicalSize(rect);
+      const logicalW = l.w, logicalH = l.h;
       const css = (name, fallback) => {
         try {
           const v = parseFloat(getComputedStyle(canvas).getPropertyValue(name));
@@ -9204,8 +9219,10 @@ function createPlatform() {
         } catch (e) { return fallback; }
       };
       return {
-        width: rect.width, height: rect.height,
-        dpr: Math.min(window.devicePixelRatio || 1, 3),
+        width: logicalW, height: logicalH,
+        // 逻辑尺寸比显示尺寸小多少倍，像素比就补多少倍：宽窗口里画布被 CSS 放大 2 倍，位图也按 2 倍渲染，文字不糊。
+        // 位图尺寸取整，所以画布比逻辑尺寸大出不到 1 像素；ctx 多缩放一点点把这部分裁掉，布局不会被撑开
+        dpr: Math.min((window.devicePixelRatio || 1) * (rect.width > 0 ? rect.width / logicalW : 1), 3),
         safeTop: css('--safe-top', 0), safeBottom: css('--safe-bottom', 0), capsuleRight: 0,
       };
     },

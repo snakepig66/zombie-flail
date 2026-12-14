@@ -39,6 +39,7 @@ node tools/ablate.mjs 100 0                  # 逐项关掉新规则，看每一
 [minigame/README.md](minigame/README.md)。
 
 网页版（手机浏览器直接打开就能玩）是纯静态目录 `dist/`，部署方法见 [deploy/README.md](deploy/README.md)。
+电脑浏览器里打开时，游戏区是一块居中的手机竖屏画面，两边留深色底，用鼠标按住拖动即可。
 网页版和微信版共用同一份代码，差别是：存档在浏览器的 localStorage 里，没有广告和好友排行榜，
 分享是把挑战链接复制到剪贴板。
 
