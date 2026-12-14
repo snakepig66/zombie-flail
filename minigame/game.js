@@ -6240,6 +6240,21 @@ function drawClearBanner(ctx, scene) {
   ctx.restore();
 }
 
+// 摇杆的外观。透明度是「看得清摇杆」和「不挡战场」之间的取舍：
+// 摇杆全程被手指压着，指尖周围只要能看出中心和推了多远就行，底下的僵尸必须透得出来。
+// 各档透明度的实测（对比度、遮挡）见 PROGRESS.md 的「摇杆透明度」一节。
+const STICK_LOOK = {
+  fade: 0.18,                    // 按下后从全透明淡入的秒数
+  base: [255, 243, 214, 0.05],   // 底座圆盘：一层很淡的暖色纱，几乎不改底下的画面（实测改动约 16 个色阶）
+  ring: [243, 207, 109, 0.85],   // 底座外圈：摇杆靠它认出来（实测与地面对比 5.5~7:1）
+  inner: [255, 243, 214, 0.12],  // 内圈：死区的范围
+  limit: [255, 243, 214, 0.7],   // 推杆到头时的高亮弧
+  knob: [243, 207, 109, 0.66],   // 推杆
+  edge: [60, 36, 6, 0.5],        // 推杆描边
+  shine: [255, 250, 232, 0.4],   // 推杆高光
+};
+const stickColor = c => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + c[3] + ')';
+
 // 摇杆：底座在手指按下的位置，推杆跟着手指走（夹在底座的圆里）。半透明，画在手指下面，不挡战场
 function drawStick(ctx, scene) {
   const st = scene.stick;
@@ -6247,34 +6262,34 @@ function drawStick(ctx, scene) {
   const s = scene.app.w / 375;
   const R = SWING.stickRadius * s;
   const kx = st.x + st.dx, ky = st.y + st.dy;
-  const grow = Math.min(1, 0.6 + num(st.t, 0) * 5);     // 刚按下时从 60% 弹到 100%
+  const appear = Math.min(1, num(st.t, 0) / STICK_LOOK.fade);     // 刚按下时淡入
   ctx.save();
-  ctx.globalAlpha = 0.9 * grow;
+  ctx.globalAlpha = appear;
   // 底座：深色圆盘加一圈黄铜边
-  ctx.fillStyle = 'rgba(12,10,26,0.42)';
+  ctx.fillStyle = stickColor(STICK_LOOK.base);
   ctx.beginPath(); ctx.arc(st.x, st.y, R, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = 'rgba(243,207,109,0.75)';
+  ctx.strokeStyle = stickColor(STICK_LOOK.ring);
   ctx.lineWidth = 2.5 * s;
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,243,214,0.16)';
+  ctx.strokeStyle = stickColor(STICK_LOOK.inner);
   ctx.lineWidth = 1.5 * s;
   ctx.beginPath(); ctx.arc(st.x, st.y, R * 0.45, 0, Math.PI * 2); ctx.stroke();
   // 推杆到头：描一道高亮的弧，提示「再往外推也不会更远了」
   const len = Math.hypot(st.dx, st.dy);
   if (len > R * 0.92) {
     const a = Math.atan2(st.dy, st.dx);
-    ctx.strokeStyle = 'rgba(255,243,214,0.7)';
+    ctx.strokeStyle = stickColor(STICK_LOOK.limit);
     ctx.lineWidth = 4 * s;
     ctx.lineCap = 'round';
     ctx.beginPath(); ctx.arc(st.x, st.y, R, a - 0.5, a + 0.5); ctx.stroke();
   }
   // 推杆
-  ctx.fillStyle = 'rgba(243,207,109,0.9)';
+  ctx.fillStyle = stickColor(STICK_LOOK.knob);
   ctx.beginPath(); ctx.arc(kx, ky, 21 * s, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = 'rgba(60,36,6,0.85)';
+  ctx.strokeStyle = stickColor(STICK_LOOK.edge);
   ctx.lineWidth = 2.5 * s;
   ctx.stroke();
-  ctx.fillStyle = 'rgba(255,250,232,0.75)';
+  ctx.fillStyle = stickColor(STICK_LOOK.shine);
   ctx.beginPath(); ctx.arc(kx - 5 * s, ky - 6 * s, 6 * s, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 }
@@ -6373,6 +6388,7 @@ exports.drawStick = drawStick;
 exports.drawSwingGuide = drawSwingGuide;
 exports.drawFingerHint = drawFingerHint;
 exports.drawPlayToast = drawPlayToast;
+exports.STICK_LOOK = STICK_LOOK;
 };
 
 // ---- src/game/stages.js ----
