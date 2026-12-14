@@ -22,7 +22,7 @@
 ```bash
 npm run serve          # 打开 http://127.0.0.1:5178/web/index.html
 npm run build          # 生成微信小游戏包 minigame/game.js
-npm test               # 重新打包并跑全部测试（198 条）
+npm test               # 重新打包并跑全部测试（199 条）
 npm run check          # 源码加载与语法自检
 npm run playthrough    # 浏览器里用真实鼠标完整打一局（需要先 npm run serve）
 node scripts/webbuild.mjs         # 生成网页版 dist/（同一份 game.js + 素材 + 手机浏览器页面）
@@ -132,7 +132,7 @@ docs/          设计文档
 
 | 验证 | 命令 |
 | --- | --- |
-| 规则 / 局外 / 平台 / 两种挑战 / 关卡 / 图标 / 打包产物（198 条） | `npm test` |
+| 规则 / 局外 / 平台 / 两种挑战 / 关卡 / 图标 / 打包产物（199 条） | `npm test` |
 | 源码加载与语法自检 | `npm run check` |
 | 模拟微信环境完整跑 5 局，看平均波次 | `node tools/wxsim.mjs` |
 | 浏览器真实鼠标完整一局 | `npm run playthrough` |

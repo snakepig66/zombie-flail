@@ -103,6 +103,11 @@ else console.log('ok   按住画圈后链锤被抡起来，最高速度 ' + Math
 // 升级时怎么选：等级最低的强化优先，等级相同选稀有度高的（和数值模拟里的「均匀点」一致）
 const RANK = { common: 1, rare: 2, epic: 3, legendary: 4 };
 const pickSpread = b => b.choices.slice().sort((a, c) => b.lv(a.id) - b.lv(c.id) || RANK[c.rarity] - RANK[a.rarity])[0].id;
+// 僵尸王强化也按数值模拟里「认真玩」的偏好挑（先伤害，再爆发和容错）。
+// 以前这里取第一项，和数值模拟的打法不一致：按当时规则实测 300 局，单局均值 10.3 波，
+// 「5 局平均低于 8 波」的概率约 13%，巡检会频繁误报失败。
+const BOSS_ORDER = ['boss_power', 'boss_reach', 'boss_vital', 'boss_nova', 'boss_swift', 'boss_magnet'];
+const pickBoss = b => BOSS_ORDER.find(id => b.choices.indexOf(id) >= 0) || b.choices[0];
 // 结算面板上「再来一局」按钮的位置（面板里从上往下数第一颗按钮）
 const againBtn = (() => {
   const s = W / 375, w = Math.min(W * 0.86, 340 * s), bw = w - 48 * s, bh = 52 * s;
@@ -131,7 +136,7 @@ for (let run = 1; run <= RUNS; run++) {
       touch.move({ touches: [{ clientX: cx + Math.cos(t) * 54, clientY: cy + Math.sin(t) * 54 }] });
     }
     if (b.state === 'levelup') b.pickRelic(pickSpread(b));
-    else if (b.state === 'bossChoice') b.pickBossRelic(b.choices[0]);
+    else if (b.state === 'bossChoice') b.pickBossRelic(pickBoss(b));
     app.step(1 / 60);
   }
   const overlay = app.current.overlay;
@@ -150,8 +155,9 @@ for (let run = 1; run <= RUNS; run++) {
 if (new Set(seeds).size !== seeds.length) fail('「再来一局」没有换种子：' + seeds.join('、'));
 const avgWave = waves.reduce((x, y) => x + y, 0) / waves.length;
 console.log('ok   完整玩了 ' + RUNS + ' 局：各局到达 ' + waves.join('、') + ' 波，平均第 ' + avgWave.toFixed(1) + ' 波，击碎铁锅 ' + app.save.data.stats.shells + ' 层');
-// 数值模拟里同样的打法零天赋平均约 20 波（node tools/swingsim.mjs 200 0 spread world）。
-// 这个机器人的圈比模拟里的小，单局在 7~25 波之间都正常；这里是抽样检查：平均连 8 波都到不了，说明打包产物的对局流程有问题
+// 数值模拟里同样的打法零天赋平均约 20 波（node tools/swingsim.mjs 200 0 spread world mid stick）。
+// 实测这个机器人（摇杆、每次升级后松手重按）单局均值 19.6 波，5 局平均低于 8 波的概率约千分之一：这里是抽样检查，
+// 平均连 8 波都到不了，说明打包产物的对局流程有问题
 if (avgWave < 8) fail('平均只到第 ' + avgWave.toFixed(1) + ' 波，明显低于数值模拟的 20 波左右，对局流程可能有问题');
 
 // 6. 结算后回到主页

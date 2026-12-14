@@ -3920,10 +3920,12 @@ class Swing {
   release() { this.holding = false; this.stick = null; }
 
   // 摇杆：dx、dy 是推杆相对底座的偏移（屏幕像素，推满时长度等于 stickRadius × walkScale）。
-  // 按下的那一刻，脑子停在哪里，摇杆的「中心」就在哪里：之后推杆就是相对这个中心挪动脑子。
+  // 推杆偏移是相对「转圈圆心」（stickAnchor）而言的。圆心只有往一边推着走时才会移动；
+  // 按下、松手、升级后重新按下都不会改变它。
+  // 以前每次按下都把圆心重置到脑子当时的位置：升级时游戏会松开手指，脑子停在圆上的随机一点，
+  // 重新按下后圆心就往那边跳约 100 像素，几十次升级后漂到场地边缘（实测单局均值 11 波，不松手是 20 波）。
   setStick(dx, dy) {
     if (!this.holding || !this.stick) {
-      this.stickAnchor.x = this.target.x; this.stickAnchor.y = this.target.y;
       this.stickMean.x = 0; this.stickMean.y = 0;      // 推杆朝向的滑动平均：它指向哪边，脑子就往哪边走
       this.stick = { x: 0, y: 0 };
     }

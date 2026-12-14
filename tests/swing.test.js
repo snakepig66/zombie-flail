@@ -875,8 +875,8 @@ test('摇杆：推多远脑子就挪多远，抡起来的链锤速度和直接�
   const direct = peak('direct'), stick = peak('stick');
   assert.ok(stick > 2500, '摇杆转圈应当把链锤抡到高速，实际 ' + stick.toFixed(0));
   assert.ok(Math.abs(stick - direct) / direct < 0.25, '两种操作的链锤峰值速度应当接近：直接 ' + direct.toFixed(0) + '，摇杆 ' + stick.toFixed(0));
-  // 推杆按下去的那一刻，脑子停在哪里，摇杆的中心就在哪里：推杆回到正中，脑子回到原处。
-  // 推杆停在死区里（不行走），所以来回挪动不会带着脑子走
+  // 推杆的偏移相对转圈圆心而言，圆心不随按下或松手改变：推杆回到正中，脑子回到圆心。
+  // 推杆停在死区里（不行走），所以来回挪动不会带着圆心走
   const g = makeWorld(62);
   for (let i = 0; i < 30; i++) { g.setStick(R * 0.15, 0); g.update(1 / 60); }
   assert.ok(g.pivot.x > 10 && g.pivot.x < 30, '推杆推到死区边缘，脑子应当跟着往右挪一截，实际 x=' + g.pivot.x.toFixed(1));
@@ -930,6 +930,30 @@ test('摇杆：一直往一边推，脑子沿着走；松手就停；推不满�
   const ang = Math.atan2(far.pivot.y, far.pivot.x);
   assert.ok(Math.hypot(far.pivot.x, far.pivot.y) <= far.worldR(ang) - SWING.guardRadius + 1e-6, '脑子不应当走出场地');
   assert.ok(far.pivot.x > 300, '一直往右推，脑子应当到了场地右侧，实际 x=' + far.pivot.x.toFixed(0));
+});
+
+test('摇杆：松手再按下，转圈圆心不变；只有往一边推才移动圆心', () => {
+  const R = SWING.stickRadius;
+  const g = makeWorld(67);
+  const spin = frames => { for (let i = 0; i < frames; i++) { const t = i * 0.34; g.setStick(Math.cos(t) * R * 0.9, Math.sin(t) * R * 0.9); g.update(1 / 60); g.events.length = 0; } };
+  spin(120);
+  const ax = g.stickAnchor.x, ay = g.stickAnchor.y;
+  assert.ok(Math.hypot(ax, ay) < 3, '转圈 2 秒，圆心应当留在原处，实际离出发点 ' + Math.hypot(ax, ay).toFixed(1));
+  // 升级时游戏会松开手指，升级完再按下：圆心不能挪到脑子当时所在的位置
+  g.release();
+  for (let i = 0; i < 30; i++) { g.update(1 / 60); g.events.length = 0; }
+  g.setStick(0, 0);
+  assert.ok(Math.hypot(g.stickAnchor.x - ax, g.stickAnchor.y - ay) < 1e-9, '重新按下不应当移动圆心');
+  // 反复 40 次「转圈 → 松手 → 按下」：圆心始终在原处
+  for (let k = 0; k < 40; k++) { spin(20); g.release(); g.setStick(0, 0); }
+  assert.ok(Math.hypot(g.stickAnchor.x - ax, g.stickAnchor.y - ay) < 1e-9, '反复松手重按 40 次，圆心不应当漂走，实际离出发点 ' + Math.hypot(g.stickAnchor.x - ax, g.stickAnchor.y - ay).toFixed(2));
+  // 往一边推走了一段之后松手重按：圆心留在走过的地方，不会跳回原处
+  for (let i = 0; i < 60; i++) { g.setStick(R, 0); g.update(1 / 60); g.events.length = 0; }
+  const bx = g.stickAnchor.x;
+  assert.ok(bx - ax > 50, '推满一秒，圆心应当往右走出一段，实际 ' + (bx - ax).toFixed(0));
+  g.release();
+  g.setStick(0, 0);
+  assert.ok(Math.abs(g.stickAnchor.x - bx) < 1e-9, '走过之后重新按下，圆心应当留在走过的地方');
 });
 
 test('摇杆：边走边抡时链锤照样高速，位置始终是有限数', () => {

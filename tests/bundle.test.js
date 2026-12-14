@@ -473,10 +473,18 @@ test('打包产物：默认用摇杆——按住处出现摇杆，推杆抡起�
   const R = app.current.stickRadius();
   assert.ok(Math.abs(app.current.stick.dx - R) < 0.01 && Math.abs(app.current.stick.dy) < 0.01, '推杆应当夹在底座的圆上');
   assert.ok(b.stickAnchor.x - ax > 100, '一直往右推一秒，基准应当往右走 100 像素以上，实际走了 ' + (b.stickAnchor.x - ax).toFixed(0));
+  const walked = b.stickAnchor.x;
   g.touch.end({ changedTouches: [{ clientX: cx + 400, clientY: cy }] });
   g.step(2);
   assert.equal(app.current.stick, null, '松手后摇杆消失');
   assert.equal(b.holding, false);
+  // 松手再按下（升级时游戏会松开手指）：转圈圆心留在走过的地方，不跳回原处
+  g.touch.start({ touches: [{ clientX: cx, clientY: cy }] });
+  g.step(2);
+  assert.ok(app.current.stick, '重新按下后摇杆再次出现');
+  assert.ok(Math.abs(b.stickAnchor.x - walked) < 1e-6, '重新按下不应当移动转圈圆心，实际从 ' + walked.toFixed(1) + ' 变成 ' + b.stickAnchor.x.toFixed(1));
+  g.touch.end({ changedTouches: [{ clientX: cx, clientY: cy }] });
+  g.step(2);
 });
 
 test('打包产物：操作方式选「直接按住」后，手指在哪，脑子就在哪', { timeout: 60000 }, () => {
