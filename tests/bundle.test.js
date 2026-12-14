@@ -453,14 +453,17 @@ test('打包产物：默认用摇杆——按住处出现摇杆，推杆抡起�
     '推杆往右 8 像素，脑子在屏幕上应当从 ' + asx.toFixed(0) + ' 往右到 ' + (asx + 8).toFixed(0) + '，实际在 ' + (b.pivot.x - b.view.left).toFixed(0) + ',' + (b.pivot.y - b.view.top).toFixed(0));
   // 推杆的偏移在世界里放大了 1 / (1 − 镜头跟随比例) 倍，这样镜头跟上来之后，屏幕上正好是推杆的位置
   assert.ok(Math.abs(b.target.x - ax - 8 / (1 - b.world.k)) < 8, '脑子在世界里挪的距离应当是 8 / (1 − 镜头跟随比例) = ' + (8 / (1 - b.world.k)).toFixed(0) + '，实际 ' + (b.target.x - ax).toFixed(0));
-  // 在摇杆上转圈 2 秒：基准不漂走，链锤被抡起来
+  // 在摇杆上转圈 2 秒：基准不漂走，链锤被抡起来。
+  // 链锤的瞬时速度在几百到三千之间来回晃，只看某一刻会时快时慢，所以取转圈过程中达到过的最高速度
+  let peak = 0;
   for (let i = 0; i < 120; i++) {
     const t = i * 0.34;
     g.touch.move({ touches: [{ clientX: cx + Math.cos(t) * 54, clientY: cy + Math.sin(t) * 54 }] });
     app.step(1 / 60);
+    peak = Math.max(peak, b.coreSpeed);
   }
   assert.ok(Math.hypot(b.stickAnchor.x - ax, b.stickAnchor.y - ay) < 3, '在摇杆上转圈，基准不应当漂走，实际离出发点 ' + Math.hypot(b.stickAnchor.x - ax, b.stickAnchor.y - ay).toFixed(0));
-  assert.ok(b.coreSpeed > 1500, '摇杆转圈应当把链锤抡起来，实际速度 ' + Math.round(b.coreSpeed));
+  assert.ok(peak > 1500, '摇杆转圈应当把链锤抡起来，实际最高速度 ' + Math.round(peak));
   // 一直往右推：推杆夹在底座边上，脑子往右走
   const x0 = b.pivot.x;
   for (let i = 0; i < 60; i++) {

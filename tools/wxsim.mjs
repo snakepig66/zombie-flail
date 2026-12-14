@@ -86,14 +86,17 @@ else console.log('ok   通过触摸事件进入对局');
 // 4. 在对局里按住并画圈，把链锤抡起来
 const b = app.current.game;
 const cx = (b.field.left + b.field.right) / 2, cy = b.field.top + (b.field.bottom - b.field.top) * 0.52;
+// 瞬时速度在几百到三千之间来回晃，只看最后一刻会时快时慢，所以取抡的过程中达到过的最高速度
+let peakSpeed = 0;
 touch.start({ touches: [{ clientX: cx, clientY: cy }] });
 for (let i = 0; i < 180; i++) {
   const t = i * 0.34;
   touch.move({ touches: [{ clientX: cx + Math.cos(t) * 54, clientY: cy + Math.sin(t) * 54 }] });
   app.step(1 / 60);
+  peakSpeed = Math.max(peakSpeed, b.coreSpeed || 0);
 }
-if (!(b.coreSpeed > 500)) fail('按住画圈后链锤没有被抡起来，速度 ' + Math.round(b.coreSpeed || 0));
-else console.log('ok   按住画圈后链锤被抡起来，速度 ' + Math.round(b.coreSpeed));
+if (!(peakSpeed > 500)) fail('按住画圈后链锤没有被抡起来，最高速度 ' + Math.round(peakSpeed));
+else console.log('ok   按住画圈后链锤被抡起来，最高速度 ' + Math.round(peakSpeed));
 
 // 5. 自动玩完整局：一直按着画圈，遇到强化选择就均匀地点。
 // 一局的运气差别很大，所以连打 5 局再看平均波次：它应当和数值模拟（node tools/swingsim.mjs）对得上
