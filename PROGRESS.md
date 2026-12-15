@@ -157,6 +157,12 @@
 
 ## 巡检记录
 
+- 巡检接手（2026-12-16 05:56）：主对话已停摆（PROGRESS.md 54 分钟、`src` 1458 分钟无更新），按第 3 步接手。
+  `node scripts/check.mjs` 57/57、`npm test` 199/199、`node tools/wxsim.mjs` 通过（5 局平均 15.0 波）；
+  线上站点 4 个地址都返回 200，服务器上的文件与本地 `dist/` 逐个校验一致，现有的 dsh 站点照常返回；
+  GitHub 仓库与本地同步（本地与 origin/main 都在 `d000305`），最近两次自动测试都成功；没有遗留的临时文件或本地服务器进程。
+  `git fetch` 第一次报「连接被重置」，原样重试即成功；同一时刻 `curl https://github.com/` 直连超时而 `api.github.com` 正常。
+  也就是说本机到 GitHub 的网页主机时通时不通，git 操作重试即可；fetch 失败时不要采信随后基于旧引用的 `rev-list` 结果，要看重试是否成功。
 - 巡检接手（2026-12-16 04:56）：主对话已停摆（PROGRESS.md 51 分钟、`src` 1398 分钟无更新），按第 3 步接手。
   `node scripts/check.mjs` 57/57、`npm test` 199/199、`node tools/wxsim.mjs` 通过（5 局平均 23.6 波）；
   线上站点 4 个地址都返回 200，服务器上的文件与本地 `dist/` 逐个校验一致，现有的 dsh 站点照常返回；
