@@ -162,10 +162,11 @@
   `node scripts/check.mjs` 57/57、`npm test` 199/199、`node tools/wxsim.mjs` 通过（5 局平均 24.4 波）；
   线上站点 4 个地址都返回 200，服务器上的文件与本地 `dist/` 逐个校验一致，现有的 dsh 站点照常返回；
   没有遗留的临时文件或本地服务器进程；远端最近两次自动测试都成功。没有失败或中断的步骤，也没有待办清单。
-  补推时观察到一个现象（样本很少，不足以下结论）：不预热时 push 连续 12 次失败，
-  先 `curl https://api.github.com/` 一次再 push 则一次成功。失败时的报错是连 github.com:443 超时或被重置，
-  而同一时刻 `api.github.com` 秒回、`curl https://github.com/` 多数时候要 12 秒才返回或超时。
-  后续巡检推送前先预热一次，失败再重试，并以 `fetch` 之后本地 HEAD 等于 origin/main 为准。
+  本机到 GitHub 的链路不稳：失败时的报错是连 github.com:443 超时或被重置；同一时刻 `api.github.com` 秒回，
+  `curl https://github.com/` 多数时候要 12 秒才返回或超时，但偶尔 0.8 秒就返回 200。
+  git 的 push / fetch / ls-remote 都要多试几次（单次大约三成成功），以 `fetch` 之后本地 HEAD 等于 origin/main 为准。
+  先后试过「先连 api.github.com 预热再 push」：补推 07:56 那条时预热后一次成功，但本轮不预热成功、预热后 5 次都失败
+  （那 5 次是重复推送被 GitHub 拒绝），所以预热没有可重复的效果，不作为固定做法。
 - 巡检接手（2026-12-16 07:56）：主对话已停摆（PROGRESS.md 53 分钟、`src` 1578 分钟无更新），按第 3 步接手。
   `node scripts/check.mjs` 57/57、`npm test` 199/199、`node tools/wxsim.mjs` 通过（5 局平均 17.8 波）；
   线上站点 4 个地址都返回 200，服务器上的文件与本地 `dist/` 逐个校验一致，现有的 dsh 站点照常返回；
