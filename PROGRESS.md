@@ -157,6 +157,15 @@
 
 ## 巡检记录
 
+- 巡检接手（2026-12-16 07:56）：主对话已停摆（PROGRESS.md 53 分钟、`src` 1578 分钟无更新），按第 3 步接手。
+  `node scripts/check.mjs` 57/57、`npm test` 199/199、`node tools/wxsim.mjs` 通过（5 局平均 17.8 波）；
+  线上站点 4 个地址都返回 200，服务器上的文件与本地 `dist/` 逐个校验一致，现有的 dsh 站点照常返回；
+  GitHub 仓库与本地同步（本地与 origin/main 都在 `a7560a9`），最近两次自动测试都成功；没有遗留的临时文件或本地服务器进程。
+  `git fetch` 连续三次被重置（`Recv failure: Connection was reset`），加 `-c http.version=HTTP/1.1` 后第三次成功。
+  同一时刻 `api.github.com` 与 `codeload.github.com` 秒回，`github.com` 网页主机要 12 秒才断断续续返回 200：本机到它的链路不稳，
+  git 操作要多试几次并以最终成功的 fetch 为准；推送同样带 HTTP/1.1。
+  **这条记录本身还没推到 GitHub**：提交在本地，push 连续 12 次失败（连接 github.com 超时或被重置）。下次巡检先补推，
+  补推前用 `git -c http.proxy= -c https.proxy= -c http.version=HTTP/1.1 fetch` 确认远端，再 push。
 - 巡检接手（2026-12-16 06:56）：主对话已停摆（PROGRESS.md 52 分钟、`src` 1518 分钟无更新），按第 3 步接手。
   `node scripts/check.mjs` 57/57、`npm test` 199/199、`node tools/wxsim.mjs` 通过（5 局平均 27.2 波）；
   线上站点 4 个地址都返回 200，服务器上的文件与本地 `dist/` 逐个校验一致，现有的 dsh 站点照常返回；
