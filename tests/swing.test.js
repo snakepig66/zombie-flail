@@ -1129,3 +1129,123 @@ test('元素链锤特效、新强化与组合共鸣觉醒、刷新强化与确�
   };
   assert.deepEqual(sim(31415), sim(31415));
 });
+
+test('脑核→英雄人物 5 阶进化、血脉天赋与战神震波', () => {
+  const g = makeWorld(301);
+  assert.equal(g.heroStage, 0);
+  const steps = [[4, 1], [7, 2], [11, 3], [15, 4]];
+  for (const [lv, expectStage] of steps) {
+    g.level = lv;
+    g.checkHeroEvolution();
+    assert.equal(g.heroStage, expectStage, 'Lv.' + lv + ' 应当进化到 ' + expectStage + ' 阶');
+    assert.ok(g.events.some(e => e.type === 'heroEvolve' && e.stage === expectStage));
+  }
+  const near = putShot(g, g.pivot.x + 80, g.pivot.y, 1000);
+  g.godPulseTimer = 0.01;
+  g.update(0.02);
+  assert.ok(near.hp < 1000, '4 阶链锤战神周期震波应当伤害附近僵尸');
+  assert.ok(g.events.some(e => e.type === 'godPulse'));
+  const shifted = new Swing({ seed: 302, field: SCREEN, world: { seed: 1 }, talents: { evolve: 3 } });
+  assert.equal(shifted.heroStage, 1, '血脉 3 级开局应当为 1 阶萌芽实验体');
+});
+
+test('盾牌僵尸正面减伤与甩鞭破盾、巫医治疗光环', () => {
+  const g = makeWorld(303);
+  g.grace = 0;
+  // 正面格挡：facing 朝 +x，锤头从 +x 打入
+  const sh = putShot(g, 0, 0, 5000);
+  sh.kind = 'shielder'; sh.frontShield = true; sh.facing = 0;
+  g.core.x = 12; g.core.y = 0; g.core.px = 20; g.core.py = 0;
+  g.collideHead(g.core, 1600, 1);
+  assert.equal(sh.frontShield, true, '普通正面命中不应直接破盾');
+  assert.ok(g.events.some(e => e.type === 'shieldBlock'));
+  const hpAfterBlock = sh.hp;
+  // 侧面绕击：不触发 shieldBlock，全额伤害
+  g.events.length = 0;
+  sh.hitCd = 0;
+  g.core.x = 0; g.core.y = 12; g.core.px = 0; g.core.py = 20;
+  g.collideHead(g.core, 1600, 1);
+  assert.ok(!g.events.some(e => e.type === 'shieldBlock'), '侧面命中不应触发正面格挡');
+  const flankDmg = hpAfterBlock - sh.hp;
+  assert.ok(flankDmg > (5000 - hpAfterBlock) * 2.5, '侧面伤害应当明显高于正面格挡伤害');
+  // 甩鞭正面破盾
+  sh.hitCd = 0;
+  g.whipTimer = 0.4;
+  g.core.x = 12; g.core.y = 0; g.core.px = 20; g.core.py = 0;
+  g.collideHead(g.core, 1600, 1);
+  assert.equal(sh.frontShield, false, '甩鞭应当震碎正面盾牌');
+
+  // 巫医治疗附近受伤僵尸并加速
+  const healer = putShot(g, 0, 0, 500);
+  healer.kind = 'healer'; healer.healCd = 0.01;
+  const ally = putShot(g, 60, 0, 200); ally.maxHp = 500;
+  g.updateHealer(healer, 0.02);
+  assert.ok(ally.hp > 200, '巫医应当治疗附近僵尸');
+  assert.ok(ally.hasteTimer > 0, '巫医应当给附近僵尸短暂加速');
+  assert.ok(g.events.some(e => e.type === 'zombieHeal'));
+});
+
+test('跳跳僵尸滞空免撞脑子、幽灵虚化与近身显形、精英小头目必掉补给', () => {
+  const g = makeWorld(304);
+  g.grace = 0;
+  const lives0 = g.lives;
+  const jp = putShot(g, g.pivot.x, g.pivot.y, 500);
+  jp.kind = 'jumper'; jp.phase = 'jumping'; jp.jumpZ = 0.8; jp.timer = 0.25;
+  g.shots = [jp];
+  g.update(0.016);
+  assert.equal(g.lives, lives0, '跳跳僵尸高空跳跃时不应撞伤脑子');
+
+  // 幽灵虚化与近身显形
+  const gh = putShot(g, 200, 0, 500);
+  gh.kind = 'ghost'; gh.ghostClock = SWING.ghostPeriod - 0.5;
+  g.updateGhost(gh, 0.01);
+  assert.equal(gh.phased, true, '幽灵应当进入虚化阶段');
+  g.core.x = gh.x + 8; g.core.y = gh.y; g.core.px = gh.x; g.core.py = gh.y;
+  g.collideHead(g.core, 1600, 1);
+  assert.equal(gh.hp, 500, '虚化期间非元素物理攻击应当穿透');
+  assert.ok(g.events.some(e => e.type === 'ghostMiss'));
+  gh.x = g.pivot.x + 40; gh.y = g.pivot.y;
+  g.updateGhost(gh, 0.01);
+  assert.equal(gh.phased, false, '幽灵靠近脑子时应当强制显形');
+
+  // 精英小头目必掉补给
+  const el = g.spawnElite('e_shield');
+  assert.equal(el.elite, true);
+  assert.ok(g.events.some(e => e.type === 'eliteSpawn' && e.id === 'e_shield'));
+  const pickBefore = g.pickups.length;
+  el.hp = 0;
+  g.explode(el, 0);
+  assert.equal(g.pickups.length, pickBefore + 1, '击杀精英小头目应当必掉 1 个补给道具');
+});
+
+test('四大关底主题 Boss 登场、半血二阶段狂暴与死灵骨盾破除', () => {
+  const g = makeWorld(305);
+  const expected = [
+    [5, 'tyrant'],
+    [10, 'lich'],
+    [15, 'matriarch'],
+    [20, 'lord'],
+  ];
+  for (const [w, expectId] of expected) {
+    g.shots = [];
+    g.events.length = 0;
+    g.startWave(w);
+    g.toSpawn = 0;
+    const boss = g.spawnShot();
+    assert.equal(boss.boss, true);
+    assert.equal(boss.bossId, expectId, '第 ' + w + ' 波 Boss 应当为 ' + expectId);
+    assert.ok(g.events.some(e => e.type === 'bossSpawn' && e.bossId === expectId));
+    boss.hp = boss.maxHp * 0.4;
+    g.updateBossSkill(boss, 0.016);
+    assert.equal(boss.enraged, true, expectId + ' 半血后应当进入二阶段狂暴');
+    assert.ok(g.events.some(e => e.type === 'bossEnrage' && e.bossId === expectId));
+    if (expectId === 'lich') {
+      assert.ok(boss.boneShield >= 2, '死灵尸王狂暴后应当强化冥骨护盾');
+      const b0 = boss.boneShield;
+      g.core.x = boss.x + 10; g.core.y = boss.y; g.core.px = boss.x; g.core.py = boss.y;
+      boss.hitCd = 0;
+      g.collideHead(g.core, 1600, 1);
+      assert.equal(boss.boneShield, b0 - 1, '链锤命中死灵尸王应当消耗冥骨护盾');
+    }
+  }
+});

@@ -10,7 +10,7 @@
 //   random  随机点：每次随手点一项
 //   first   永远点列表里的第一项
 import { Swing } from '../src/game/swing.js';
-import { SWING } from '../src/game/data.js';
+import { SWING, TALENTS } from '../src/game/data.js';
 
 const runs = Number(process.argv[2] || 200);
 const talentLv = Number(process.argv[3] || 0);
@@ -23,7 +23,7 @@ if (['direct', 'stick', 'kite'].indexOf(control) < 0) { console.log('未知操�
 const SCREEN = { left: 0, right: 390, top: 0, bottom: 844 };
 const cx = 195, cy = thumb === 'low' ? 600 : 475;
 const talents = {};
-if (talentLv > 0) for (const id of ['sharp', 'balls', 'life', 'gold', 'bounce', 'luck']) talents[id] = talentLv;
+if (talentLv > 0) for (const t of TALENTS) talents[t.id] = talentLv;
 
 const RANK = { common: 1, rare: 2, epic: 3, legendary: 4 };
 // 僵尸王强化的偏好顺序：认真玩的玩家会先拿直接加伤害的，再拿爆发和容错

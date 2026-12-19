@@ -297,6 +297,23 @@ export function drawIcon(ctx, name, x, y, s, color) {
       ctx.strokeStyle = ink; ctx.lineWidth = s * 0.1; ctx.stroke();
       break;
     }
+    case 'hero': {
+      // 战神头盔徽章：圆盔 + 护面 + 羽冠
+      const hc = color || C.brassLight;
+      ctx.fillStyle = shade(safeColor(hc, C.brassLight), -0.2);
+      path(ctx, [[-s * 0.25, -s * 0.62], [0, -s * 1.0], [s * 0.28, -s * 0.62]]);
+      ctx.fill();
+      ctx.strokeStyle = ink; ctx.lineWidth = s * 0.1; ctx.stroke();
+      ctx.fillStyle = hc;
+      ctx.beginPath(); ctx.arc(0, -s * 0.05, s * 0.72, Math.PI, 0);
+      ctx.lineTo(s * 0.68, s * 0.56); ctx.lineTo(0, s * 0.88); ctx.lineTo(-s * 0.68, s * 0.56);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = ink; ctx.lineWidth = s * 0.12; ctx.stroke();
+      ctx.fillStyle = ink;
+      path(ctx, [[-s * 0.44, s * 0.02], [s * 0.44, s * 0.02], [s * 0.34, s * 0.22], [s * 0.08, s * 0.22], [s * 0.08, s * 0.54], [-s * 0.08, s * 0.54], [-s * 0.08, s * 0.22], [-s * 0.34, s * 0.22]]);
+      ctx.fill();
+      break;
+    }
     default: {
       // 未知图标：画一个带问号的圆，方便在截图里发现遗漏
       ctx.fillStyle = '#ff00ff';

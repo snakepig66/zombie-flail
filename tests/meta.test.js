@@ -268,3 +268,19 @@ test('大锤与麒麟臂天赋每级平滑生效，续命每 5 级加 1 点生�
   const lv10 = new Swing({ seed: 1, field: f, talents: { life: 10 } });
   assert.equal(lv10.lives, base.lives + 2, '续命 10 级应当 +2 起始生命');
 });
+
+test('新增四项天赋（鹰眼、爆破、战意、血脉）数值正确生效', () => {
+  assert.equal(TALENTS.length, 10, '天赋总数应当为 10 项');
+  const f = { left: 0, right: 390, top: 0, bottom: 844 };
+  const base = new Swing({ seed: 2, field: f, talents: {} });
+  const t5 = new Swing({ seed: 2, field: f, talents: { crit: 5, blast: 5, fury: 5, evolve: 6 } });
+  assert.ok(Math.abs(t5.critChance - (base.critChance + 0.075 + t5.heroForm.crit * t5.evolveScale)) < 1e-6);
+  assert.ok(Math.abs(t5.critMult - (base.critMult + 0.30)) < 1e-6);
+  assert.ok(Math.abs(t5.blastRadius - SWING.chainRadius * (1 + 0.15 + t5.heroForm.blast * t5.evolveScale)) < 1e-6);
+  assert.ok(Math.abs(t5.chargeMult - 1.25) < 1e-6);
+  assert.equal(t5.rerolls, base.rerolls + 1, '战意 5 级应当多 1 次刷新');
+  assert.equal(t5.heroStage, 2, '血脉 6 级开局应当直接进入第 2 阶形态');
+  const t10 = new Swing({ seed: 2, field: f, talents: { fury: 10, evolve: 10 } });
+  assert.equal(t10.rerolls, base.rerolls + 2, '战意 10 级应当多 2 次刷新');
+  assert.equal(t10.heroStage, 3, '血脉 10 级开局应当进入第 3 阶形态');
+});

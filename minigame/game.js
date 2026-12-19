@@ -711,6 +711,34 @@ class Sound {
   goldWave() {
     [988, 1318, 1568, 2093].forEach((f, i) => this.tone({ type: 'square', freq: f, dur: 0.11, gain: 0.06, delay: i * 0.04 }));
   }
+
+  // ---- 英雄进化 / 新僵尸 / Boss 音效 ----
+  evolve() {
+    [392, 523, 659, 784, 1046, 1318].forEach((f, i) => this.tone({ type: 'triangle', freq: f, dur: 0.24, gain: 0.14, delay: i * 0.055 }));
+    this.noise({ dur: 0.45, gain: 0.16, filter: 'highpass', freq: 900, sweep: 2400 });
+  }
+
+  shieldBlock() {
+    if (!this._gate('shieldBlock', 50)) return;
+    this.tone({ type: 'square', freq: 240, slide: 110, dur: 0.08, gain: 0.11 });
+    this.noise({ dur: 0.06, gain: 0.11, filter: 'bandpass', freq: 1400, sweep: 600 });
+  }
+
+  bossEnrage() {
+    this.tone({ type: 'sawtooth', freq: 88, slide: 185, dur: 0.7, gain: 0.16, filter: 'lowpass', filterFreq: 520 });
+    this.tone({ type: 'sawtooth', freq: 132, slide: 277, dur: 0.65, gain: 0.12, filter: 'lowpass', filterFreq: 680, delay: 0.08 });
+    this.noise({ dur: 0.42, gain: 0.18, freq: 1200, sweep: 220 });
+  }
+
+  bossSkill() {
+    if (!this._gate('bossSkill', 140)) return;
+    this.tone({ type: 'sawtooth', freq: 160, slide: 420, dur: 0.28, gain: 0.09, filter: 'lowpass', filterFreq: 1100 });
+  }
+
+  healerPulse() {
+    if (!this._gate('healerPulse', 200)) return;
+    this.tone({ type: 'sine', freq: 620, slide: 940, dur: 0.16, gain: 0.06 });
+  }
 }
 
 exports.Sound = Sound;
@@ -1016,9 +1044,37 @@ const TALENTS = [
   { id: 'gold', name: '拾荒', desc: '金币获取 +{v}%', per: 10, max: 10, base: 60, grow: 1.5 },
   { id: 'bounce', name: '麒麟臂', desc: '手臂发力 +{v}%', per: 4, max: 10, max2: 10, base: 120, grow: 1.55 },
   { id: 'luck', name: '好运', desc: '稀有以上的强化概率 +{v}%', per: 2, max: 10, base: 100, grow: 1.6 },
+  { id: 'crit', name: '鹰眼', desc: '暴击率 +{v}%，暴伤 +{v2}%', per: 1.5, max: 10, base: 90, grow: 1.55 },
+  { id: 'blast', name: '爆破', desc: '爆炸波及范围 +{v}%', per: 3, max: 10, base: 100, grow: 1.55 },
+  { id: 'fury', name: '战意', desc: '暴走充能 +{v}%，每 5 级刷新 +1', per: 5, max: 10, base: 110, grow: 1.58 },
+  { id: 'evolve', name: '血脉', desc: '进化属性 +{v}%，每 3 级提前进化', per: 6, max: 10, base: 130, grow: 1.6 },
 ];
 const TALENT_BY_ID = {};
 for (const t of TALENTS) TALENT_BY_ID[t.id] = t;
+
+// 脑核 -> 英雄人物 5 阶进化形态（局内按等级进化，局外「血脉」天赋可提前起始形态并放大加成）
+const HERO_FORMS = [
+  { stage: 0, minLevel: 1, name: '觉醒脑核', color: '#ff9fbc', atk: 0, hand: 0, crit: 0, blast: 0 },
+  { stage: 1, minLevel: 4, name: '萌芽实验体', color: '#78e6b4', atk: 0.08, hand: 0.08, crit: 0, blast: 0 },
+  { stage: 2, minLevel: 7, name: '废土猎手', color: '#68d4ff', atk: 0.16, hand: 0.14, crit: 0.05, blast: 0 },
+  { stage: 3, minLevel: 11, name: '重装狂战士', color: '#ff9e4a', atk: 0.26, hand: 0.20, crit: 0.10, blast: 0.15 },
+  { stage: 4, minLevel: 15, name: '链锤战神', color: '#ffe27a', atk: 0.38, hand: 0.28, crit: 0.15, blast: 0.25 },
+];
+
+// 四大关底专属主题 Boss（每 5 波按关卡循环登场，半血进入二阶段狂暴）
+const BOSS_DEFS = [
+  { id: 'tyrant', name: '荒原暴君', sub: '蛮牛重踏冲锋', color: '#ff7a45', hpMult: 1.0, speedMult: 1.0, skillGap: 4.4 },
+  { id: 'lich', name: '死灵尸王', sub: '冥骨护盾与魂火', color: '#c47bff', hpMult: 1.08, speedMult: 0.95, skillGap: 5.0 },
+  { id: 'matriarch', name: '毒液母体', sub: '扇形酸液弹幕', color: '#8dff5e', hpMult: 1.15, speedMult: 0.92, skillGap: 3.9 },
+  { id: 'lord', name: '猩红领主', sub: '暗影闪现与血月斩', color: '#ff4d6d', hpMult: 1.22, speedMult: 1.05, skillGap: 4.5 },
+];
+
+// 普通波中期穿插的精英小头目（第 3、8、13... 波登场，必掉补给）
+const ELITE_DEFS = [
+  { id: 'e_shield', kind: 'shielder', name: '狂暴盾卫', color: '#68d4ff' },
+  { id: 'e_healer', kind: 'healer', name: '瘟疫巫医', color: '#6eff9a' },
+  { id: 'e_bomber', kind: 'bomber', name: '爆裂督军', color: '#ff9e4a' },
+];
 
 // 链锤（玩家装备的武器）：id、名称、解锁价、锤头色、元素特效、被动说明、数值修正
 const BALLS = [
@@ -1312,12 +1368,34 @@ const SWING = {
   rerolls: 2,
   leechGoal: 160,
   goldWaveKills: 15,
+  // ---- 新僵尸：盾牌 / 巫医 / 跳跳 / 幽灵 & 精英 & 战神震波 ----
+  shielderWave: 5,
+  shielderHp: 1.45,
+  healerWave: 6,
+  healerHp: 1.15,
+  healerGap: 2.6,
+  healerRadius: 160,
+  jumperWave: 8,
+  jumperHp: 0.95,
+  jumperRange: 230,
+  jumperWindup: 0.48,
+  jumperTime: 0.52,
+  jumperCooldown: 3.6,
+  ghostWave: 9,
+  ghostHp: 0.9,
+  ghostPeriod: 3.8,
+  ghostPhaseDur: 1.1,
+  eliteHpMult: 5.5,
+  godPulseGap: 10,
 };
 
 exports.RARITY = RARITY;
 exports.RARITY_KEYS = RARITY_KEYS;
 exports.TALENTS = TALENTS;
 exports.TALENT_BY_ID = TALENT_BY_ID;
+exports.HERO_FORMS = HERO_FORMS;
+exports.BOSS_DEFS = BOSS_DEFS;
+exports.ELITE_DEFS = ELITE_DEFS;
 exports.BALLS = BALLS;
 exports.BALL_BY_ID = BALL_BY_ID;
 exports.BALL_EFFECT_INFO = BALL_EFFECT_INFO;
@@ -1925,11 +2003,11 @@ const { woodPanel, brassButton, woodButton, glassButton, arcText, chip, medallio
 const { drawIcon } = __require(20);
 const { drawSprite, drawBackdrop } = __require(21);
 const { Particles } = __require(22);
-const { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS } = __require(7);
+const { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS } = __require(7);
 const { Swing } = __require(23);
 const { pendingChallenge } = __require(14);
-const { dailyLeft } = __require(24);
-const { drawSwing } = __require(25);
+const { dailyLeft } = __require(25);
+const { drawSwing } = __require(26);
 
 class Home {
   enter() {
@@ -2406,6 +2484,20 @@ class Home {
       ctx.font = font(14 * s, 700);
       ctx.fillText(best > 0 ? '最高纪录 第 ' + best + ' 波' : '第一局，看看你能撑到第几波', x + w / 2, ty + 52 * s);
     }
+    // 当前起始进化形态（受局外「血脉」天赋影响）
+    const evolveLv = (this.app.save.data.talents && this.app.save.data.talents.evolve) || 0;
+    const startStage = Math.min(HERO_FORMS.length - 1, Math.floor(evolveLv / 3));
+    const form = HERO_FORMS[startStage] || HERO_FORMS[0];
+    const fLabel = '起始形态：' + form.name + (startStage > 0 ? ' (★' + startStage + ')' : '');
+    ctx.font = font(10.5 * s, 800);
+    const ftw = ctx.measureText(fLabel).width + 18 * s;
+    const ftx = x + (w - ftw) / 2, fty = ty + 73 * s;
+    ctx.fillStyle = 'rgba(8,10,32,0.72)';
+    roundRect(ctx, ftx, fty - 10 * s, ftw, 20 * s, 10 * s); ctx.fill();
+    ctx.strokeStyle = form.color + 'bb'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = form.color;
+    ctx.textAlign = 'center';
+    ctx.fillText(fLabel, x + w / 2, fty + 0.5);
     // 底部：当前装备的链锤和它的被动
     const ball = BALL_BY_ID[this.app.save.data.ball] || BALL_BY_ID.amber;
     const by = y + hh - 22 * s;
@@ -3515,6 +3607,23 @@ function drawIcon(ctx, name, x, y, s, color) {
       ctx.strokeStyle = ink; ctx.lineWidth = s * 0.1; ctx.stroke();
       break;
     }
+    case 'hero': {
+      // 战神头盔徽章：圆盔 + 护面 + 羽冠
+      const hc = color || C.brassLight;
+      ctx.fillStyle = shade(safeColor(hc, C.brassLight), -0.2);
+      path(ctx, [[-s * 0.25, -s * 0.62], [0, -s * 1.0], [s * 0.28, -s * 0.62]]);
+      ctx.fill();
+      ctx.strokeStyle = ink; ctx.lineWidth = s * 0.1; ctx.stroke();
+      ctx.fillStyle = hc;
+      ctx.beginPath(); ctx.arc(0, -s * 0.05, s * 0.72, Math.PI, 0);
+      ctx.lineTo(s * 0.68, s * 0.56); ctx.lineTo(0, s * 0.88); ctx.lineTo(-s * 0.68, s * 0.56);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = ink; ctx.lineWidth = s * 0.12; ctx.stroke();
+      ctx.fillStyle = ink;
+      path(ctx, [[-s * 0.44, s * 0.02], [s * 0.44, s * 0.02], [s * 0.34, s * 0.22], [s * 0.08, s * 0.22], [s * 0.08, s * 0.54], [-s * 0.08, s * 0.54], [-s * 0.08, s * 0.22], [-s * 0.34, s * 0.22]]);
+      ctx.fill();
+      break;
+    }
     default: {
       // 未知图标：画一个带问号的圆，方便在截图里发现遗漏
       ctx.fillStyle = '#ff00ff';
@@ -4004,7 +4113,8 @@ __modules[23] = function(exports) {
 
 const { Rng } = __require(18);
 const { clamp } = __require(3);
-const { SWING, SWING_RELICS, SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, RARITY_KEYS, SYNERGIES } = __require(7);
+const { SWING, SWING_RELICS, SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, RARITY_KEYS, SYNERGIES, HERO_FORMS, BOSS_DEFS, ELITE_DEFS } = __require(7);
+const { stageOf } = __require(24);
 
 // 升到下一级需要的经验
 function xpNeed(level) { return SWING.xpPerLevel + (level - 1) * SWING.xpGrow; }
@@ -4035,7 +4145,7 @@ class Swing {
     this.level = 1;
     this.xp = 0;
     this.pending = 0;                     // 待领取的升级次数
-    this.rerolls = SWING.rerolls;         // 升级界面刷新次数（击杀僵尸王 +1）
+    this.rerolls = SWING.rerolls + Math.floor((this.talents.fury || 0) / 5); // 升级界面刷新次数（战意每 5 级 +1，击杀僵尸王 +1）
     // 起始生命：天赋每 5 级加 1 点生命，每日词条可以增减，但至少留 1 点
     this.lives = Math.max(1, SWING.lives + Math.floor((this.talents.life || 0) / 5) + (this.mods.life || 0));
     this.maxLives = this.lives;
@@ -4109,6 +4219,10 @@ class Swing {
     };
     // demo：主页标题区里的展示对局。僵尸更密，也不会失败
     this.demo = !!o.demo;
+    // 脑核 -> 英雄进化形态（局外「血脉」天赋可提前起始形态）
+    this.heroStage = this.calcHeroStage();
+    this.godPulseTimer = SWING.godPulseGap;
+    this.elitePending = false;
     this.startWave(1);
   }
 
@@ -4119,8 +4233,54 @@ class Swing {
   bossCount(id) { let n = 0; for (const b of this.bossRelics) if (b === id) n++; return n; }
   // 第一层给足，之后每层只给一部分：n 层时的倍率 = 1 + 满额 + 递减 × (n − 1)
   stack(id, full, extra) { const n = this.bossCount(id); return n <= 0 ? 1 : 1 + full + extra * (n - 1); }
+  // 脑核 -> 英雄人物进化属性（局外「血脉」天赋每级放大 6%，每 3 级提前一阶）
+  get evolveShift() { return Math.floor((this.talents.evolve || 0) / 3); }
+  get evolveScale() { return 1 + 0.06 * (this.talents.evolve || 0); }
+  calcHeroStage() {
+    const shift = this.evolveShift;
+    let st = 0;
+    for (let i = 0; i < HERO_FORMS.length; i++) {
+      if (this.level >= HERO_FORMS[i].minLevel) st = i;
+    }
+    return Math.min(HERO_FORMS.length - 1, st + shift);
+  }
+  get heroForm() { return HERO_FORMS[this.heroStage] || HERO_FORMS[0]; }
+  checkHeroEvolution() {
+    const next = this.calcHeroStage();
+    if (next <= this.heroStage) return;
+    this.heroStage = next;
+    const form = this.heroForm;
+    if (next === 2 && this.overdrive <= 0) {
+      this.charge += 25;
+      if (this.charge >= 100) this.startOverdrive();
+    } else if (next === 3) {
+      this.brainShield = true;
+    } else if (next >= 4) {
+      this.brainShield = true;
+      if (this.overdrive <= 0) {
+        this.charge += 50;
+        if (this.charge >= 100) this.startOverdrive();
+      }
+      for (const o of this.shots) {
+        if (!o.dead && o.shell > 0 && Math.hypot(o.x - this.pivot.x, o.y - this.pivot.y) < 260) {
+          this.stats.shells += o.shell;
+          this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.shell, byChain: true });
+          o.shell = 0;
+        }
+      }
+    }
+    // 进化爆气：震退周围僵尸
+    for (const o of this.shots) {
+      if (o.dead || o.fresh > 0 || o.kind === 'gold') continue;
+      const dx = o.x - this.pivot.x, dy = o.y - this.pivot.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d < 240 && !o.boss) this.applyKnock(o, dx / d, dy / d, 1900, true);
+    }
+    this.events.push({ type: 'heroEvolve', stage: next, name: form.name, color: form.color, x: this.pivot.x, y: this.pivot.y });
+  }
   get atk() {
     return SWING.damage * (1 + 0.15 * this.lv('sharp')) * (1 + (this.mods.atk || 0)) * (1 + 0.08 * (this.talents.sharp || 0))
+      * (1 + this.heroForm.atk * this.evolveScale)
       * this.stack('boss_power', 0.6, 0.35) * this.overload * (this.overdrive > 0 ? SWING.overdriveAtk : 1);
   }
   // 链条长度：只有每日词条能改。僵尸王强化里曾经有「链条加长」，实测对匀速画圈的打法是陷阱
@@ -4129,20 +4289,24 @@ class Swing {
   // 第二个锤头的链长：同样跟着每日词条伸缩
   get chain2Len() { return SWING.chain2Len * (this.mods.reach || 1); }
   // 麒麟臂：手臂的拖拽更有力，链锤更容易被甩到高速（高速才有高伤害）。
-  // 麒麟臂天赋每级 +4%，与局内强化相加后最多 3.6 倍
+  // 麒麟臂天赋每级 +4%，与局内强化、进化加成相加后最多 3.8 倍
   get handBoost() {
-    return Math.min(3.6, 1 + 0.12 * this.lv('wind') + 0.04 * (this.talents.bounce || 0) + (this.stack('boss_swift', 0.4, 0.2) - 1));
+    return Math.min(3.8, 1 + 0.12 * this.lv('wind') + 0.04 * (this.talents.bounce || 0) + this.heroForm.hand * this.evolveScale + (this.stack('boss_swift', 0.4, 0.2) - 1));
   }
   get coreSize() {
     return SWING.coreSize * (1 + 0.14 * this.lv('giant')) * (1 + 0.02 * (this.talents.balls || 0))
       * this.stack('boss_reach', 0.45, 0.2) * (this.mods.size || 1) * (this.overdrive > 0 ? SWING.overdriveSize : 1);
   }
-  get critChance() { return Math.min(0.8, SWING.critChance + 0.06 * this.lv('scope') + (this.mods.crit || 0)); }
-  get critMult() { return SWING.critMult + 0.30 * this.lv('heavy'); }
+  get critChance() {
+    return Math.min(0.85, SWING.critChance + 0.06 * this.lv('scope') + 0.015 * (this.talents.crit || 0) + this.heroForm.crit * this.evolveScale + (this.mods.crit || 0));
+  }
+  get critMult() { return SWING.critMult + 0.30 * this.lv('heavy') + 0.06 * (this.talents.crit || 0); }
   get luck() { return 0.02 * (this.talents.luck || 0) + (this.mods.luck || 0); }
   get goldMult() { return 1 + 0.20 * this.lv('magnet') + 0.10 * (this.talents.gold || 0) + (this.mods.gold || 0) + 0.8 * this.bossCount('boss_magnet'); }
-  // 爆炸波及半径：连锁强化、每日词条、暴走都会放大它
-  get blastRadius() { return SWING.chainRadius * (1 + 0.25 * this.lv('chain') + (this.mods.chain || 0)) * (this.overdrive > 0 ? SWING.overdriveChain : 1); }
+  // 爆炸波及半径：连锁强化、爆破天赋、进化加成、每日词条、暴走都会放大它
+  get blastRadius() {
+    return SWING.chainRadius * (1 + 0.25 * this.lv('chain') + 0.03 * (this.talents.blast || 0) + this.heroForm.blast * this.evolveScale + (this.mods.chain || 0)) * (this.overdrive > 0 ? SWING.overdriveChain : 1);
+  }
   // 暴走时慢速也能打爆僵尸
   get hitSpeed() { return this.overdrive > 0 ? SWING.minHitSpeed * 0.5 : SWING.minHitSpeed; }
   // 僵尸的基准速度：每日词条可以整体调快调慢（0.3 表示快 30%）
@@ -4155,7 +4319,7 @@ class Swing {
   get arcTargets() { return (this.effect === 'shock' ? 2 : 0) + this.lv('arc'); }
   get frostRatio() { return Math.min(0.45, (this.effect === 'frost' ? 0.28 : 0) + this.lv('frost') * 0.08); }
   get burnRate() { return (this.effect === 'burn' ? 0.22 : 0) + this.lv('fire') * 0.18; }
-  get chargeMult() { return 1 + this.lv('leech') * 0.12; }
+  get chargeMult() { return 1 + this.lv('leech') * 0.12 + 0.05 * (this.talents.fury || 0); }
   get blastBonus() { return this.hasSynergy('blast_master') ? 1.25 : 1; }
   get coinMagnetR() {
     return (SWING.coinMagnetR + this.lv('magnet') * 45) * (this.effect === 'gale' ? 1.35 : 1) + this.bossCount('boss_magnet') * 70;
@@ -4335,6 +4499,7 @@ class Swing {
     this.waveEvent = '';
     this.extraGoldAt = -1;
     this.swarmBonus = 0;
+    this.elitePending = !!(this.world && !this.demo && n >= 3 && n % 5 === 3);
     // 世界场地里的特殊波次事件（保持矩形测试模式的波次单调性不受影响）
     if (this.world && !this.demo && n >= 4 && (n % 5 === 4 || (n > 5 && this.rng.chance(0.28)))) {
       const r = this.rng.next();
@@ -4415,57 +4580,118 @@ class Swing {
     const aim = Math.atan2(this.pivot.y - y, this.pivot.x - x) + this.rng.range(-0.12, 0.12);
     const roll = this.rng.next();
     const hue = this.rng.int(0, 359);
-    // 种类：普通 / 寄生 / 狂奔 / 炸弹 / 酸液。展示对局里只有普通僵尸
+    // 种类：普通 / 寄生 / 狂奔 / 炸弹 / 酸液 / 盾牌 / 巫医 / 跳跳 / 幽灵。展示对局里只有普通僵尸
     let kind = forceKind || 'basic';
     if (!forceKind && !boss && !this.demo) {
-      const splitShare = this.wave >= SWING.splitWave ? Math.min(0.14, SWING.splitShare + (this.wave - SWING.splitWave) * 0.015) : 0;
-      const dashShare = this.wave >= SWING.dashWave ? Math.min(0.12, SWING.dashShare + (this.wave - SWING.dashWave) * 0.015) : 0;
-      const bomberShare = this.world && this.wave >= SWING.bomberWave ? Math.min(SWING.bomberShareMax, SWING.bomberShare + (this.wave - SWING.bomberWave) * 0.01) : 0;
-      const spitterShare = this.world && this.wave >= SWING.spitterWave ? Math.min(SWING.spitterShareMax, SWING.spitterShare + (this.wave - SWING.spitterWave) * 0.01) : 0;
-      let acc = splitShare;
-      if (roll < acc) kind = 'split';
-      else if (roll < (acc += dashShare)) kind = 'dash';
-      else if (roll < (acc += bomberShare)) kind = 'bomber';
-      else if (roll < (acc += spitterShare)) kind = 'spitter';
+      if (this.world) {
+        const splitShare = this.wave >= SWING.splitWave ? Math.min(0.10, SWING.splitShare + (this.wave - SWING.splitWave) * 0.01) : 0;
+        const dashShare = this.wave >= SWING.dashWave ? Math.min(0.08, SWING.dashShare + (this.wave - SWING.dashWave) * 0.01) : 0;
+        const bomberShare = this.wave >= SWING.bomberWave ? Math.min(0.07, 0.04 + (this.wave - SWING.bomberWave) * 0.008) : 0;
+        const spitterShare = this.wave >= SWING.spitterWave ? Math.min(0.05, 0.03 + (this.wave - SWING.spitterWave) * 0.006) : 0;
+        const shielderShare = this.wave >= SWING.shielderWave ? Math.min(0.05, 0.03 + (this.wave - SWING.shielderWave) * 0.006) : 0;
+        const healerShare = this.wave >= SWING.healerWave ? Math.min(0.04, 0.025 + (this.wave - SWING.healerWave) * 0.005) : 0;
+        const jumperShare = this.wave >= SWING.jumperWave ? Math.min(0.04, 0.025 + (this.wave - SWING.jumperWave) * 0.005) : 0;
+        const ghostShare = this.wave >= SWING.ghostWave ? Math.min(0.04, 0.025 + (this.wave - SWING.ghostWave) * 0.005) : 0;
+        let acc = splitShare;
+        if (roll < acc) kind = 'split';
+        else if (roll < (acc += dashShare)) kind = 'dash';
+        else if (roll < (acc += bomberShare)) kind = 'bomber';
+        else if (roll < (acc += spitterShare)) kind = 'spitter';
+        else if (roll < (acc += shielderShare)) kind = 'shielder';
+        else if (roll < (acc += healerShare)) kind = 'healer';
+        else if (roll < (acc += jumperShare)) kind = 'jumper';
+        else if (roll < (acc += ghostShare)) kind = 'ghost';
+      } else {
+        const splitShare = this.wave >= SWING.splitWave ? Math.min(0.14, SWING.splitShare + (this.wave - SWING.splitWave) * 0.015) : 0;
+        const dashShare = this.wave >= SWING.dashWave ? Math.min(0.12, SWING.dashShare + (this.wave - SWING.dashWave) * 0.015) : 0;
+        let acc = splitShare;
+        if (roll < acc) kind = 'split';
+        else if (roll < (acc += dashShare)) kind = 'dash';
+      }
     }
+    const bdef = boss ? BOSS_DEFS[(stageOf(this.wave).no - 1) % BOSS_DEFS.length] : null;
     // 铁锅僵尸：外面包着几层钢板，必须撞碎壳才能打爆本体。只有普通僵尸会带铁锅
     const armored = !boss && kind === 'basic' && this.wave >= SWING.armorWave && this.armorBudget > 0;
     if (armored) this.armorBudget--;
     const beyond = Math.max(0, this.wave - SWING.waves);
-    const sp = this.shotSpeedBase * (1 + 0.025 * (this.wave - 1)) * Math.pow(1 + SWING.endlessSpeed, beyond)
-      * (boss ? SWING.bossSpeed : kind === 'bomber' ? 0.78 : kind === 'spitter' ? 0.92 : 1);
+    const kindSpd = boss ? SWING.bossSpeed * bdef.speedMult
+      : kind === 'bomber' ? 0.78
+        : kind === 'spitter' ? 0.92
+          : kind === 'shielder' ? 0.76
+            : kind === 'healer' ? 0.74
+              : kind === 'jumper' ? 0.96
+                : kind === 'ghost' ? 0.95
+                  : 1;
+    const sp = this.shotSpeedBase * (1 + 0.025 * (this.wave - 1)) * Math.pow(1 + SWING.endlessSpeed, beyond) * kindSpd;
     const hp = waveHpMult(this.wave) * (1 + SWING.endlessHp * beyond) * this.shotHpBase
-      * (boss ? SWING.bossHp : SWING.shotHp) * (armored ? SWING.armorHp : 1)
+      * (boss ? SWING.bossHp * bdef.hpMult : SWING.shotHp) * (armored ? SWING.armorHp : 1)
       * (kind === 'split' ? SWING.splitHp : 1)
       * (kind === 'dash' ? SWING.dashHp : 1)
       * (kind === 'bomber' ? SWING.bomberHp : 1)
-      * (kind === 'spitter' ? SWING.spitterHp : 1);
+      * (kind === 'spitter' ? SWING.spitterHp : 1)
+      * (kind === 'shielder' ? SWING.shielderHp : 1)
+      * (kind === 'healer' ? SWING.healerHp : 1)
+      * (kind === 'jumper' ? SWING.jumperHp : 1)
+      * (kind === 'ghost' ? SWING.ghostHp : 1);
     const r = (boss ? SWING.bossSize : SWING.shotSize) * this.rng.range(0.85, 1.15)
-      * (kind === 'split' ? 1.25 : kind === 'dash' ? 0.9 : kind === 'bomber' ? 1.22 : kind === 'spitter' ? 1.0 : 1);
-    this.shots.push({
+      * (kind === 'split' ? 1.25 : kind === 'dash' ? 0.9 : kind === 'bomber' ? 1.22 : kind === 'shielder' ? 1.18 : kind === 'healer' ? 1.08 : kind === 'jumper' ? 0.94 : kind === 'ghost' ? 1.05 : 1);
+    const shot = {
       id: this.rng.int(1, 1e9), x, y, vx: Math.cos(aim) * sp, vy: Math.sin(aim) * sp, hp, maxHp: hp,
       r, boss, dead: false, kind,
-      // 寄生紫色、狂奔橙红、炸弹琥珀黄、酸液毒绿
-      hue: kind === 'split' ? 285 : kind === 'dash' ? 12 : kind === 'bomber' ? 36 : kind === 'spitter' ? 105 : hue,
+      hue: kind === 'split' ? 285 : kind === 'dash' ? 12 : kind === 'bomber' ? 36 : kind === 'spitter' ? 105
+        : kind === 'shielder' ? 205 : kind === 'healer' ? 140 : kind === 'jumper' ? 54 : kind === 'ghost' ? 188 : hue,
       hitFlash: 0, chain: 0, born: this.time,
-      // 每颗僵尸自己的基准速度：僵尸王比普通僵尸慢，不能被「不低于基准速度」的规则抬回去
       baseSpeed: sp,
-      // 僵尸王匀速飞行：不加速
       noAccel: boss,
-      // 铁锅层数：通关前都是一层（要撞两次才能打爆），通关之后每 5 波加一层，最多三层。
       shell: armored ? (this.wave <= SWING.waves ? 1 : Math.min(SWING.shellMax, 2 + Math.floor((this.wave - SWING.waves - 1) / 5))) : 0,
-      // 狂奔/酸液僵尸的状态：approach 追踪 → windup 蓄力 → dash 冲刺
       phase: 'approach', timer: 0, dashCd: 0, spitCd: SWING.spitterCd * 0.55, aim: aim,
-      // 炸弹僵尸引信状态
       armed: false, fuse: 0,
+      // 新僵尸状态字段
+      frontShield: kind === 'shielder', facing: aim,
+      healCd: SWING.healerGap * 0.85, hasteTimer: 0,
+      jumpCd: 1.6, jumpZ: 0, jumpTx: 0, jumpTy: 0,
+      ghostClock: this.rng.range(0, 1.2), phased: false,
       // 击飞保龄球物理 & 元素状态
       knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0,
       slowTimer: 0, slowAmt: 0, burnTimer: 0, burnDps: 0,
-      // 僵尸王的召唤计时
+      // 僵尸王的召唤计时与主题 Boss 技能状态
       summon: SWING.bossSummonGap * 0.7,
-    });
-    this.shots[this.shots.length - 1].maxShell = this.shots[this.shots.length - 1].shell;
+    };
+    shot.maxShell = shot.shell;
+    if (bdef) {
+      shot.bossId = bdef.id;
+      shot.bossName = bdef.name;
+      shot.bossSub = bdef.sub;
+      shot.bossColor = bdef.color;
+      shot.skillCd = bdef.skillGap * 0.75;
+      shot.skillGap = bdef.skillGap;
+      shot.skillPhase = 'idle';
+      shot.skillTimer = 0;
+      shot.enraged = false;
+      shot.boneShield = bdef.id === 'lich' ? 1 : 0;
+      this.events.push({ type: 'bossSpawn', bossId: bdef.id, name: bdef.name, sub: bdef.sub, color: bdef.color });
+    }
+    this.shots.push(shot);
     if (armored) this.events.push({ type: 'spawn', x, y, boss: false, armored: true });
+    return shot;
+  }
+
+  // 生成精英小头目（普通波中期穿插登场，必掉补给）
+  spawnElite(forceDefId) {
+    const def = (forceDefId && ELITE_DEFS.find(e => e.id === forceDefId))
+      || ELITE_DEFS[this.rng.int(0, ELITE_DEFS.length - 1)];
+    const s = this.spawnShot(def.kind);
+    s.elite = true;
+    s.eliteId = def.id;
+    s.eliteName = def.name;
+    s.eliteColor = def.color;
+    s.r *= 1.55;
+    s.hp *= SWING.eliteHpMult;
+    s.maxHp = s.hp;
+    s.shell = 0;
+    s.maxShell = 0;
+    this.events.push({ type: 'eliteSpawn', id: def.id, name: def.name, color: def.color, x: s.x, y: s.y });
+    return s;
   }
 
   // 钱袋僵尸：从视野的一条边外飞进来，横穿场地，从另一边飞出去。
@@ -4543,6 +4769,7 @@ class Swing {
     // 硬保险：僵尸在场上待得太久，就直线冲向支点，保证每一颗都一定会了结
     const late = this.time - (s.born || 0) > SWING.shotLifetime;
     const slow = s.slowTimer > 0 ? (1 - (s.slowAmt || 0)) : 1;
+    const haste = s.hasteTimer > 0 ? 1.25 : 1;
     const sp = Math.hypot(s.vx, s.vy) || 1;
     const want = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x);
     let cur = Math.atan2(s.vy, s.vx);
@@ -4553,7 +4780,8 @@ class Swing {
     const turn = late ? 0 : clamp(diff, -1, 1) * SWING.shotTurn * dt;
     const ns = Math.max(sp, s.baseSpeed || this.shotSpeedBase) * (1 + (s.noAccel ? 0 : SWING.shotAccel * dt));
     s.vx = Math.cos(cur + turn) * ns; s.vy = Math.sin(cur + turn) * ns;
-    s.x += s.vx * slow * dt; s.y += s.vy * slow * dt;
+    s.facing = cur + turn;
+    s.x += s.vx * slow * haste * dt; s.y += s.vy * slow * haste * dt;
     if (canDash && !late) {
       s.dashCd = (s.dashCd || 0) - dt * slow;
       if (s.dashCd <= 0 && Math.hypot(this.pivot.x - s.x, this.pivot.y - s.y) < SWING.dashRange) {
@@ -4637,6 +4865,211 @@ class Swing {
     }
   }
 
+  // 跳跳僵尸：蓄力锁定落点后抛物线跃起（半空不撞伤脑子，落地短暂停顿）
+  moveJumper(s, dt) {
+    const slow = s.slowTimer > 0 ? (1 - (s.slowAmt || 0) * 0.5) : 1;
+    if (s.phase === 'jumpWindup') {
+      s.timer -= dt * slow;
+      s.vx = 0; s.vy = 0; s.jumpZ = 0;
+      if (s.timer <= 0) {
+        s.phase = 'jumping';
+        s.timer = SWING.jumperTime;
+        const a = Math.atan2(s.jumpTy - s.y, s.jumpTx - s.x);
+        const dist = Math.hypot(s.jumpTx - s.x, s.jumpTy - s.y);
+        const sp = Math.max(180, dist / SWING.jumperTime);
+        s.vx = Math.cos(a) * sp; s.vy = Math.sin(a) * sp;
+      }
+      return;
+    }
+    if (s.phase === 'jumping') {
+      s.timer -= dt;
+      const prog = clamp(1 - Math.max(0, s.timer) / SWING.jumperTime, 0, 1);
+      s.jumpZ = Math.sin(prog * Math.PI);
+      s.x += s.vx * dt; s.y += s.vy * dt;
+      if (s.timer <= 0) {
+        s.phase = 'jumpRecover';
+        s.timer = 0.38;
+        s.jumpZ = 0;
+        s.vx = 0; s.vy = 0;
+      }
+      return;
+    }
+    if (s.phase === 'jumpRecover') {
+      s.timer -= dt;
+      if (s.timer <= 0) {
+        s.phase = 'approach';
+        s.jumpCd = SWING.jumperCooldown;
+        const a = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x);
+        const sp = s.baseSpeed || this.shotSpeedBase;
+        s.vx = Math.cos(a) * sp; s.vy = Math.sin(a) * sp;
+      }
+      return;
+    }
+    s.jumpZ = 0;
+    s.jumpCd = (s.jumpCd || 0) - dt * slow;
+    const late = this.time - (s.born || 0) > SWING.shotLifetime;
+    const d = Math.hypot(this.pivot.x - s.x, this.pivot.y - s.y);
+    if (!late && s.jumpCd <= 0 && d < SWING.jumperRange && d > 75) {
+      s.phase = 'jumpWindup';
+      s.timer = SWING.jumperWindup;
+      const a = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x);
+      const landD = Math.max(40, d - 58);
+      s.jumpTx = s.x + Math.cos(a) * landD;
+      s.jumpTy = s.y + Math.sin(a) * landD;
+      s.vx = 0; s.vy = 0;
+      return;
+    }
+    this.moveHoming(s, dt, false);
+  }
+
+  // 巫医僵尸：周期性释放绿色治疗环，回复附近僵尸生命并短暂加速
+  updateHealer(s, dt) {
+    s.healCd = (s.healCd == null ? SWING.healerGap : s.healCd) - dt;
+    if (s.healCd > 0) return;
+    s.healCd = SWING.healerGap;
+    let healed = 0;
+    for (const o of this.shots) {
+      if (o.dead || o === s || o.kind === 'gold') continue;
+      if (Math.hypot(o.x - s.x, o.y - s.y) <= SWING.healerRadius + o.r) {
+        if (o.maxHp > 0 && o.hp < o.maxHp) o.hp = Math.min(o.maxHp, o.hp + o.maxHp * 0.22);
+        o.hasteTimer = 1.5;
+        healed++;
+      }
+    }
+    if (healed > 0) this.events.push({ type: 'zombieHeal', x: s.x, y: s.y, radius: SWING.healerRadius });
+  }
+
+  // 幽灵僵尸：周期性虚化；靠近脑子或超时时强制显形，确保绝不卡波
+  updateGhost(s, dt) {
+    s.ghostClock = (s.ghostClock || 0) + dt;
+    const near = Math.hypot(this.pivot.x - s.x, this.pivot.y - s.y) < 85;
+    const late = this.time - (s.born || 0) > SWING.shotLifetime;
+    const cyc = s.ghostClock % SWING.ghostPeriod;
+    s.phased = !near && !late && cyc >= (SWING.ghostPeriod - SWING.ghostPhaseDur);
+  }
+
+  // 闪现辅助：把 Boss 传送到离脑子足够远且在场地内的安全角度
+  blinkBoss(s, targetDist) {
+    const baseA = this.rng.range(0, Math.PI * 2);
+    for (const off of [0, Math.PI, Math.PI / 2, -Math.PI / 2]) {
+      const a = baseA + off;
+      let nx = this.pivot.x + Math.cos(a) * targetDist;
+      let ny = this.pivot.y + Math.sin(a) * targetDist;
+      if (this.world) {
+        const pt = { x: nx, y: ny };
+        this.clampPoint(pt, s.r + 20);
+        nx = pt.x; ny = pt.y;
+      }
+      if (Math.hypot(nx - this.pivot.x, ny - this.pivot.y) >= 220) {
+        const ox = s.x, oy = s.y;
+        s.x = nx; s.y = ny;
+        this.events.push({ type: 'bossBlink', ox, oy, x: nx, y: ny, color: s.bossColor });
+        return;
+      }
+    }
+  }
+
+  // 四大主题 Boss 专属技能与半血二阶段狂暴
+  updateBossSkill(s, dt) {
+    if (!s.bossId) return;
+    // 半血狂暴触发一次
+    if (!s.enraged && s.hp > 0 && s.hp <= s.maxHp * 0.5) {
+      s.enraged = true;
+      this.events.push({ type: 'bossEnrage', x: s.x, y: s.y, bossId: s.bossId, name: s.bossName, color: s.bossColor });
+      if (s.bossId === 'lich') {
+        s.boneShield = Math.min(3, (s.boneShield || 0) + 1);
+        this.blinkBoss(s, 270);
+      } else if (s.bossId === 'matriarch') {
+        const a = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x) + 0.6;
+        const b = this.spawnShot('bomber', a);
+        b.x = s.x + Math.cos(a) * 52; b.y = s.y + Math.sin(a) * 52;
+        if (this.world) this.clampPoint(b, b.r + 16);
+        b.fresh = 0.45;
+      }
+    }
+    const aim = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x);
+    // 技能蓄力/执行中
+    if (s.skillPhase === 'chargeWindup') {
+      s.aim = aim; s.vx = 0; s.vy = 0;
+      s.skillTimer -= dt;
+      if (s.skillTimer <= 0) {
+        s.skillPhase = 'bossCharge';
+        s.skillTimer = 0.65;
+        const sp = this.shotSpeedBase * 4.4;
+        s.vx = Math.cos(s.aim) * sp; s.vy = Math.sin(s.aim) * sp;
+        this.events.push({ type: 'bossCharge', x: s.x, y: s.y, aim: s.aim, color: s.bossColor });
+      }
+      return;
+    }
+    if (s.skillPhase === 'bossCharge') {
+      s.x += s.vx * dt; s.y += s.vy * dt;
+      s.skillTimer -= dt;
+      if (s.skillTimer <= 0) {
+        s.skillPhase = 'idle';
+        s.skillCd = s.skillGap * (s.enraged ? 0.8 : 1);
+        const sp = s.baseSpeed || this.shotSpeedBase * SWING.bossSpeed;
+        s.vx = Math.cos(aim) * sp; s.vy = Math.sin(aim) * sp;
+        if (s.enraged) {
+          for (const off of [-0.32, 0.32]) {
+            const ea = aim + off, spd = SWING.acidSpeed * 1.1;
+            this.enemyShots.push({ x: s.x, y: s.y, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 12, kind: 'rock', deflected: false, life: 4.5, dead: false });
+          }
+        }
+      }
+      return;
+    }
+    if (s.skillPhase === 'matriarchWindup') {
+      s.aim = aim; s.vx = 0; s.vy = 0;
+      s.skillTimer -= dt;
+      if (s.skillTimer <= 0) {
+        s.skillPhase = 'idle';
+        s.skillCd = s.skillGap * (s.enraged ? 0.82 : 1);
+        const cnt = s.enraged ? 5 : 3;
+        const spd = SWING.acidSpeed * 1.05;
+        for (let i = 0; i < cnt; i++) {
+          const ea = aim + (i - (cnt - 1) / 2) * 0.24;
+          this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: SWING.acidSize, kind: 'acid', deflected: false, life: 4.5, dead: false });
+        }
+        this.events.push({ type: 'spit', x: s.x, y: s.y });
+      }
+      return;
+    }
+    s.skillCd = (s.skillCd == null ? s.skillGap : s.skillCd) - dt;
+    if (s.skillCd > 0) return;
+    if (s.bossId === 'tyrant') {
+      s.skillPhase = 'chargeWindup';
+      s.skillTimer = 0.85;
+      s.aim = aim; s.vx = 0; s.vy = 0;
+      this.events.push({ type: 'dashWarn', x: s.x, y: s.y });
+    } else if (s.bossId === 'lich') {
+      s.skillCd = s.skillGap * (s.enraged ? 0.82 : 1);
+      s.boneShield = Math.min(3, (s.boneShield || 0) + (s.enraged ? 2 : 1));
+      const cnt = s.enraged ? 3 : 1;
+      const spd = SWING.acidSpeed * 0.95;
+      for (let i = 0; i < cnt; i++) {
+        const ea = aim + (i - (cnt - 1) / 2) * 0.34;
+        this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 12, kind: 'orb', deflected: false, life: 4.8, dead: false });
+      }
+      this.events.push({ type: 'summon', x: s.x, y: s.y, n: cnt });
+    } else if (s.bossId === 'matriarch') {
+      s.skillPhase = 'matriarchWindup';
+      s.skillTimer = 0.75;
+      s.aim = aim; s.vx = 0; s.vy = 0;
+      this.events.push({ type: 'spitWarn', x: s.x, y: s.y });
+    } else if (s.bossId === 'lord') {
+      s.skillCd = s.skillGap * (s.enraged ? 0.8 : 1);
+      this.blinkBoss(s, 265);
+      const nAim = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x);
+      const cnt = s.enraged ? 4 : 3;
+      const spd = SWING.acidSpeed * 1.25;
+      for (let i = 0; i < cnt; i++) {
+        const ea = nAim + (i - (cnt - 1) / 2) * 0.22;
+        this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 11, kind: 'crescent', deflected: false, life: 4.4, dead: false });
+      }
+      this.events.push({ type: 'spit', x: s.x, y: s.y });
+    }
+  }
+
   // 钱袋僵尸：不追支点，沿直线横穿场地。场上没有别的僵尸时加速离开，不让玩家干等
   moveGold(s, dt) {
     let k = 1;
@@ -4687,6 +5120,11 @@ class Swing {
           this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.shell, byChain: true });
           o.shell = 0;
         }
+        if (o.boneShield > 0) {
+          this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.boneShield, byChain: true });
+          o.boneShield = 0;
+        }
+        if (o.frontShield) o.frontShield = false;
         o.hp -= dmg;
         o.hitFlash = 0.14;
         if (o.hp <= 0) this.explode(o, Math.min(SWING.chainDepth, d0 + 1), false);
@@ -4781,6 +5219,11 @@ class Swing {
           this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.shell, byChain: true });
           o.shell = 0;
         }
+        if (o.boneShield > 0) {
+          this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.boneShield, byChain: true });
+          o.boneShield = 0;
+        }
+        if (o.frontShield) o.frontShield = false;
         o.hp -= dmg;
         o.hitFlash = 0.14;
         if (o.hp <= 0) this.explode(o, Math.min(SWING.chainDepth, (depth || 0) + 1), false);
@@ -5038,15 +5481,35 @@ class Swing {
         }
       }
     }
+    // 战神形态（4 阶）：每 10 秒释放一次金光战神震波
+    if (this.heroStage >= 4 && !this.demo) {
+      this.godPulseTimer -= dt;
+      if (this.godPulseTimer <= 0) {
+        this.godPulseTimer = SWING.godPulseGap;
+        this.events.push({ type: 'godPulse', x: this.pivot.x, y: this.pivot.y });
+        for (const o of this.shots) {
+          if (o.dead || o.fresh > 0 || o.kind === 'gold') continue;
+          const dx = o.x - this.pivot.x, dy = o.y - this.pivot.y;
+          const d = Math.hypot(dx, dy) || 1;
+          if (d < 220 + o.r) {
+            o.hp -= this.atk * 1.6; o.hitFlash = 0.12; this.stats.damage += this.atk * 1.6;
+            if (o.hp <= 0) this.explode(o, 1, false);
+            else if (!o.boss) this.applyKnock(o, dx / d, dy / d, 1400, false);
+          }
+        }
+      }
+    }
     // 钱袋僵尸：这一波放到一半时出现一颗（doubleGold 事件再加一颗）
     if (this.goldAt >= 0 && this.toSpawn <= this.goldAt) { this.goldAt = -1; this.spawnGold(); }
     if (this.extraGoldAt >= 0 && this.toSpawn <= this.extraGoldAt) { this.extraGoldAt = -1; this.spawnGold(); }
+    if (this.elitePending && this.toSpawn <= 2) { this.elitePending = false; this.spawnElite(); }
     for (const s of this.shots) {
       if (s.dead) continue;
       if (s.hitFlash > 0) s.hitFlash -= dt;
       if (s.hitCd > 0) s.hitCd -= dt;
       if (s.fresh > 0) s.fresh -= dt;
       if (s.knockCd > 0) s.knockCd -= dt;
+      if (s.hasteTimer > 0) s.hasteTimer -= dt;
       if (s.slowTimer > 0) { s.slowTimer -= dt; if (s.slowTimer <= 0) s.slowAmt = 0; }
       if (s.burnTimer > 0) {
         s.burnTimer -= dt;
@@ -5064,8 +5527,13 @@ class Swing {
         if (s.dead) continue;
       }
       const kind = s.kind || 'basic';
+      if (kind === 'healer') this.updateHealer(s, dt);
+      if (kind === 'ghost') this.updateGhost(s, dt);
+      if (s.boss && this.world && !this.demo) this.updateBossSkill(s, dt);
       if (kind === 'gold') this.moveGold(s, dt);
       else if (kind === 'spitter') this.moveSpitter(s, dt);
+      else if (kind === 'jumper') this.moveJumper(s, dt);
+      else if (s.boss && (s.skillPhase === 'chargeWindup' || s.skillPhase === 'bossCharge' || s.skillPhase === 'matriarchWindup')) { /* Boss 技能接管移动 */ }
       else if (s.phase === 'windup' || s.phase === 'dash') this.moveDash(s, dt);
       else this.moveHoming(s, dt, kind === 'dash');
       // 飞出场地太远就消散，绝不让任何僵尸永远留在场上
@@ -5146,8 +5614,8 @@ class Swing {
     // 僵尸冲到支点身边还没被打掉，就算被击中：扣一点生命
     for (const s of this.shots) {
       if (s.dead) continue;
-      // 钱袋僵尸不伤人；刚裂出来的小僵尸和刚被召唤出来的小僵尸有一小段保护期
-      if (s.kind === 'gold' || s.fresh > 0) continue;
+      // 钱袋僵尸不伤人；刚裂出来的小僵尸和刚被召唤出来的小僵尸有一小段保护期；半空的跳跳僵尸不撞脑子
+      if (s.kind === 'gold' || s.fresh > 0 || (s.phase === 'jumping' && s.jumpZ > 0.25)) continue;
       const dx = s.x - this.pivot.x, dy = s.y - this.pivot.y;
       const rr = s.r + SWING.guardRadius;
       if (dx * dx + dy * dy < rr * rr) {
@@ -5386,6 +5854,23 @@ class Swing {
       const rr = R + s.r;
       if (dx * dx + dy * dy > rr * rr) continue;
       const isWhip = this.whipTimer > 0 && c === this.core;
+      // 幽灵虚化：普通物理直击穿透，元素/暴走/爆炸可命中
+      if (s.phased && this.overdrive <= 0 && this.effect === 'none' && this.arcTargets <= 0 && this.frostRatio <= 0 && this.burnRate <= 0) {
+        if (!(s.hitCd > 0)) { s.hitCd = 0.25; this.events.push({ type: 'ghostMiss', x: s.x, y: s.y }); }
+        continue;
+      }
+      // 死灵尸王的冥骨护盾：像铁锅一样吸收直击（甩鞭多破 1 层）
+      if (s.boneShield > 0) {
+        if (s.hitCd > 0) continue;
+        s.hitCd = SWING.hitGap;
+        const n = Math.min(s.boneShield, 1 + (isWhip ? 1 : 0));
+        s.boneShield -= n;
+        s.hitFlash = 0.12;
+        if (isWhip) { this.whipTimer = 0; this.stats.whips++; this.events.push({ type: 'whip', x: s.x, y: s.y }); }
+        this.events.push({ type: 'crack', x: s.x, y: s.y, left: s.boneShield, n });
+        hitThisFrame++;
+        continue;
+      }
       // 速度越快伤害越高：最低 0.4 倍，最高 powerMax 倍
       const power = clamp(sp / SWING.launchRef, 0.4, SWING.powerMax);
       const crit = this.rng.next() < this.critChance;
@@ -5405,7 +5890,24 @@ class Swing {
         hitThisFrame++;
         continue;
       }
-      let dmg = this.atk * power * mul * (crit ? this.critMult : 1) * (isWhip ? SWING.whipMult : 1);
+      // 盾牌僵尸正面减伤（甩鞭可直接震碎盾牌，绕后/侧面打全额伤害）
+      let blocked = false;
+      if (s.frontShield) {
+        const hitAng = Math.atan2(qy - s.y, qx - s.x);
+        let diff = hitAng - (s.facing || 0);
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= 1.1) {
+          if (isWhip) {
+            s.frontShield = false;
+            this.events.push({ type: 'crack', x: s.x, y: s.y, left: 0, n: 1 });
+          } else {
+            blocked = true;
+            this.events.push({ type: 'shieldBlock', x: s.x, y: s.y });
+          }
+        }
+      }
+      let dmg = this.atk * power * mul * (crit ? this.critMult : 1) * (isWhip ? SWING.whipMult : 1) * (blocked ? 0.3 : 1);
       s.hp -= dmg;
       s.hitFlash = 0.12;
       this.stats.damage += dmg;
@@ -5417,7 +5919,7 @@ class Swing {
       this.events.push({ type: 'hit', x: s.x, y: s.y, dmg, crit, whip: isWhip });
       this.applyElementalHit(s, false);
       if (s.hp <= 0) this.explode(s, 0);
-      else this.applyKnock(s, vxDir, vyDir, sp, isWhip);
+      else this.applyKnock(s, vxDir, vyDir, sp * (blocked ? 0.4 : 1), isWhip);
       hitThisFrame++;
     }
     if (hitThisFrame) {
@@ -5441,8 +5943,10 @@ class Swing {
     if (this.combo > this.maxCombo) this.maxCombo = this.combo;
     if (this.combo > this.stats.maxCombo) this.stats.maxCombo = this.combo;
     // 小僵尸不给经验：否则寄生僵尸会变成刷经验的机器
-    this.xp += s.boss ? 12 : kind === 'gold' ? SWING.goldXp : kind === 'shard' ? 0 : 1;
-    while (this.xp >= xpNeed(this.level)) { this.xp -= xpNeed(this.level); this.level++; this.pending++; }
+    this.xp += s.boss ? 12 : s.elite ? 5 : kind === 'gold' ? SWING.goldXp : kind === 'shard' ? 0 : 1;
+    let leveled = false;
+    while (this.xp >= xpNeed(this.level)) { this.xp -= xpNeed(this.level); this.level++; this.pending++; leveled = true; }
+    if (leveled) this.checkHeroEvolution();
     // 经验一满就暂停对局，让玩家马上挑强化。时间不再流逝，僵尸也停在原地
     if (this.pending > 0) this.openLevelUp();
     // 暴走槽：连击越高攒得越快；暴走期间不再攒
@@ -5467,10 +5971,12 @@ class Swing {
         this.goldWave();
       }
     }
-    // 僵尸王掉落：刷新次数 +1，并掉落补给（血不满高概率回血，满血掉充能）
+    // 僵尸王掉落：刷新次数 +1，并掉落补给（血不满高概率回血，满血掉充能）；精英必掉补给
     if (s.boss) {
       this.rerolls++;
       this.spawnPickup(s.x, s.y, this.lives < this.maxLives && this.rng.chance(0.5) ? 'heal' : 'charge');
+    } else if (s.elite) {
+      this.spawnPickup(s.x, s.y);
     } else if (kind === 'gold') {
       if (this.rng.chance(0.25)) this.spawnPickup(s.x, s.y);
     } else if (kind === 'bomber') {
@@ -5501,6 +6007,12 @@ class Swing {
             o.shell = 0;
             continue;
           }
+          if (o.boneShield > 0) {
+            this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.boneShield, byChain: true });
+            o.boneShield = 0;
+            continue;
+          }
+          if (o.frontShield) o.frontShield = false;
           o.hp -= this.atk * (SWING.chainDamage + (burnPop ? 0.9 : 0));
           if (o.hp <= 0) this.explode(o, depth + 1, quiet);
         }
@@ -5514,7 +6026,7 @@ class Swing {
     }
     // 全垒打：每 25 连击一次
     if (!quiet && this.bossCount('boss_nova') > 0 && this.combo > 0 && this.combo % SWING.novaCombo === 0) this.nova(s.x, s.y);
-    const coins = s.boss ? 14 : kind === 'gold' ? SWING.goldCoins + Math.floor(this.wave / 2) : kind === 'shard' ? 1 : (1 + Math.floor(this.combo / 4));
+    const coins = s.boss ? 14 : s.elite ? 8 : kind === 'gold' ? SWING.goldCoins + Math.floor(this.wave / 2) : kind === 'shard' ? 1 : (1 + Math.floor(this.combo / 4));
     this.dropCoins(s.x, s.y, coins);
     this.events.push({ type: 'boom', x: s.x, y: s.y, hue: s.hue, boss: s.boss, combo: this.combo, radius: chainR, kind });
   }
@@ -5682,8 +6194,35 @@ exports.waveHpMult = waveHpMult;
 exports.Swing = Swing;
 };
 
-// ---- src/game/daily.js ----
+// ---- src/game/stages.js ----
 __modules[24] = function(exports) {
+// 关卡：每 5 波算一关，每关换一张场地背景。只影响画面，不影响数值。
+// 第 1~15 波正好三关；无尽模式从第 4 关起，四张背景轮着用。
+
+const STAGES = [
+  { key: 'bg_wasteland', name: '荒地' },
+  { key: 'bg_graveyard', name: '墓地' },
+  { key: 'bg_street', name: '废街' },
+  { key: 'bg_castle', name: '古堡' },
+];
+
+const WAVES_PER_STAGE = 5;
+
+// 第几关、这一关的背景、是不是这一关的第一波。wave 从 1 开始；不是数字时按第 1 波算。
+function stageOf(wave) {
+  const w = typeof wave === 'number' && isFinite(wave) && wave >= 1 ? Math.floor(wave) : 1;
+  const no = Math.floor((w - 1) / WAVES_PER_STAGE) + 1;
+  const stage = STAGES[(no - 1) % STAGES.length];
+  return { no, key: stage.key, name: stage.name, first: (w - 1) % WAVES_PER_STAGE === 0 };
+}
+
+exports.stageOf = stageOf;
+exports.STAGES = STAGES;
+exports.WAVES_PER_STAGE = WAVES_PER_STAGE;
+};
+
+// ---- src/game/daily.js ----
+__modules[25] = function(exports) {
 // 每日挑战的规则层：每天的种子、词条、挑战次数与奖励。只操作存档，不涉及绘制。
 // 同一天所有玩家拿到同一个种子与词条，所以大家面对的是同一局僵尸。
 
@@ -5898,7 +6437,7 @@ exports.DAILY_MODIFIERS = DAILY_MODIFIERS;
 };
 
 // ---- src/scenes/swingDraw.js ----
-__modules[25] = function(exports) {
+__modules[26] = function(exports) {
 // 《向僵尸抡锤》的对局画面：夜空里的荒地、铁链与链锤、涌来的僵尸、爆炸与金币雨。
 // 入口是 drawSwing(ctx, scene)，由场景每帧调用。
 
@@ -5907,7 +6446,7 @@ const { roundRect, outlinedText, progressBar, glassButton, woodPanel } = __requi
 const { drawIcon } = __require(20);
 const { SWING, BALL_EFFECT_INFO } = __require(7);
 const { xpNeed } = __require(23);
-const { stageOf } = __require(26);
+const { stageOf } = __require(24);
 const { pauseRect, playScale } = __require(27);
 
 function hue(h, s, l, a) {
@@ -6098,7 +6637,11 @@ function drawSwing(ctx, scene) {
   if (hasHud && world) drawOffscreenRadar(ctx, scene, hudTop, s);
 
   // 升级或首领选择期间不画顶部状态栏：它的波次、等级是亮黄色大字，会和弹层标题叠在一起
-  if (hasHud) drawSwingHud(ctx, scene);
+  if (hasHud) {
+    drawSwingHud(ctx, scene);
+    const liveBoss = (g.shots || []).find(sh => sh.boss && !sh.dead);
+    if (liveBoss) drawBossHudBar(ctx, scene, liveBoss);
+  }
 }
 
 // 场地：夜里荒地上的一块空地，黄铜边框。铺着关卡背景图时只压一层很淡的暗色，地面细节透出来
@@ -6237,14 +6780,222 @@ function drawGuard(ctx, scene) {
     ctx.lineWidth = 2.5 * s;
     ctx.beginPath(); ctx.arc(p.x, p.y, R + 7 * s, 0, Math.PI * 2); ctx.stroke();
   }
-  const brain = assetOf(scene, 'brain');
-  if (brain) {
-    const bw = 31 * s, bh = bw * brain.height / brain.width;
-    const k = 1 + Math.sin(t * 4) * 0.04;
-    ctx.drawImage(brain, p.x - bw * k / 2, p.y - bh * k / 2, bw * k, bh * k);
+  const stage = Math.max(0, Math.min(4, Math.floor(num(g.heroStage, 0))));
+  if (stage <= 0) {
+    // 觉醒脑核：保留原始贴图/矢量脑子，加一圈若隐若现的精神光晕预示进化
+    ctx.strokeStyle = 'rgba(255,159,188,' + (0.25 + Math.sin(t * 5) * 0.12).toFixed(2) + ')';
+    ctx.lineWidth = 1.6 * s;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 17 * s + Math.sin(t * 4) * 1.5 * s, 0, Math.PI * 2); ctx.stroke();
+    const brain = assetOf(scene, 'brain');
+    if (brain) {
+      const bw = 31 * s, bh = bw * brain.height / brain.width;
+      const k = 1 + Math.sin(t * 4) * 0.04;
+      ctx.drawImage(brain, p.x - bw * k / 2, p.y - bh * k / 2, bw * k, bh * k);
+    } else {
+      drawBrain(ctx, p.x, p.y, 12.5 * s, s);
+    }
   } else {
-    drawBrain(ctx, p.x, p.y, 12.5 * s, s);
+    drawHeroCharacter(ctx, scene, p, s, t, stage);
   }
+  ctx.restore();
+}
+
+// 进化后的人物角色（1 萌芽实验体 / 2 废土猎手 / 3 重装狂战士 / 4 链锤战神）
+function drawHeroCharacter(ctx, scene, p, s, t, stage) {
+  const g = scene.game;
+  const vx = num(p.vx, 0), vy = num(p.vy, 0);
+  const spd = Math.hypot(vx, vy);
+  const moving = spd > 25;
+  const step = moving ? Math.sin(t * 14) : 0;
+  const bob = moving ? Math.abs(Math.sin(t * 14)) * 2.5 * s : Math.sin(t * 3.5) * 1.1 * s;
+  const faceX = vx > 20 ? 1 : vx < -20 ? -1 : (g.core ? (g.core.x >= p.x ? 1 : -1) : 1);
+  const aimAng = g.core ? Math.atan2(g.core.y - p.y, g.core.x - p.x) : 0;
+
+  ctx.save();
+  ctx.translate(p.x, p.y);
+
+  // 4 阶战神：脚下旋转符文阵与四翼金光
+  if (stage >= 4) {
+    ctx.save();
+    ctx.rotate(t * 0.9);
+    ctx.strokeStyle = 'rgba(255,226,122,0.58)';
+    ctx.lineWidth = 1.6 * s;
+    ctx.beginPath(); ctx.arc(0, 0, 26 * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([4 * s, 6 * s]);
+    ctx.beginPath(); ctx.arc(0, 0, 21 * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 地面阴影
+  ctx.fillStyle = 'rgba(0,0,0,0.36)';
+  ctx.beginPath(); ctx.ellipse(0, 16 * s, (12 + stage) * s, 4.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+
+  // 披风/围巾（2 阶起随移动反方向飘动）
+  if (stage >= 2) {
+    const capeAng = moving ? Math.atan2(-vy, -vx) : (faceX > 0 ? Math.PI : 0);
+    const capeCol = stage >= 4 ? '#fff3d1' : stage === 3 ? '#c8342e' : '#3296d8';
+    const capeLen = (18 + stage * 2.5) * s;
+    const flap = Math.sin(t * 10) * 3.5 * s;
+    ctx.save();
+    ctx.rotate(capeAng);
+    ctx.fillStyle = capeCol;
+    ctx.strokeStyle = '#12162e';
+    ctx.lineWidth = 1.5 * s;
+    ctx.beginPath();
+    ctx.moveTo(0, -6 * s);
+    ctx.quadraticCurveTo(capeLen * 0.55, -10 * s + flap, capeLen, -5 * s + flap);
+    ctx.lineTo(capeLen - 3 * s, flap * 0.5);
+    ctx.lineTo(capeLen, 6 * s + flap);
+    ctx.quadraticCurveTo(capeLen * 0.55, 10 * s + flap, 0, 6 * s);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.translate(0, -bob);
+
+  // 4 阶战神：四片光翼
+  if (stage >= 4) {
+    const wingFlap = Math.sin(t * 6) * 0.12;
+    ctx.save();
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.scale(side, 1);
+      ctx.rotate(wingFlap);
+      ctx.fillStyle = 'rgba(255,226,122,0.85)';
+      ctx.strokeStyle = '#c88b1e';
+      ctx.lineWidth = 1.1 * s;
+      // 上翼
+      ctx.beginPath();
+      ctx.moveTo(6 * s, -4 * s);
+      ctx.quadraticCurveTo(22 * s, -22 * s, 28 * s, -12 * s);
+      ctx.quadraticCurveTo(20 * s, -4 * s, 9 * s, 1 * s);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      // 下翼
+      ctx.beginPath();
+      ctx.moveTo(6 * s, 1 * s);
+      ctx.quadraticCurveTo(19 * s, -2 * s, 23 * s, 7 * s);
+      ctx.quadraticCurveTo(16 * s, 8 * s, 7 * s, 5 * s);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // 双脚（走动时交替迈步）
+  const bootCol = stage >= 4 ? '#f3cf6d' : stage === 3 ? '#5a392c' : stage === 2 ? '#233252' : '#2f4b44';
+  ctx.fillStyle = bootCol;
+  ctx.strokeStyle = '#0e1120';
+  ctx.lineWidth = 1.4 * s;
+  for (const side of [-1, 1]) {
+    const oy = side * step * 3.8 * s;
+    roundRect(ctx, side * 5.2 * s - 3.6 * s, 9 * s + oy, 7.2 * s, 6.2 * s, 2.5 * s);
+    ctx.fill(); ctx.stroke();
+  }
+
+  // 躯干与护甲
+  const torsoCol = stage >= 4 ? '#f8edd2' : stage === 3 ? '#c8682c' : stage === 2 ? '#2a5a96' : '#4fa880';
+  const trimCol = stage >= 4 ? '#ffbd3a' : stage === 3 ? '#6c727e' : stage === 2 ? '#68d4ff' : '#a8f0c8';
+  const tw = (15 + stage * 1.4) * s, th = 14 * s;
+  roundRect(ctx, -tw / 2, -2 * s, tw, th, 4.5 * s);
+  ctx.fillStyle = torsoCol; ctx.fill();
+  ctx.strokeStyle = '#0e1120'; ctx.lineWidth = 1.8 * s; ctx.stroke();
+  // 胸口脑核宝石徽记
+  ctx.fillStyle = trimCol;
+  ctx.beginPath(); ctx.arc(0, 4.5 * s, 3.2 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = stage >= 4 ? '#ffffff' : '#ff9fbc';
+  ctx.beginPath(); ctx.arc(0, 4.5 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
+
+  // 3 阶以上重型肩甲
+  if (stage >= 3) {
+    ctx.fillStyle = stage >= 4 ? '#ffe27a' : '#858d99';
+    ctx.strokeStyle = '#101220'; ctx.lineWidth = 1.5 * s;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(side * (tw / 2 + 1.2 * s), 1 * s, 5.2 * s, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    }
+  }
+
+  // 朝向链锤挥出的手臂
+  ctx.save();
+  ctx.rotate(aimAng);
+  ctx.strokeStyle = '#0e1120'; ctx.lineWidth = 6 * s; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(4 * s, 0); ctx.lineTo(13 * s, 0); ctx.stroke();
+  ctx.strokeStyle = trimCol; ctx.lineWidth = 3.2 * s;
+  ctx.beginPath(); ctx.moveTo(4 * s, 0); ctx.lineTo(13 * s, 0); ctx.stroke();
+  ctx.restore();
+
+  // 头部（Q版比例，保留脑核粉晶元素）
+  const hr = (9.6 + stage * 0.4) * s;
+  const hy = -9.5 * s;
+  // 脑核光环（4 阶头顶）
+  if (stage >= 4) {
+    ctx.strokeStyle = '#ffe27a';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath(); ctx.ellipse(0, hy - hr - 5 * s, 9 * s, 2.8 * s, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.fillStyle = stage === 1 ? '#ffe3ec' : '#ffd8be';
+  ctx.strokeStyle = '#101220'; ctx.lineWidth = 1.8 * s;
+  ctx.beginPath(); ctx.arc(0, hy, hr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  if (stage === 1) {
+    // 萌芽实验体：粉嫩脑核帽 + 小绿芽
+    ctx.fillStyle = '#ff9fbc';
+    ctx.beginPath(); ctx.arc(0, hy - 1.5 * s, hr * 0.92, Math.PI, 0); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#58d68d'; ctx.lineWidth = 2 * s; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0, hy - hr); ctx.quadraticCurveTo(3 * s, hy - hr - 6 * s, 6 * s, hy - hr - 5 * s); ctx.stroke();
+    ctx.fillStyle = '#78e6b4';
+    ctx.beginPath(); ctx.ellipse(6.5 * s, hy - hr - 5 * s, 3.5 * s, 1.8 * s, -0.4, 0, Math.PI * 2); ctx.fill();
+  } else if (stage === 2) {
+    // 废土猎手：头带 + 护目镜
+    ctx.fillStyle = '#26345c';
+    ctx.beginPath(); ctx.arc(0, hy - 1 * s, hr * 1.02, Math.PI * 1.05, Math.PI * 1.95); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#68d4ff';
+    roundRect(ctx, -hr * 0.72, hy - 3.6 * s, hr * 1.44, 5.2 * s, 2.4 * s); ctx.fill();
+    ctx.strokeStyle = '#0e1120'; ctx.lineWidth = 1.2 * s; ctx.stroke();
+  } else if (stage === 3) {
+    // 重装狂战士：双角铁盔 + 炽热眼缝
+    ctx.fillStyle = '#5f6775';
+    ctx.beginPath(); ctx.arc(0, hy - 1.2 * s, hr * 1.08, Math.PI * 0.98, Math.PI * 2.02); ctx.fill(); ctx.stroke();
+    // 双角
+    ctx.fillStyle = '#ffe5c4';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(side * (hr * 0.72), hy - hr * 0.55);
+      ctx.lineTo(side * (hr * 1.32), hy - hr * 1.35);
+      ctx.lineTo(side * (hr * 0.42), hy - hr * 0.92);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = '#ff9e4a';
+    roundRect(ctx, -hr * 0.62, hy - 2.6 * s, hr * 1.24, 4.2 * s, 1.5 * s); ctx.fill();
+  } else {
+    // 链锤战神：金冠 + 圣光双眼
+    ctx.fillStyle = '#ffe27a';
+    ctx.strokeStyle = '#996010'; ctx.lineWidth = 1.3 * s;
+    ctx.beginPath();
+    ctx.moveTo(-hr * 0.78, hy - hr * 0.55);
+    ctx.lineTo(-hr * 0.88, hy - hr * 1.35);
+    ctx.lineTo(-hr * 0.35, hy - hr * 0.95);
+    ctx.lineTo(0, hy - hr * 1.52);
+    ctx.lineTo(hr * 0.35, hy - hr * 0.95);
+    ctx.lineTo(hr * 0.88, hy - hr * 1.35);
+    ctx.lineTo(hr * 0.78, hy - hr * 0.55);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ff6b7d';
+    ctx.beginPath(); ctx.arc(0, hy - hr * 0.9, 2.2 * s, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // 眼睛（1 阶和 4 阶露出双眼）
+  if (stage === 1 || stage === 4) {
+    ctx.fillStyle = stage === 4 ? '#fff6c2' : '#1b1d32';
+    ctx.beginPath(); ctx.arc(faceX * 1.5 * s - 3 * s, hy + 1 * s, 1.9 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(faceX * 1.5 * s + 3 * s, hy + 1 * s, 1.9 * s, 0, Math.PI * 2); ctx.fill();
+  }
+
   ctx.restore();
 }
 
@@ -6305,6 +7056,10 @@ const Z_SPLIT = { skin: '#c79cec', dark: '#24113a', cloth: '#4c2b68', headK: 0.7
 const Z_DASH = { skin: '#f2895b', dark: '#381206', cloth: '#6c2b1c', headK: 0.56, headX: 0.28, lean: 0.24, band: true, angry: true };
 const Z_BOMBER = { skin: '#e8c45e', dark: '#382006', cloth: '#8b2f1c', headK: 0.62, headX: 0.1, angry: true, bomber: true };
 const Z_SPITTER = { skin: '#91d85a', dark: '#142c0c', cloth: '#2c5a28', headK: 0.58, headX: 0.2, spitter: true };
+const Z_SHIELDER = { skin: '#8db4c8', dark: '#102230', cloth: '#2f4b66', headK: 0.56, headX: 0.16, angry: true };
+const Z_HEALER = { skin: '#a8e6b8', dark: '#10301c', cloth: '#1f6448', headK: 0.58, headX: 0.16 };
+const Z_JUMPER = { skin: '#f2b068', dark: '#381e06', cloth: '#7c441e', headK: 0.56, headX: 0.24, lean: 0.28, angry: true };
+const Z_GHOST = { skin: '#b8f2ff', dark: '#1c4c66', cloth: '#2c7ea0', headK: 0.62, headX: 0.1, simple: true };
 const Z_BOSS = { skin: '#93b07e', dark: '#151f10', cloth: '#3b2a52', headK: 0.52, headX: 0.2, bodyK: 1.5, cape: true, crown: true, angry: true };
 
 // 贴图：每种僵尸用哪一张图，以及整张图的高度是碰撞半径的多少倍
@@ -6376,6 +7131,68 @@ function drawShot(ctx, scene, sh) {
     ctx.beginPath(); ctx.arc(sh.x, sh.y, r * (1.3 + 0.65 * pulse), 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
   }
+  // 跳跳僵尸蓄力起跳：落点瞄准圈与跳跃弧线提示
+  if (kind === 'jumper' && sh.phase === 'jumpWindup' && sh.jumpTx != null) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,180,90,0.68)';
+    ctx.lineWidth = 2 * s;
+    ctx.setLineDash([6 * s, 6 * s]);
+    ctx.beginPath(); ctx.moveTo(sh.x, sh.y); ctx.lineTo(sh.jumpTx, sh.jumpTy); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(255,120,60,0.2)';
+    ctx.beginPath(); ctx.arc(sh.jumpTx, sh.jumpTy, r * 1.1, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+  // 瘟疫巫医：脚下扩散的翠绿治疗光环
+  if (kind === 'healer') {
+    const hr = (SWING.healerRadius || 150) * (0.28 + ((t * 0.65 + num(sh.id, 0) * 0.2) % 0.72));
+    const ha = Math.max(0, 1 - hr / (SWING.healerRadius || 150)) * 0.35;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(110,255,154,' + ha.toFixed(2) + ')';
+    ctx.lineWidth = 2 * s;
+    ctx.beginPath(); ctx.arc(sh.x, sh.y, hr, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  // 暴君 Boss 冲锋蓄力：红色冲锋走廊警示
+  if (sh.boss && sh.bossId === 'tyrant' && sh.skillPhase === 'chargeWindup') {
+    const aim = num(sh.aim, ang);
+    ctx.save();
+    ctx.translate(sh.x, sh.y);
+    ctx.rotate(aim);
+    ctx.fillStyle = 'rgba(255,80,50,0.20)';
+    ctx.strokeStyle = 'rgba(255,120,80,' + (0.6 + Math.sin(t * 28) * 0.3).toFixed(2) + ')';
+    ctx.lineWidth = 2.4 * s;
+    ctx.fillRect(0, -r * 0.85, 340 * s, r * 1.7);
+    ctx.strokeRect(0, -r * 0.85, 340 * s, r * 1.7);
+    ctx.restore();
+  }
+  // 毒液母体蓄力：扇形毒液预警线
+  if (sh.boss && sh.bossId === 'matriarch' && sh.skillPhase === 'matriarchWindup') {
+    const aim = num(sh.aim, ang);
+    const cnt = sh.enraged ? 5 : 3;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(141,255,94,0.62)';
+    ctx.lineWidth = 2 * s;
+    ctx.setLineDash([7 * s, 7 * s]);
+    for (let i = 0; i < cnt; i++) {
+      const ea = aim + (i - (cnt - 1) / 2) * 0.24;
+      ctx.beginPath(); ctx.moveTo(sh.x, sh.y); ctx.lineTo(sh.x + Math.cos(ea) * 300 * s, sh.y + Math.sin(ea) * 300 * s); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+  // 精英小头目脚下旋转紫金光环
+  if (sh.elite && !sh.boss) {
+    ctx.save();
+    ctx.translate(sh.x, sh.y);
+    ctx.rotate(t * 1.8);
+    ctx.strokeStyle = 'rgba(255,212,110,0.85)';
+    ctx.lineWidth = 2.4 * s;
+    ctx.setLineDash([8 * s, 6 * s]);
+    ctx.beginPath(); ctx.arc(0, 0, r * 1.38, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
 
   // 尾迹的渐变只建一次，之后每帧靠平移、旋转来画。
   // 无尽模式后期同屏几十只僵尸，每帧每只都新建渐变会明显拖慢低端机
@@ -6402,15 +7219,63 @@ function drawShot(ctx, scene, sh) {
   }
 
   // 本体：僵尸。身体和手朝前进方向，头探在最前面
-  const st = sh.boss ? Z_BOSS : kind === 'split' ? Z_SPLIT : kind === 'dash' ? Z_DASH : kind === 'bomber' ? Z_BOMBER : kind === 'spitter' ? Z_SPITTER : kind === 'shard' ? Z_SHARD : sh.minion ? Z_MINION : Z_BASIC;
+  const st = sh.boss ? Z_BOSS
+    : kind === 'split' ? Z_SPLIT
+    : kind === 'dash' ? Z_DASH
+    : kind === 'bomber' ? Z_BOMBER
+    : kind === 'spitter' ? Z_SPITTER
+    : kind === 'shielder' ? Z_SHIELDER
+    : kind === 'healer' ? Z_HEALER
+    : kind === 'jumper' ? Z_JUMPER
+    : kind === 'ghost' ? Z_GHOST
+    : kind === 'shard' ? Z_SHARD
+    : sh.minion ? Z_MINION
+    : Z_BASIC;
   const key = zombieKey(sh, kind);
-  // 炸弹与酸液僵尸用专属程序化造型，一眼能和普通僵尸区分开
-  const img = (kind === 'bomber' || kind === 'spitter') ? null : assetOf(scene, key);
+  // 新特殊僵尸均用专属程序化造型，一眼能和普通僵尸区分开
+  const custom = kind === 'bomber' || kind === 'spitter' || kind === 'shielder' || kind === 'healer' || kind === 'jumper' || kind === 'ghost';
+  const img = custom ? null : assetOf(scene, key);
+  const jumpZ = kind === 'jumper' ? Math.max(0, num(sh.jumpZ, 0)) : 0;
   ctx.save();
   ctx.translate(sh.x, sh.y);
+  // 跳跳僵尸滞空时地面留影，本体抬升并放大
+  if (jumpZ > 0.01) {
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    ctx.beginPath(); ctx.ellipse(0, r * 0.65, r * (0.95 - jumpZ * 0.25), r * 0.28, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.translate(0, -jumpZ * 38 * s);
+    ctx.scale(1 + jumpZ * 0.28, 1 + jumpZ * 0.28);
+  }
+  // 幽灵僵尸半透明虚化效果
+  if (kind === 'ghost') {
+    ctx.globalAlpha = sh.phased ? (0.24 + Math.sin(t * 20) * 0.06) : 0.80;
+  }
+  // Boss 二阶段狂暴火焰光环
+  if (sh.boss && sh.enraged) {
+    const auraCol = sh.bossId === 'lord' ? 'rgba(255,60,90,0.58)' : 'rgba(255,140,40,0.5)';
+    ctx.strokeStyle = auraCol;
+    ctx.lineWidth = (3 + Math.sin(t * 18) * 1.4) * s;
+    ctx.beginPath(); ctx.arc(0, 0, r * (1.28 + Math.sin(t * 14) * 0.08), 0, Math.PI * 2); ctx.stroke();
+  }
   if (img) {
     const hit = num(sh.hitFlash, 0) > 0 ? assetOf(scene, key + '_hit') : null;
     drawZombieSprite(ctx, scene, sh, hit || img, r, ang, r * SPRITE_H[key], !!hit);
+  } else if (kind === 'ghost') {
+    // 幽灵专属造型：灵体尾摆 + 冰青发光双眼
+    const wob = Math.sin(t * 9 + num(sh.id, 0)) * r * 0.14;
+    ctx.fillStyle = sh.hitFlash > 0 ? '#ffffff' : (sh.phased ? '#a8f8ff' : '#58d4f0');
+    ctx.strokeStyle = '#14445c'; ctx.lineWidth = Math.max(1.4, r * 0.09);
+    ctx.beginPath();
+    ctx.arc(0, -r * 0.14, r * 0.82, Math.PI, 0);
+    ctx.lineTo(r * 0.82, r * 0.78);
+    ctx.lineTo(r * 0.36 + wob, r * 0.45);
+    ctx.lineTo(0, r * 0.86);
+    ctx.lineTo(-r * 0.36 + wob, r * 0.45);
+    ctx.lineTo(-r * 0.82, r * 0.78);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = sh.phased ? '#ffffff' : '#082032';
+    ctx.beginPath(); ctx.arc(-r * 0.28, -r * 0.16, r * 0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(r * 0.28, -r * 0.16, r * 0.18, 0, Math.PI * 2); ctx.fill();
   } else {
     drawZombie(ctx, scene, sh, s, r, st, ang);
     if (kind === 'bomber') {
@@ -6423,6 +7288,63 @@ function drawShot(ctx, scene, sh) {
       ctx.fillStyle = '#b4ff6e';
       ctx.beginPath(); ctx.arc(-r * 0.26, r * 0.2, r * 0.16, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(r * 0.26, r * 0.2, r * 0.16, 0, Math.PI * 2); ctx.fill();
+    } else if (kind === 'healer') {
+      // 骨质面具纹路与翠绿法杖
+      ctx.strokeStyle = '#6eff9a'; ctx.lineWidth = Math.max(2, r * 0.14);
+      ctx.beginPath(); ctx.moveTo(r * 0.78, r * 0.55); ctx.lineTo(r * 0.78, -r * 0.95); ctx.stroke();
+      ctx.fillStyle = '#b4ffd0';
+      ctx.beginPath(); ctx.arc(r * 0.78, -r * 0.95, r * 0.24, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // 盾牌僵尸：前方厚重防暴盾弧（仅在 sh.frontShield 为真时画出）
+  if (kind === 'shielder' && sh.frontShield) {
+    const face = num(sh.facing, ang);
+    ctx.save();
+    ctx.rotate(face);
+    ctx.strokeStyle = '#182438'; ctx.lineWidth = Math.max(7, r * 0.42); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(0, 0, r * 1.12, -1.0, 1.0); ctx.stroke();
+    ctx.strokeStyle = '#68d4ff'; ctx.lineWidth = Math.max(3.6, r * 0.22);
+    ctx.beginPath(); ctx.arc(0, 0, r * 1.12, -0.96, 0.96); ctx.stroke();
+    ctx.strokeStyle = '#ffe27a'; ctx.lineWidth = Math.max(1.8, r * 0.1);
+    ctx.beginPath(); ctx.arc(0, 0, r * 1.18, -0.45, 0.45); ctx.stroke();
+    ctx.restore();
+  }
+
+  // 四大主题 Boss 专属视觉叠加（保留贴图的同时一眼辨认）
+  if (sh.boss && sh.bossId) {
+    if (sh.bossId === 'tyrant') {
+      ctx.fillStyle = '#5c4b44'; ctx.strokeStyle = '#1a100c'; ctx.lineWidth = 2 * s;
+      for (const side of [-1, 1]) {
+        ctx.beginPath(); ctx.arc(side * r * 0.92, -r * 0.15, r * 0.36, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+    } else if (sh.bossId === 'lich') {
+      // 环绕冥骨护盾骷髅球
+      const bones = Math.max(0, Math.floor(num(sh.boneShield, 0)));
+      for (let i = 0; i < bones; i++) {
+        const a = t * 2.4 + i * (Math.PI * 2 / Math.max(1, bones));
+        const bx = Math.cos(a) * r * 1.38, by = Math.sin(a) * r * 1.18;
+        ctx.fillStyle = '#e8d8ff'; ctx.strokeStyle = '#4c1f88'; ctx.lineWidth = 2 * s;
+        ctx.beginPath(); ctx.arc(bx, by, 7.5 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#6eff9a';
+        ctx.beginPath(); ctx.arc(bx - 2 * s, by - 1 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(bx + 2 * s, by - 1 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (sh.bossId === 'matriarch') {
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = '#8dff5e'; ctx.strokeStyle = '#1f5212'; ctx.lineWidth = 2 * s;
+        ctx.beginPath(); ctx.arc(side * r * 0.85, r * 0.15, r * (0.28 + Math.sin(t * 7 + side) * 0.04), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+    } else if (sh.bossId === 'lord') {
+      ctx.fillStyle = 'rgba(200,28,58,0.82)'; ctx.strokeStyle = '#24050c'; ctx.lineWidth = 2 * s;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(side * r * 0.45, -r * 0.1);
+        ctx.lineTo(side * r * 1.48, -r * 0.92);
+        ctx.lineTo(side * r * 1.18, r * 0.18);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
     }
   }
   // 冰霜减速 / 烈焰灼烧状态圈
@@ -6440,15 +7362,18 @@ function drawShot(ctx, scene, sh) {
   }
   ctx.restore();
   // 头顶的位置：血条和铁锅层数的小盾牌都画在它上面
-  const top = img ? sh.y - r * SPRITE_H[key] / 2 : sh.y - r;
-  // 受伤普通/特殊僵尸：头顶小血条
-  if (!sh.boss && num(sh.maxHp, 0) > 0 && num(sh.hp, 0) < sh.maxHp * 0.99 && num(sh.hp, 0) > 0) {
-    const bw = r * 1.5;
+  const top = (img ? sh.y - r * SPRITE_H[key] / 2 : sh.y - r) - jumpZ * 38 * s;
+  // 受伤普通/特殊僵尸 & 精英小头目：头顶血条与精英星标
+  if (!sh.boss && num(sh.maxHp, 0) > 0 && (sh.elite || (num(sh.hp, 0) < sh.maxHp * 0.99 && num(sh.hp, 0) > 0))) {
+    const bw = r * (sh.elite ? 1.9 : 1.5);
     const ratio = Math.max(0, Math.min(1, num(sh.hp, 0) / sh.maxHp));
     ctx.fillStyle = 'rgba(10,8,20,0.72)';
-    roundRect(ctx, sh.x - bw / 2, top - 9 * s, bw, 3.6 * s, 2 * s); ctx.fill();
-    ctx.fillStyle = kind === 'bomber' ? '#ffb03a' : kind === 'spitter' ? '#8dff5e' : '#ff6b5e';
-    roundRect(ctx, sh.x - bw / 2, top - 9 * s, Math.max(1.5, bw * ratio), 3.6 * s, 2 * s); ctx.fill();
+    roundRect(ctx, sh.x - bw / 2, top - 9 * s, bw, (sh.elite ? 4.8 : 3.6) * s, 2 * s); ctx.fill();
+    ctx.fillStyle = sh.elite ? '#ffe27a' : kind === 'bomber' ? '#ffb03a' : kind === 'spitter' ? '#8dff5e' : kind === 'shielder' ? '#68d4ff' : kind === 'healer' ? '#6eff9a' : kind === 'ghost' ? '#7ce8ff' : '#ff6b5e';
+    roundRect(ctx, sh.x - bw / 2, top - 9 * s, Math.max(1.5, bw * ratio), (sh.elite ? 4.8 : 3.6) * s, 2 * s); ctx.fill();
+    if (sh.elite && sh.eliteName) {
+      outlinedText(ctx, '★' + sh.eliteName, sh.x, top - 19 * s, 11 * s, '#ffe27a', { line: 2.5 * s });
+    }
   }
 
   if (sh.boss) {
@@ -7193,6 +8118,56 @@ function drawSwingHud(ctx, scene) {
   }
 }
 
+// Boss 顶部大血条（位于 HUD 下沿，含名字、狂暴徽章、半血刻度与冥骨护盾豆）
+function drawBossHudBar(ctx, scene, boss) {
+  const app = scene.app;
+  const s = playScale(app);
+  const hud = screenRect(scene);
+  const bw = Math.min(app.w - 40 * s, 286 * s);
+  const bx = (app.w - bw) / 2;
+  const by = hud.top + 8 * s;
+  const bh = 32 * s;
+  const maxHp = num(boss.maxHp, 0) > 0 ? boss.maxHp : Math.max(1, num(boss.hp, 1));
+  const ratio = Math.max(0, Math.min(1, num(boss.hp, 0) / maxHp));
+  const col = boss.bossColor || '#ff5a4e';
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,12,32,0.88)';
+  roundRect(ctx, bx, by, bw, bh, 9 * s); ctx.fill();
+  ctx.strokeStyle = boss.enraged ? '#ff4d6d' : col;
+  ctx.lineWidth = 1.6;
+  roundRect(ctx, bx, by, bw, bh, 9 * s); ctx.stroke();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#fff5e0';
+  ctx.font = font(11.5 * s, 900);
+  const title = (boss.bossName || '僵尸王') + (boss.enraged ? ' · 狂暴' : '');
+  ctx.fillText(title, bx + 10 * s, by + 11 * s);
+  // 冥骨护盾点数
+  const bones = Math.max(0, Math.floor(num(boss.boneShield, 0)));
+  if (bones > 0) {
+    for (let i = 0; i < bones; i++) {
+      ctx.fillStyle = '#d4a6ff';
+      ctx.beginPath(); ctx.arc(bx + bw - 14 * s - i * 11 * s, by + 11 * s, 3.8 * s, 0, Math.PI * 2); ctx.fill();
+    }
+  } else {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = C.creamDim;
+    ctx.font = font(10 * s, 700);
+    ctx.fillText(Math.ceil(Math.max(0, num(boss.hp, 0))) + '/' + Math.ceil(maxHp), bx + bw - 10 * s, by + 11 * s);
+  }
+  const barX = bx + 10 * s, barY = by + 20 * s, barW = bw - 20 * s, barH = 7 * s;
+  ctx.fillStyle = 'rgba(4,5,16,0.9)';
+  roundRect(ctx, barX, barY, barW, barH, 3.5 * s); ctx.fill();
+  if (ratio > 0.005) {
+    ctx.fillStyle = boss.enraged ? '#ff4d6d' : col;
+    roundRect(ctx, barX, barY, Math.max(5 * s, barW * ratio), barH, 3.5 * s); ctx.fill();
+  }
+  // 50% 狂暴刻度线
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.fillRect(barX + barW * 0.5 - 0.8, barY - 1, 1.6, barH + 2);
+  ctx.restore();
+}
+
 // 连击数字：甩出一片的时候跳出来，越大越亮，附带段位徽章
 function drawCombo(ctx, scene) {
   const app = scene.app;
@@ -7203,9 +8178,10 @@ function drawCombo(ctx, scene) {
   const pop = Math.min(1, (1 - left) * 6 + 0.25);
   const size = (30 + Math.min(22, g.combo * 1.4)) * s * (0.7 + pop * 0.3);
   const rank = g.combo >= 55 ? ['SS 毁灭', '#ff6b5e'] : g.combo >= 35 ? ['S 战神', '#ffe27a'] : g.combo >= 22 ? ['A 无双', '#c47bff'] : g.combo >= 12 ? ['B 狂抡', '#68d4ff'] : g.combo >= 5 ? ['C 好手', '#a8f0a4'] : null;
+  const hasBoss = (g.shots || []).some(sh => sh.boss && !sh.dead);
   ctx.save();
   ctx.globalAlpha = Math.min(1, left * 3);
-  ctx.translate(app.w / 2, screenRect(scene).top + 56 * s);
+  ctx.translate(app.w / 2, screenRect(scene).top + (hasBoss ? 90 : 56) * s);
   ctx.rotate(-0.06);
   outlinedText(ctx, g.combo + ' 连击', 0, 0, size, g.combo >= 10 ? '#ffb03a' : C.cream, { line: size * 0.16 });
   if (rank) outlinedText(ctx, rank[0], 0, size * 0.78, 13 * s, rank[1], { line: 3 * s });
@@ -7267,20 +8243,48 @@ function drawPickup(ctx, scene, p, s) {
 
 function drawAcidShot(ctx, e, s, t) {
   const r = num(e.r, 10);
-  const col = e.deflected ? '#ffe27a' : '#8dff5e';
-  const rim = e.deflected ? '#ff8a2a' : '#246c18';
+  const kind = e.kind || 'acid';
+  const defCol = kind === 'orb' ? '#c47bff' : kind === 'crescent' ? '#ff4d6d' : kind === 'rock' ? '#ff9644' : '#8dff5e';
+  const defRim = kind === 'orb' ? '#4a1b88' : kind === 'crescent' ? '#66081d' : kind === 'rock' ? '#5e2408' : '#246c18';
+  const col = e.deflected ? '#ffe27a' : defCol;
+  const rim = e.deflected ? '#ff8a2a' : defRim;
   ctx.save();
   // 拖尾
-  ctx.strokeStyle = e.deflected ? 'rgba(255,226,122,0.7)' : 'rgba(141,255,94,0.45)';
+  ctx.strokeStyle = e.deflected ? 'rgba(255,226,122,0.72)' : (col + '77');
   ctx.lineWidth = r * (e.deflected ? 1.5 : 1.0);
   ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(e.px == null ? e.x : e.px, e.py == null ? e.y : e.py); ctx.lineTo(e.x, e.y); ctx.stroke();
-  ctx.fillStyle = col;
-  ctx.strokeStyle = rim;
-  ctx.lineWidth = 2 * s;
-  ctx.beginPath(); ctx.arc(e.x, e.y, r * (1 + Math.sin(t * 18) * 0.1), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  ctx.beginPath(); ctx.arc(e.x - r * 0.3, e.y - r * 0.3, r * 0.25, 0, Math.PI * 2); ctx.fill();
+  if (kind === 'crescent') {
+    const ang = Math.atan2(num(e.vy, 0), num(e.vx, 1));
+    ctx.translate(e.x, e.y);
+    ctx.rotate(ang);
+    ctx.fillStyle = col;
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 2 * s;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.15, -1.15, 1.15);
+    ctx.quadraticCurveTo(r * 0.2, 0, r * 1.15 * Math.cos(-1.15), r * 1.15 * Math.sin(-1.15));
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (kind === 'rock') {
+    ctx.translate(e.x, e.y);
+    ctx.rotate(t * 7);
+    ctx.fillStyle = col; ctx.strokeStyle = rim; ctx.lineWidth = 2 * s;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3;
+      const rr = r * (i % 2 ? 0.85 : 1.18);
+      if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else {
+    ctx.fillStyle = col;
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 2 * s;
+    ctx.beginPath(); ctx.arc(e.x, e.y, r * (1 + Math.sin(t * 18) * 0.1), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath(); ctx.arc(e.x - r * 0.3, e.y - r * 0.3, r * 0.25, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -7329,6 +8333,7 @@ function drawOffscreenRadar(ctx, scene, hudTop, s) {
   for (const sh of g.shots) {
     if (sh.dead) continue;
     if (sh.boss) targets.push({ x: sh.x, y: sh.y, col: '#ff5a4e', sz: 9 * s });
+    else if (sh.elite) targets.push({ x: sh.x, y: sh.y, col: '#c47bff', sz: 8 * s });
     else if (sh.kind === 'gold') targets.push({ x: sh.x, y: sh.y, col: '#ffe27a', sz: 7.5 * s });
   }
   for (const p of (g.pickups || [])) {
@@ -7563,33 +8568,6 @@ exports.drawPlayToast = drawPlayToast;
 exports.STICK_LOOK = STICK_LOOK;
 };
 
-// ---- src/game/stages.js ----
-__modules[26] = function(exports) {
-// 关卡：每 5 波算一关，每关换一张场地背景。只影响画面，不影响数值。
-// 第 1~15 波正好三关；无尽模式从第 4 关起，四张背景轮着用。
-
-const STAGES = [
-  { key: 'bg_wasteland', name: '荒地' },
-  { key: 'bg_graveyard', name: '墓地' },
-  { key: 'bg_street', name: '废街' },
-  { key: 'bg_castle', name: '古堡' },
-];
-
-const WAVES_PER_STAGE = 5;
-
-// 第几关、这一关的背景、是不是这一关的第一波。wave 从 1 开始；不是数字时按第 1 波算。
-function stageOf(wave) {
-  const w = typeof wave === 'number' && isFinite(wave) && wave >= 1 ? Math.floor(wave) : 1;
-  const no = Math.floor((w - 1) / WAVES_PER_STAGE) + 1;
-  const stage = STAGES[(no - 1) % STAGES.length];
-  return { no, key: stage.key, name: stage.name, first: (w - 1) % WAVES_PER_STAGE === 0 };
-}
-
-exports.stageOf = stageOf;
-exports.STAGES = STAGES;
-exports.WAVES_PER_STAGE = WAVES_PER_STAGE;
-};
-
 // ---- src/scenes/playLayout.js ----
 __modules[27] = function(exports) {
 // 对局画面的布局：按钮和选项的位置，以及点击判定。
@@ -7792,8 +8770,8 @@ const { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, att
 const { Particles } = __require(22);
 const { Save } = __require(6);
 const { SWING } = __require(7);
-const { dailyFinish } = __require(24);
-const { stageOf } = __require(26);
+const { dailyFinish } = __require(25);
+const { stageOf } = __require(24);
 const { settleChallenge, challengeTitle, buildChallengeQuery } = __require(14);
 
 let seedSerial = 0;
@@ -8175,6 +9153,62 @@ class SwingScene {
         case 'reroll':
           if (app.sound.reroll) app.sound.reroll();
           break;
+        // ---- 英雄进化 / 新僵尸 / Boss 事件 ----
+        case 'heroEvolve':
+          this.showToast('形态进化 · ' + e.name + '！', e.color || '#ffe27a', true);
+          P.ring(e.x, e.y, e.color || '#ffe27a', 260, 0.6);
+          P.ring(e.x, e.y, '#ffffff', 160, 0.35);
+          P.burst(e.x, e.y, { count: 32, colors: [e.color || '#ffe27a', '#ffffff', '#ffd27a'], speed: 340, size: 5.5, life: 0.75, shape: 3 });
+          this.shake = Math.max(this.shake, 9);
+          this.hitStop = Math.max(this.hitStop, 0.045);
+          if (app.sound.evolve) app.sound.evolve();
+          app.vibrate('heavy');
+          break;
+        case 'godPulse':
+          P.ring(e.x, e.y, '#ffe27a', 230, 0.45);
+          P.ring(e.x, e.y, '#ffffff', 150, 0.28);
+          this.shake = Math.max(this.shake, 5);
+          if (app.sound.nova) app.sound.nova();
+          break;
+        case 'shieldBlock':
+          P.text(e.x, e.y - 18, '格挡!', { size: 13, color: '#9ed8ff', life: 0.45 });
+          P.burst(e.x, e.y, { count: 5, colors: ['#9ed8ff', '#dcd3c0'], speed: 160, size: 3, life: 0.22 });
+          if (app.sound.shieldBlock) app.sound.shieldBlock();
+          break;
+        case 'zombieHeal':
+          P.ring(e.x, e.y, '#6eff9a', e.radius || 160, 0.45);
+          if (app.sound.healerPulse) app.sound.healerPulse();
+          break;
+        case 'ghostMiss':
+          P.text(e.x, e.y - 16, '穿透', { size: 12, color: '#98f0ff', life: 0.4 });
+          break;
+        case 'eliteSpawn':
+          this.showToast('精英来袭 · ' + e.name, e.color || '#ffe27a');
+          P.ring(e.x, e.y, e.color || '#ffe27a', 95, 0.48);
+          if (app.sound.bossSkill) app.sound.bossSkill();
+          break;
+        case 'bossSpawn':
+          this.showToast('首领降临 · ' + e.name, e.color || '#ff6b5e', true);
+          this.shake = Math.max(this.shake, 8);
+          break;
+        case 'bossEnrage':
+          this.showToast(e.name + ' 狂暴！', '#ff5a4e', true);
+          P.ring(e.x, e.y, '#ff4d4d', 220, 0.55);
+          P.burst(e.x, e.y, { count: 28, colors: ['#ff4d4d', '#ffb03a', '#ffffff'], speed: 320, size: 5.5, life: 0.6 });
+          this.shake = Math.max(this.shake, 11);
+          if (app.sound.bossEnrage) app.sound.bossEnrage();
+          app.vibrate('heavy');
+          break;
+        case 'bossCharge':
+          P.burst(e.x, e.y, { count: 16, colors: [e.color || '#ff7a45', '#ffe27a'], speed: 240, size: 4.5, life: 0.4 });
+          this.shake = Math.max(this.shake, 6);
+          if (app.sound.bossSkill) app.sound.bossSkill();
+          break;
+        case 'bossBlink':
+          P.ring(e.ox, e.oy, e.color || '#c47bff', 70, 0.35);
+          P.ring(e.x, e.y, e.color || '#c47bff', 90, 0.4);
+          if (app.sound.bossSkill) app.sound.bossSkill();
+          break;
       }
     }
     g.events.length = 0;
@@ -8443,7 +9477,7 @@ class SwingScene {
 }
 
 // ---- 绘制 ----
-const { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast, drawStick } = __require(25);
+const { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast, drawStick } = __require(26);
 const { drawChoices, drawBossChoice, drawPause, drawResult, drawRevive } = __require(29);
 
 SwingScene.prototype.draw = function (ctx) {
@@ -8851,7 +9885,8 @@ function drawPause(ctx, scene) {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = C.brassLight;
     ctx.font = font(12 * s, 800);
-    ctx.fillText('本局构筑', x0 + 10 * s, y0 + 17 * s);
+    const formName = g.heroForm && g.heroForm.name ? g.heroForm.name : '觉醒脑核';
+    ctx.fillText('本局构筑 · ' + formName, x0 + 10 * s, y0 + 17 * s);
     ctx.textAlign = 'right';
     ctx.fillStyle = eff.color;
     ctx.font = font(11 * s, 800);
@@ -8992,7 +10027,7 @@ exports.drawRevive = drawRevive;
 
 // ---- src/scenes/talents.js ----
 __modules[30] = function(exports) {
-// 天赋页：用金币升级六项永久天赋。
+// 天赋页：用金币升级十项永久天赋。
 
 const { C, font, scaleOf } = __require(16);
 const { woodPanel, brassButton, roundRect, progressBar, shade, wrapText, drawLines, medallion } = __require(19);
@@ -9001,10 +10036,10 @@ const { PageFrame } = __require(31);
 const { TALENTS } = __require(7);
 const { clamp, Ease } = __require(3);
 
-const ICONS = { life: 'heart', gold: 'coin', luck: 'star' };
-const RELIC_ICONS = { sharp: 'sharp', balls: 'volley', bounce: 'bounce' };
+const ICONS = { life: 'heart', gold: 'coin', luck: 'star', evolve: 'hero' };
+const RELIC_ICONS = { sharp: 'sharp', balls: 'volley', bounce: 'bounce', crit: 'scope', blast: 'chain', fury: 'fire' };
 // 和技能同名的天赋借用技能贴图（键名是 icon_ + 强化 id）；贴图到了才用，没到就画原来的图标
-const SKILL_ICONS = { sharp: 'sharp', balls: 'giant', life: 'boss_vital', gold: 'magnet', bounce: 'wind' };
+const SKILL_ICONS = { sharp: 'sharp', balls: 'giant', life: 'boss_vital', gold: 'magnet', bounce: 'wind', crit: 'scope', blast: 'chain', fury: 'fire' };
 const SLOT = 'rgba(6,8,26,0.6)';           // 深色底槽
 const DISABLED = 'rgba(6,8,26,0.55)';      // 不可点的小按钮底色
 
@@ -9043,6 +10078,8 @@ class Talents {
     const app = this.app;
     if (this.frame.onDown(app, x, y)) { this.press = 'back'; return; }
     this.press = null;
+    const b = this.frame.body(app);
+    if (y < b.y || y > b.y + b.h) return;
     for (const r of this.rows(app)) {
       // 升级按钮在每一行的最右侧
       const s = scaleOf(app.w, app.h);
@@ -9099,7 +10136,7 @@ class Talents {
     ctx.save();
     ctx.translate(x + 44 * s, y + 44 * s);
     ctx.scale(k, k);
-    const accent = t.id === 'life' ? C.hpGreen : t.id === 'luck' ? C.rarity.epic : C.brassLight;
+    const accent = t.id === 'life' ? C.hpGreen : t.id === 'luck' ? C.rarity.epic : t.id === 'evolve' ? '#ff9fbc' : t.id === 'fury' ? '#ff8a5a' : t.id === 'crit' ? '#68d4ff' : t.id === 'blast' ? '#ffb03a' : C.brassLight;
     medallion(ctx, 0, 0, 27 * s, accent, accent + '4d');
     // 重磅、大锤、麒麟臂借用强化图标；续命、拾荒、好运用界面图标。
     // 有技能贴图的（重磅、大锤、续命、拾荒、麒麟臂）直接画贴图；好运没有对应贴图，保持原样
@@ -9174,6 +10211,10 @@ class Talents {
       case 'gold': return Talents.lineText('金币获取', 10, lv, t.max);
       case 'bounce': return Talents.lineText('手臂发力', 4, lv, t.max);
       case 'luck': return Talents.lineText('高稀有度概率', 2, lv, t.max);
+      case 'crit': return lv >= t.max ? '暴击率 +15%，暴伤 +60%，已满级' : lv === 0 ? '暴击率 +1.5%、暴伤 +6% / 级' : '暴击率 +' + (lv * 1.5) + '%，暴伤 +' + (lv * 6) + '%';
+      case 'blast': return Talents.lineText('爆炸范围', 3, lv, t.max);
+      case 'fury': return '暴走充能 +' + (lv * 5) + '% · ' + Talents.tierText('刷新次数', 5, 1, ' 次', lv, t.max);
+      case 'evolve': return '进化属性 +' + (lv * 6) + '% · ' + Talents.tierText('起始阶数', 3, 1, ' 阶', lv, t.max);
       default: return t.desc;
     }
   }
@@ -10444,7 +11485,7 @@ const { C, font, scaleOf } = __require(16);
 const { woodPanel, brassButton, woodButton, titleText, medallion, fitText, shade } = __require(19);
 const { drawIcon } = __require(20);
 const { PageFrame, showToast, updateToast, drawToast } = __require(31);
-const { DAILY_REWARD_PER_WAVE, DAILY_CLEAR_BONUS, dailyState, dailyLeft, dailyStart, dailyModifier, dailyCountdown } = __require(24);
+const { DAILY_REWARD_PER_WAVE, DAILY_CLEAR_BONUS, dailyState, dailyLeft, dailyStart, dailyModifier, dailyCountdown } = __require(25);
 
 // 秒数 → HH:MM:SS
 function clockText(seconds) {

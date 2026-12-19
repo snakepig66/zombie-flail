@@ -332,4 +332,32 @@ export class Sound {
   goldWave() {
     [988, 1318, 1568, 2093].forEach((f, i) => this.tone({ type: 'square', freq: f, dur: 0.11, gain: 0.06, delay: i * 0.04 }));
   }
+
+  // ---- 英雄进化 / 新僵尸 / Boss 音效 ----
+  evolve() {
+    [392, 523, 659, 784, 1046, 1318].forEach((f, i) => this.tone({ type: 'triangle', freq: f, dur: 0.24, gain: 0.14, delay: i * 0.055 }));
+    this.noise({ dur: 0.45, gain: 0.16, filter: 'highpass', freq: 900, sweep: 2400 });
+  }
+
+  shieldBlock() {
+    if (!this._gate('shieldBlock', 50)) return;
+    this.tone({ type: 'square', freq: 240, slide: 110, dur: 0.08, gain: 0.11 });
+    this.noise({ dur: 0.06, gain: 0.11, filter: 'bandpass', freq: 1400, sweep: 600 });
+  }
+
+  bossEnrage() {
+    this.tone({ type: 'sawtooth', freq: 88, slide: 185, dur: 0.7, gain: 0.16, filter: 'lowpass', filterFreq: 520 });
+    this.tone({ type: 'sawtooth', freq: 132, slide: 277, dur: 0.65, gain: 0.12, filter: 'lowpass', filterFreq: 680, delay: 0.08 });
+    this.noise({ dur: 0.42, gain: 0.18, freq: 1200, sweep: 220 });
+  }
+
+  bossSkill() {
+    if (!this._gate('bossSkill', 140)) return;
+    this.tone({ type: 'sawtooth', freq: 160, slide: 420, dur: 0.28, gain: 0.09, filter: 'lowpass', filterFreq: 1100 });
+  }
+
+  healerPulse() {
+    if (!this._gate('healerPulse', 200)) return;
+    this.tone({ type: 'sine', freq: 620, slide: 940, dur: 0.16, gain: 0.06 });
+  }
 }

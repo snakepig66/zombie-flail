@@ -18,9 +18,37 @@ export const TALENTS = [
   { id: 'gold', name: '拾荒', desc: '金币获取 +{v}%', per: 10, max: 10, base: 60, grow: 1.5 },
   { id: 'bounce', name: '麒麟臂', desc: '手臂发力 +{v}%', per: 4, max: 10, max2: 10, base: 120, grow: 1.55 },
   { id: 'luck', name: '好运', desc: '稀有以上的强化概率 +{v}%', per: 2, max: 10, base: 100, grow: 1.6 },
+  { id: 'crit', name: '鹰眼', desc: '暴击率 +{v}%，暴伤 +{v2}%', per: 1.5, max: 10, base: 90, grow: 1.55 },
+  { id: 'blast', name: '爆破', desc: '爆炸波及范围 +{v}%', per: 3, max: 10, base: 100, grow: 1.55 },
+  { id: 'fury', name: '战意', desc: '暴走充能 +{v}%，每 5 级刷新 +1', per: 5, max: 10, base: 110, grow: 1.58 },
+  { id: 'evolve', name: '血脉', desc: '进化属性 +{v}%，每 3 级提前进化', per: 6, max: 10, base: 130, grow: 1.6 },
 ];
 export const TALENT_BY_ID = {};
 for (const t of TALENTS) TALENT_BY_ID[t.id] = t;
+
+// 脑核 -> 英雄人物 5 阶进化形态（局内按等级进化，局外「血脉」天赋可提前起始形态并放大加成）
+export const HERO_FORMS = [
+  { stage: 0, minLevel: 1, name: '觉醒脑核', color: '#ff9fbc', atk: 0, hand: 0, crit: 0, blast: 0 },
+  { stage: 1, minLevel: 4, name: '萌芽实验体', color: '#78e6b4', atk: 0.08, hand: 0.08, crit: 0, blast: 0 },
+  { stage: 2, minLevel: 7, name: '废土猎手', color: '#68d4ff', atk: 0.16, hand: 0.14, crit: 0.05, blast: 0 },
+  { stage: 3, minLevel: 11, name: '重装狂战士', color: '#ff9e4a', atk: 0.26, hand: 0.20, crit: 0.10, blast: 0.15 },
+  { stage: 4, minLevel: 15, name: '链锤战神', color: '#ffe27a', atk: 0.38, hand: 0.28, crit: 0.15, blast: 0.25 },
+];
+
+// 四大关底专属主题 Boss（每 5 波按关卡循环登场，半血进入二阶段狂暴）
+export const BOSS_DEFS = [
+  { id: 'tyrant', name: '荒原暴君', sub: '蛮牛重踏冲锋', color: '#ff7a45', hpMult: 1.0, speedMult: 1.0, skillGap: 4.4 },
+  { id: 'lich', name: '死灵尸王', sub: '冥骨护盾与魂火', color: '#c47bff', hpMult: 1.08, speedMult: 0.95, skillGap: 5.0 },
+  { id: 'matriarch', name: '毒液母体', sub: '扇形酸液弹幕', color: '#8dff5e', hpMult: 1.15, speedMult: 0.92, skillGap: 3.9 },
+  { id: 'lord', name: '猩红领主', sub: '暗影闪现与血月斩', color: '#ff4d6d', hpMult: 1.22, speedMult: 1.05, skillGap: 4.5 },
+];
+
+// 普通波中期穿插的精英小头目（第 3、8、13... 波登场，必掉补给）
+export const ELITE_DEFS = [
+  { id: 'e_shield', kind: 'shielder', name: '狂暴盾卫', color: '#68d4ff' },
+  { id: 'e_healer', kind: 'healer', name: '瘟疫巫医', color: '#6eff9a' },
+  { id: 'e_bomber', kind: 'bomber', name: '爆裂督军', color: '#ff9e4a' },
+];
 
 // 链锤（玩家装备的武器）：id、名称、解锁价、锤头色、元素特效、被动说明、数值修正
 export const BALLS = [
@@ -314,4 +342,23 @@ export const SWING = {
   rerolls: 2,
   leechGoal: 160,
   goldWaveKills: 15,
+  // ---- 新僵尸：盾牌 / 巫医 / 跳跳 / 幽灵 & 精英 & 战神震波 ----
+  shielderWave: 5,
+  shielderHp: 1.45,
+  healerWave: 6,
+  healerHp: 1.15,
+  healerGap: 2.6,
+  healerRadius: 160,
+  jumperWave: 8,
+  jumperHp: 0.95,
+  jumperRange: 230,
+  jumperWindup: 0.48,
+  jumperTime: 0.52,
+  jumperCooldown: 3.6,
+  ghostWave: 9,
+  ghostHp: 0.9,
+  ghostPeriod: 3.8,
+  ghostPhaseDur: 1.1,
+  eliteHpMult: 5.5,
+  godPulseGap: 10,
 };

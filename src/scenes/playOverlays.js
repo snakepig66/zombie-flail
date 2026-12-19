@@ -377,7 +377,8 @@ export function drawPause(ctx, scene) {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = C.brassLight;
     ctx.font = font(12 * s, 800);
-    ctx.fillText('本局构筑', x0 + 10 * s, y0 + 17 * s);
+    const formName = g.heroForm && g.heroForm.name ? g.heroForm.name : '觉醒脑核';
+    ctx.fillText('本局构筑 · ' + formName, x0 + 10 * s, y0 + 17 * s);
     ctx.textAlign = 'right';
     ctx.fillStyle = eff.color;
     ctx.font = font(11 * s, 800);

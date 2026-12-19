@@ -389,6 +389,62 @@ export class SwingScene {
         case 'reroll':
           if (app.sound.reroll) app.sound.reroll();
           break;
+        // ---- 英雄进化 / 新僵尸 / Boss 事件 ----
+        case 'heroEvolve':
+          this.showToast('形态进化 · ' + e.name + '！', e.color || '#ffe27a', true);
+          P.ring(e.x, e.y, e.color || '#ffe27a', 260, 0.6);
+          P.ring(e.x, e.y, '#ffffff', 160, 0.35);
+          P.burst(e.x, e.y, { count: 32, colors: [e.color || '#ffe27a', '#ffffff', '#ffd27a'], speed: 340, size: 5.5, life: 0.75, shape: 3 });
+          this.shake = Math.max(this.shake, 9);
+          this.hitStop = Math.max(this.hitStop, 0.045);
+          if (app.sound.evolve) app.sound.evolve();
+          app.vibrate('heavy');
+          break;
+        case 'godPulse':
+          P.ring(e.x, e.y, '#ffe27a', 230, 0.45);
+          P.ring(e.x, e.y, '#ffffff', 150, 0.28);
+          this.shake = Math.max(this.shake, 5);
+          if (app.sound.nova) app.sound.nova();
+          break;
+        case 'shieldBlock':
+          P.text(e.x, e.y - 18, '格挡!', { size: 13, color: '#9ed8ff', life: 0.45 });
+          P.burst(e.x, e.y, { count: 5, colors: ['#9ed8ff', '#dcd3c0'], speed: 160, size: 3, life: 0.22 });
+          if (app.sound.shieldBlock) app.sound.shieldBlock();
+          break;
+        case 'zombieHeal':
+          P.ring(e.x, e.y, '#6eff9a', e.radius || 160, 0.45);
+          if (app.sound.healerPulse) app.sound.healerPulse();
+          break;
+        case 'ghostMiss':
+          P.text(e.x, e.y - 16, '穿透', { size: 12, color: '#98f0ff', life: 0.4 });
+          break;
+        case 'eliteSpawn':
+          this.showToast('精英来袭 · ' + e.name, e.color || '#ffe27a');
+          P.ring(e.x, e.y, e.color || '#ffe27a', 95, 0.48);
+          if (app.sound.bossSkill) app.sound.bossSkill();
+          break;
+        case 'bossSpawn':
+          this.showToast('首领降临 · ' + e.name, e.color || '#ff6b5e', true);
+          this.shake = Math.max(this.shake, 8);
+          break;
+        case 'bossEnrage':
+          this.showToast(e.name + ' 狂暴！', '#ff5a4e', true);
+          P.ring(e.x, e.y, '#ff4d4d', 220, 0.55);
+          P.burst(e.x, e.y, { count: 28, colors: ['#ff4d4d', '#ffb03a', '#ffffff'], speed: 320, size: 5.5, life: 0.6 });
+          this.shake = Math.max(this.shake, 11);
+          if (app.sound.bossEnrage) app.sound.bossEnrage();
+          app.vibrate('heavy');
+          break;
+        case 'bossCharge':
+          P.burst(e.x, e.y, { count: 16, colors: [e.color || '#ff7a45', '#ffe27a'], speed: 240, size: 4.5, life: 0.4 });
+          this.shake = Math.max(this.shake, 6);
+          if (app.sound.bossSkill) app.sound.bossSkill();
+          break;
+        case 'bossBlink':
+          P.ring(e.ox, e.oy, e.color || '#c47bff', 70, 0.35);
+          P.ring(e.x, e.y, e.color || '#c47bff', 90, 0.4);
+          if (app.sound.bossSkill) app.sound.bossSkill();
+          break;
       }
     }
     g.events.length = 0;

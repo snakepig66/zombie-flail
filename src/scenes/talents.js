@@ -1,4 +1,4 @@
-// 天赋页：用金币升级六项永久天赋。
+// 天赋页：用金币升级十项永久天赋。
 
 import { C, font, scaleOf } from '../ui/theme.js';
 import { woodPanel, brassButton, roundRect, progressBar, shade, wrapText, drawLines, medallion } from '../ui/widgets.js';
@@ -7,10 +7,10 @@ import { PageFrame } from './pageFrame.js';
 import { TALENTS } from '../game/data.js';
 import { clamp, Ease } from '../core/math.js';
 
-const ICONS = { life: 'heart', gold: 'coin', luck: 'star' };
-const RELIC_ICONS = { sharp: 'sharp', balls: 'volley', bounce: 'bounce' };
+const ICONS = { life: 'heart', gold: 'coin', luck: 'star', evolve: 'hero' };
+const RELIC_ICONS = { sharp: 'sharp', balls: 'volley', bounce: 'bounce', crit: 'scope', blast: 'chain', fury: 'fire' };
 // 和技能同名的天赋借用技能贴图（键名是 icon_ + 强化 id）；贴图到了才用，没到就画原来的图标
-const SKILL_ICONS = { sharp: 'sharp', balls: 'giant', life: 'boss_vital', gold: 'magnet', bounce: 'wind' };
+const SKILL_ICONS = { sharp: 'sharp', balls: 'giant', life: 'boss_vital', gold: 'magnet', bounce: 'wind', crit: 'scope', blast: 'chain', fury: 'fire' };
 const SLOT = 'rgba(6,8,26,0.6)';           // 深色底槽
 const DISABLED = 'rgba(6,8,26,0.55)';      // 不可点的小按钮底色
 
@@ -49,6 +49,8 @@ export class Talents {
     const app = this.app;
     if (this.frame.onDown(app, x, y)) { this.press = 'back'; return; }
     this.press = null;
+    const b = this.frame.body(app);
+    if (y < b.y || y > b.y + b.h) return;
     for (const r of this.rows(app)) {
       // 升级按钮在每一行的最右侧
       const s = scaleOf(app.w, app.h);
@@ -105,7 +107,7 @@ export class Talents {
     ctx.save();
     ctx.translate(x + 44 * s, y + 44 * s);
     ctx.scale(k, k);
-    const accent = t.id === 'life' ? C.hpGreen : t.id === 'luck' ? C.rarity.epic : C.brassLight;
+    const accent = t.id === 'life' ? C.hpGreen : t.id === 'luck' ? C.rarity.epic : t.id === 'evolve' ? '#ff9fbc' : t.id === 'fury' ? '#ff8a5a' : t.id === 'crit' ? '#68d4ff' : t.id === 'blast' ? '#ffb03a' : C.brassLight;
     medallion(ctx, 0, 0, 27 * s, accent, accent + '4d');
     // 重磅、大锤、麒麟臂借用强化图标；续命、拾荒、好运用界面图标。
     // 有技能贴图的（重磅、大锤、续命、拾荒、麒麟臂）直接画贴图；好运没有对应贴图，保持原样
@@ -180,6 +182,10 @@ export class Talents {
       case 'gold': return Talents.lineText('金币获取', 10, lv, t.max);
       case 'bounce': return Talents.lineText('手臂发力', 4, lv, t.max);
       case 'luck': return Talents.lineText('高稀有度概率', 2, lv, t.max);
+      case 'crit': return lv >= t.max ? '暴击率 +15%，暴伤 +60%，已满级' : lv === 0 ? '暴击率 +1.5%、暴伤 +6% / 级' : '暴击率 +' + (lv * 1.5) + '%，暴伤 +' + (lv * 6) + '%';
+      case 'blast': return Talents.lineText('爆炸范围', 3, lv, t.max);
+      case 'fury': return '暴走充能 +' + (lv * 5) + '% · ' + Talents.tierText('刷新次数', 5, 1, ' 次', lv, t.max);
+      case 'evolve': return '进化属性 +' + (lv * 6) + '% · ' + Talents.tierText('起始阶数', 3, 1, ' 阶', lv, t.max);
       default: return t.desc;
     }
   }
