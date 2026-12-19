@@ -827,3 +827,21 @@ test('打包产物：右上角菜单分享带上了最高纪录和打出它的�
   assert.ok(card.title.includes('第 ' + app.save.data.bestWave + ' 波'), '标题里应当有波次：' + card.title);
   // 结算页的主动分享同样带上这一局的种子
 });
+
+test('打包产物：进入对局后玩家首次触碰屏幕前不会刷新僵尸扣血，触碰后正常开局', () => {
+  const g = launch();
+  const { app } = g;
+  g.step(5);
+  const start = app.current.layout().start;
+  g.tap(start.x + start.w / 2, start.y + start.h / 2);
+  assert.equal(app.currentName, 'play');
+  const b = app.current.game;
+  assert.equal(app.current.started, false);
+  g.step(600);
+  assert.equal(b.shots.length, 0, '未触碰屏幕前不应提前刷怪');
+  assert.equal(b.lives, b.maxLives, '未触碰屏幕前不应掉血');
+  assert.equal(b.state, 'aim');
+  g.whirl(120);
+  assert.equal(app.current.started, true, '触碰后标记已开始');
+  assert.ok(b.shots.length > 0 || b.stats.kills > 0, '触碰后应当开始刷出僵尸');
+});

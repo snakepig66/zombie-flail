@@ -108,16 +108,6 @@ const pickSpread = b => b.choices.slice().sort((a, c) => b.lv(a.id) - b.lv(c.id)
 // 「5 局平均低于 8 波」的概率约 13%，巡检会频繁误报失败。
 const BOSS_ORDER = ['boss_power', 'boss_reach', 'boss_vital', 'boss_nova', 'boss_swift', 'boss_magnet'];
 const pickBoss = b => BOSS_ORDER.find(id => b.choices.indexOf(id) >= 0) || b.choices[0];
-// 结算面板上「再来一局」按钮的位置（面板里从上往下数第一颗按钮）
-const againBtn = (() => {
-  const s = W / 375, w = Math.min(W * 0.86, 340 * s), bw = w - 48 * s, bh = 52 * s;
-  const rows = 2;
-  const contentEnd = 258 * s;
-  const ph = contentEnd + 20 * s + rows * bh + (rows - 1) * 12 * s + 24 * s;
-  const py = (H - ph) / 2;
-  const y0 = py + ph - 24 * s - rows * bh - (rows - 1) * 12 * s;
-  return { x: (W - bw) / 2, y: y0, w: bw, h: bh };
-})();
 const RUNS = 5;
 const waves = [];
 const seeds = [];
@@ -145,8 +135,9 @@ for (let run = 1; run <= RUNS; run++) {
   seeds.push(app.current.seed);
   if (run < RUNS) {
     // 点「再来一局」，直接开始下一局
-    touch.start({ touches: [{ clientX: againBtn.x + againBtn.w / 2, clientY: againBtn.y + againBtn.h / 2 }] });
-    touch.end({ changedTouches: [{ clientX: againBtn.x + againBtn.w / 2, clientY: againBtn.y + againBtn.h / 2 }] });
+    const again = app.current.rects().again;
+    touch.start({ touches: [{ clientX: again.x + again.w / 2, clientY: again.y + again.h / 2 }] });
+    touch.end({ changedTouches: [{ clientX: again.x + again.w / 2, clientY: again.y + again.h / 2 }] });
     step(5);
     if (app.currentName !== 'play' || app.current.overlay) fail('点「再来一局」后应当开始新的一局，实际是 ' + app.currentName + '/' + app.current.overlay);
   }
@@ -161,14 +152,7 @@ console.log('ok   完整玩了 ' + RUNS + ' 局：各局到达 ' + waves.join('�
 if (avgWave < 8) fail('平均只到第 ' + avgWave.toFixed(1) + ' 波，明显低于数值模拟的 20 波左右，对局流程可能有问题');
 
 // 6. 结算后回到主页
-const R = app.current.constructor.prototype && app.current;
-const homeBtn = (() => {
-  // 从模块内部拿不到 overlayRects，这里按同样的规则反推「回到主页」按钮的位置
-  const s = W / 375, w = Math.min(W * 0.86, 340 * s), bw = w - 48 * s, bh = 52 * s;
-  const ph = 440 * s, py = (H - ph) / 2;
-  const y0 = py + ph - 24 * s - 2 * bh - 12 * s;
-  return { x: (W - bw) / 2, y: y0 + bh + 12 * s, w: bw, h: bh };
-})();
+const homeBtn = app.current.rects().home;
 touch.start({ touches: [{ clientX: homeBtn.x + homeBtn.w / 2, clientY: homeBtn.y + homeBtn.h / 2 }] });
 touch.end({ changedTouches: [{ clientX: homeBtn.x + homeBtn.w / 2, clientY: homeBtn.y + homeBtn.h / 2 }] });
 step(5);

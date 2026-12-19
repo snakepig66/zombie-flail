@@ -2,7 +2,7 @@
 // 一次对局从 enter() 开始，到结算弹层里的「再来一局」或「回到主页」结束。
 
 import { Swing } from '../game/swing.js';
-import { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand } from './playLayout.js';
+import { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand, playScale, rerollRect } from './playLayout.js';
 import { Particles } from '../core/particles.js';
 import { Save } from '../core/save.js';
 import { SWING } from '../game/data.js';
@@ -48,15 +48,16 @@ export class SwingScene {
     this.trail = [];         // 链锤最近十几帧的位置，用来画拖尾
     this.trail2 = [];        // 第二个锤头（双锤）的拖尾
     this.fx = [];            // 正在播放的特效贴图：撞击火花、爆炸、爪痕
+    this.boltsFx = [];       // 连锁闪电折线特效
     // 装备的链锤决定锤头用哪张皮肤；每日挑战和好友挑战不用链锤，一律用最初的那把
     this.ball = this.mode === 'normal' ? d.ball : 'amber';
     this.touch = null;       // 手指按住时的位置；没按住时为 null
-    // 操作方式：摇杆（按住处出现摇杆，手指不挡画面）或直接按住（手指在哪，脑子就在哪）
-    this.control = d.settings.control === 'direct' ? 'direct' : 'stick';
-    this.stick = null;       // 摇杆：底座中心（屏幕坐标）、推杆偏移（屏幕像素）、按住多久
+    this.control = d.settings && d.settings.control === 'direct' ? 'direct' : 'stick';
+    this.stick = null;
+    this.started = false;    // 玩家首次按下屏幕后再开始刷怪，避免看新手引导时被贴脸
     this.guide = d.tutorialDone ? 2 : 1;
     this.finger = !d.tutorialDone;   // 第一次玩：画一只手指示范「按住画圈」，打爆 3 颗后淡出
-    const s = app.w / 375;
+    const s = playScale(app);
     // 对局用世界场地：比屏幕大的不规则椭圆，镜头跟着脑子走。规则层只需要知道屏幕有多大
     this.game = new Swing({
       seed: this.seed,
@@ -65,8 +66,8 @@ export class SwingScene {
       // 每日挑战和好友挑战不用天赋、不用链锤：所有人面对的是同一局僵尸
       talents: this.mode === 'normal' ? d.talents : {},
       mods: this.mode === 'normal' ? app.meta.ballMods() : (p.mods || {}),
+      effect: this.mode === 'normal' && app.meta.ballEffect ? app.meta.ballEffect() : 'none',
     });
-    // 摇杆的半径与行走速度按屏幕宽度换算（数值表里按 375 宽的手机给）
     this.game.walkScale = s;
     this.game.events.length = 0;
   }
@@ -75,24 +76,25 @@ export class SwingScene {
 
   // 网页版里窗口大小会变（手机地址栏收起、浏览器窗口缩放）：告诉规则层屏幕现在多大
   onResize(w, h) {
-    if (this.game) { this.game.resize({ left: 0, right: w, top: 0, bottom: h }); this.game.walkScale = w / 375; }
+    if (this.game) { this.game.resize({ left: 0, right: w, top: 0, bottom: h }); this.game.walkScale = playScale(this.app); }
   }
 
-  // 摇杆推满的距离（屏幕像素）
-  stickRadius() { return SWING.stickRadius * this.app.w / 375; }
+  stickRadius() { return SWING.stickRadius * playScale(this.app); }
 
-  // 把摇杆的推杆偏移交给规则层：推多远，脑子就在握住时的位置上挪多远；一直朝一个方向推，脑子会沿着走
-  drive() {
-    this.game.setStick(this.stick.dx, this.stick.dy);
-  }
+  drive() { this.game.setStick(this.stick.dx, this.stick.dy); }
 
   // 状态栏、提示文字这些贴在屏幕上的东西，按这个矩形排：对局里场地是世界坐标，这一段仍然是屏幕坐标
   field() {
     const app = this.app;
     const w = app.w, h = app.h;
-    const s = w / 375;
+    const s = playScale(app);
     const side = Math.max(12, w * 0.04);
     return { left: side + 8, right: w - side - 8, top: app.safeTop + 84 * s, bottom: h - app.safeBottom - 36 * s };
+  }
+
+  // 限制手指支点不进入顶部状态栏，避免脑子走到 HUD 后方
+  clampTouchY(y) {
+    return Math.max(this.field().top + SWING.guardRadius + 6, y);
   }
 
   // 弹层与布局代码通过 scene.battle 读取对局状态；这里指向同一份规则实例
@@ -114,10 +116,23 @@ export class SwingScene {
     // 升级界面打开时战场暂停，手指不再发力
     if (this.touch && g.state === 'aim') {
       if (this.stick) this.drive();
-      else g.setPointer(this.touch.x, this.touch.y);
+      else g.setPointer(this.touch.x, this.clampTouchY(this.touch.y));
     }
     if (this.stick) this.stick.t += dt;
+    // 玩家第一次触碰屏幕前暂缓刷怪并保持开局保护，避免还没看清引导就先掉血
+    if (!this.started && g.wave === 1 && g.shots.length === 0 && !(g.coreSpeed > 100)) {
+      g.spawnTimer = Math.max(g.spawnTimer, 0.35);
+      g.grace = SWING.openGrace;
+      if (app.save.data.tutorialDone) this.resumeHint = Math.max(this.resumeHint, 0.8);
+    }
     g.update(gdt);
+    // 动态配乐强度 & 高速破风声
+    if (app.music && app.music.setIntensity) {
+      app.music.setIntensity(g.overdrive > 0 ? 'overdrive' : g.shots.some(x => x.boss && !x.dead) ? 'boss' : 'normal');
+    }
+    if (g.state === 'aim' && g.holding && g.coreSpeed > 1800 && app.sound.whoosh) {
+      app.sound.whoosh(g.coreSpeed);
+    }
     // 击杀触发了升级：链锤松开手，等玩家选完再继续
     if (g.state === 'levelup' && this.touch) { this.touch = null; this.press = null; this.stick = null; g.release(); }
     // 从升级或僵尸王选择回到战斗、而手指没有按着：提醒玩家重新按住（最多提示 4 秒）
@@ -154,12 +169,12 @@ export class SwingScene {
     for (const e of g.events) {
       switch (e.type) {
         case 'hit': {
-          const big = e.crit;
-          P.burst(e.x, e.y, { count: big ? 10 : 5, colors: big ? ['#ffd27a', '#ff5a4e', '#ffffff'] : ['#ffe9b0', '#ffffff'], speed: big ? 260 : 150, size: big ? 4 : 3, life: 0.3 });
-          P.text(e.x, e.y - 14, String(Math.round(e.dmg)), { size: big ? 24 : 15, color: big ? '#ff6b5e' : '#ffffff' });
-          this.addFx('fx_hit', e.x, e.y, (big ? 64 : 40) * (app.w / 375), big ? 0.22 : 0.16);
-          if (big) { app.sound.crit(); this.shake = Math.max(this.shake, 4); this.hitStop = 0.03; app.vibrate('light'); }
-          else app.sound.hit();
+          const big = e.crit || e.whip;
+          P.burst(e.x, e.y, { count: big ? 10 : 5, colors: e.whip ? ['#fff9d6', '#ffe27a', '#8fe3ff'] : big ? ['#ffd27a', '#ff5a4e', '#ffffff'] : ['#ffe9b0', '#ffffff'], speed: big ? 260 : 150, size: big ? 4 : 3, life: 0.3 });
+          P.text(e.x, e.y - 14, String(Math.round(e.dmg)), { size: big ? 24 : 15, color: e.whip ? '#ffe27a' : e.crit ? '#ff6b5e' : '#ffffff' });
+          this.addFx('fx_hit', e.x, e.y, (big ? 64 : 40) * playScale(app), big ? 0.22 : 0.16);
+          if (e.crit) { app.sound.crit(); this.shake = Math.max(this.shake, 4); this.hitStop = 0.03; app.vibrate('light'); }
+          else if (!e.whip) app.sound.hit();
           break;
         }
         case 'boom': {
@@ -169,7 +184,7 @@ export class SwingScene {
           P.burst(e.x, e.y, { count: n, colors: [col, '#ffffff', '#ffd27a'], speed: e.boss ? 360 : 230, size: e.boss ? 6 : 5, life: e.boss ? 0.9 : 0.5, gravity: 160, shape: 3 });
           P.ring(e.x, e.y, col, e.boss ? 150 : 70, e.boss ? 0.5 : 0.3);
           P.ring(e.x, e.y, '#ffffff', e.boss ? 90 : 44, 0.22);
-          this.addFx('fx_boom', e.x, e.y, (e.boss ? 210 : 84) * (app.w / 375), e.boss ? 0.5 : 0.28);
+          this.addFx('fx_boom', e.x, e.y, (e.boss ? 210 : 84) * playScale(app), e.boss ? 0.5 : 0.28);
           if (e.boss) { this.shake = 12; this.slowmo = 0.6; app.sound.explode(); app.vibrate('heavy'); }
           else { this.shake = Math.max(this.shake, 3 + Math.min(6, e.combo * 0.5)); app.sound.boom(e.combo); }
           // 钱袋僵尸被打爆：一场更大的金币雨
@@ -184,7 +199,7 @@ export class SwingScene {
         }
         case 'breach':
           P.burst(e.x, e.y, { count: 14, colors: ['#ff5a4e', '#ff9a8a'], speed: 220, size: 4, life: 0.5, gravity: 300 });
-          this.addFx('fx_bite', e.x, e.y, 72 * (app.w / 375), 0.4);
+          this.addFx('fx_bite', e.x, e.y, 72 * playScale(app), 0.4);
           this.shake = Math.max(this.shake, 8);
           app.sound.lose(); app.vibrate('heavy');
           break;
@@ -211,8 +226,10 @@ export class SwingScene {
         case 'wave': {
           // 每 5 波换一关：关卡的第一波报一次关卡名，其余只报波次
           const st = stageOf(e.wave);
-          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name, '#f3cf6d', true);
-          else this.showToast('第 ' + e.wave + ' 波');
+          const evMap = { barrels: ' · 油桶补给', doubleGold: ' · 双倍钱袋', swarm: ' · 尸潮狂欢' };
+          const evTxt = evMap[e.waveEvent] || '';
+          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name + evTxt, '#f3cf6d', true);
+          else this.showToast('第 ' + e.wave + ' 波' + evTxt, e.waveEvent === 'doubleGold' ? '#ffe27a' : e.waveEvent === 'swarm' ? '#ff9a8a' : '#fff3d6');
           break;
         }
         case 'bossWave': this.showToast('僵尸王出现了', '#ff6b5e'); app.sound.bossWarn(); app.sound.groan(); this.shake = 6; break;
@@ -268,6 +285,110 @@ export class SwingScene {
         case 'bossEscaped':
           this.showToast('僵尸王摸到了脑子，这一波没有强化', '#ff9a8a');
           break;
+        // ---- 新战斗反馈 ----
+        case 'whipPrime':
+          if (app.sound.whip) app.sound.whip(true);
+          break;
+        case 'whip':
+          P.text(e.x, e.y - 34, '甩鞭!', { size: 19, color: '#fff2a6', life: 0.7 });
+          P.ring(e.x, e.y, '#fff2a6', 54, 0.22);
+          this.hitStop = Math.max(this.hitStop, 0.032);
+          this.shake = Math.max(this.shake, 5.5);
+          if (app.sound.whip) app.sound.whip(false);
+          app.vibrate('light');
+          break;
+        case 'knock':
+          P.text(e.x, e.y - 18, '保龄撞!', { size: 14, color: '#ffd996', life: 0.55 });
+          P.burst(e.x, e.y, { count: 5, colors: ['#ffe2a8', '#ffffff'], speed: 150, size: 3, life: 0.25 });
+          if (app.sound.knock) app.sound.knock();
+          break;
+        case 'wallSlam':
+          P.text(e.x, e.y - 20, '撞墙!', { size: 17, color: '#ffae70', life: 0.65 });
+          P.ring(e.x, e.y, '#ffae70', 60, 0.26);
+          P.burst(e.x, e.y, { count: 10, colors: ['#ffae70', '#ffffff', '#dcd3c0'], speed: 240, size: 4, life: 0.35 });
+          this.shake = Math.max(this.shake, 6);
+          if (app.sound.wallSlam) app.sound.wallSlam();
+          app.vibrate('light');
+          break;
+        case 'bomberArm':
+          P.text(e.x, e.y - 22, '点燃!', { size: 14, color: '#ffb03a', life: 0.55 });
+          if (app.sound.burn) app.sound.burn();
+          break;
+        case 'bomberBoom':
+        case 'barrelBoom':
+          P.ring(e.x, e.y, e.type === 'barrelBoom' ? '#ff6e3a' : '#ffb03a', e.radius || 175, 0.42);
+          P.ring(e.x, e.y, '#fff2b0', (e.radius || 175) * 0.65, 0.28);
+          P.burst(e.x, e.y, { count: 32, colors: ['#ff5a36', '#ffb03a', '#fff2b0', '#555555'], speed: 340, size: 5.5, life: 0.65, gravity: 180, shape: 3 });
+          P.text(e.x, e.y - 28, e.type === 'barrelBoom' ? '爆桶!' : '连环爆!', { size: 22, color: '#ffe27a', life: 0.85 });
+          this.addFx('fx_boom', e.x, e.y, (e.radius || 175) * 1.4, 0.42);
+          this.shake = Math.max(this.shake, 11);
+          this.hitStop = Math.max(this.hitStop, 0.038);
+          if (app.sound.barrelBoom) app.sound.barrelBoom();
+          app.vibrate('medium');
+          break;
+        case 'spitWarn':
+          P.ring(e.x, e.y, '#8dff5e', 30, 0.35);
+          break;
+        case 'deflectAcid':
+          P.text(e.x, e.y - 22, '反杀!', { size: 20, color: '#8dff5e', life: 0.75 });
+          P.ring(e.x, e.y, '#8dff5e', 56, 0.28);
+          P.burst(e.x, e.y, { count: 12, colors: ['#8dff5e', '#ffe27a', '#ffffff'], speed: 240, size: 3.5, life: 0.35 });
+          this.shake = Math.max(this.shake, 5);
+          this.hitStop = Math.max(this.hitStop, 0.03);
+          if (app.sound.deflectShot) app.sound.deflectShot();
+          app.vibrate('light');
+          break;
+        case 'deflectHit':
+          P.burst(e.x, e.y, { count: 14, colors: ['#8dff5e', '#fff2a6'], speed: 260, size: 4, life: 0.4 });
+          P.text(e.x, e.y - 16, '-' + Math.round(e.dmg), { size: 19, color: '#8dff5e', life: 0.65 });
+          break;
+        case 'pickup': {
+          const map = { heal: ['+1 生命', '#ff7c8a'], charge: ['暴走 +28', '#8fe3ff'], magnet: ['全图磁铁!', '#ffe27a'], shield: ['护盾已就绪', '#68d4ff'] };
+          const info = map[e.kind] || ['补给!', '#ffe27a'];
+          P.text(e.x, e.y - 20, info[0], { size: 18, color: info[1], life: 0.9 });
+          P.ring(e.x, e.y, info[1], 56, 0.35);
+          if (e.kind === 'heal' && app.sound.heal) app.sound.heal();
+          else if (app.sound.pickup) app.sound.pickup();
+          app.vibrate('light');
+          break;
+        }
+        case 'shieldBreak':
+          P.text(e.x, e.y - 26, '护盾挡伤!', { size: 20, color: '#68d4ff', life: 0.9 });
+          P.ring(e.x, e.y, '#68d4ff', 100, 0.4);
+          P.burst(e.x, e.y, { count: 20, colors: ['#68d4ff', '#ffffff', '#bceeff'], speed: 260, size: 4, life: 0.45 });
+          this.shake = Math.max(this.shake, 7);
+          if (app.sound.shieldBreak) app.sound.shieldBreak();
+          app.vibrate('medium');
+          break;
+        case 'arc':
+          if (e.points && e.points.length > 1) {
+            this.boltsFx.push({ points: e.points, life: 0.22, maxLife: 0.22 });
+            if (app.sound.zap) app.sound.zap();
+          }
+          break;
+        case 'melt':
+          P.text(e.x, e.y - 28, '融化!', { size: 18, color: '#ff8a5a', life: 0.7 });
+          P.burst(e.x, e.y, { count: 10, colors: ['#68d4ff', '#ff6e42', '#ffffff'], speed: 220, size: 3.5, life: 0.35 });
+          if (app.sound.burn) app.sound.burn();
+          break;
+        case 'goldWave':
+          P.ring(e.x, e.y, '#ffe27a', 320, 0.55);
+          P.text(e.x, e.y - 28, '点金震荡!', { size: 22, color: '#ffe27a', life: 0.95 });
+          if (app.sound.goldWave) app.sound.goldWave();
+          break;
+        case 'synergy':
+          this.showToast('共鸣觉醒 · ' + e.name, e.color || '#ffe27a', true);
+          P.ring(g.pivot.x, g.pivot.y, e.color || '#ffe27a', 260, 0.55);
+          if (app.sound.synergy) app.sound.synergy();
+          app.vibrate('medium');
+          break;
+        case 'perfectWave':
+          this.showToast('无伤通关！+' + e.bonus + ' 金币', '#6fd66b');
+          if (app.sound.perfectWave) app.sound.perfectWave();
+          break;
+        case 'reroll':
+          if (app.sound.reroll) app.sound.reroll();
+          break;
       }
     }
     g.events.length = 0;
@@ -287,6 +408,12 @@ export class SwingScene {
     for (let i = list.length - 1; i >= 0; i--) {
       list[i].t += dt;
       if (list[i].t >= list[i].life) list.splice(i, 1);
+    }
+    if (this.boltsFx) {
+      for (let i = this.boltsFx.length - 1; i >= 0; i--) {
+        this.boltsFx[i].life -= dt;
+        if (this.boltsFx[i].life <= 0) this.boltsFx.splice(i, 1);
+      }
     }
   }
 
@@ -309,6 +436,7 @@ export class SwingScene {
   settle() {
     const app = this.app;
     const g = this.game;
+    const prevBest = app.save.data.bestWave || 0;
     const res = app.meta.finishRun({
       wave: g.wave, kills: g.stats.kills, crits: g.stats.crits, bounces: g.stats.bounces,
       bosses: g.stats.bosses, maxCombo: g.maxCombo, coins: g.coinCount, won: g.cleared,
@@ -316,9 +444,21 @@ export class SwingScene {
       seed: this.seed, fair: this.mode !== 'normal',
     });
     this.particles.clear();
-    this.result = { won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level, coins: res.coins, maxCombo: g.maxCombo, achievements: res.achievements, mode: this.mode, seed: this.seed };
-    // 结算面板上、 金币下面要显示的几行：成就、每日挑战成绩、好友挑战结果
+    const isNewBest = this.mode === 'normal' && g.wave > prevBest && g.wave >= 2;
+    this.result = { won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level, coins: res.coins, maxCombo: g.maxCombo, achievements: res.achievements, mode: this.mode, seed: this.seed, isNewBest };
+    // 结算面板上、 金币下面要显示的几行：新纪录、本局高光、成就、每日挑战成绩、好友挑战结果
     const lines = [];
+    if (isNewBest) {
+      lines.push({ icon: 'star', color: '#ffe27a', text: '历史新纪录！第 ' + g.wave + ' 波' });
+    }
+    const hl = [];
+    if (g.stats.whips > 0) hl.push('甩鞭' + g.stats.whips);
+    if (g.stats.deflects > 0) hl.push('反杀' + g.stats.deflects);
+    if (g.stats.barrels > 0) hl.push('爆桶' + g.stats.barrels);
+    if (g.stats.perfectWaves > 0) hl.push('无伤' + g.stats.perfectWaves + '波');
+    if (hl.length) {
+      lines.push({ icon: 'bolt', color: '#ffe27a', text: hl.join(' · ') });
+    }
     if (res.achievements && res.achievements.length) {
       const a = res.achievements[0];
       lines.push({ icon: 'trophy', color: '#6fd66b', text: '新成就：' + a.name + (res.achievements.length > 1 ? ' 等 ' + res.achievements.length + ' 项' : '') });
@@ -416,6 +556,10 @@ export class SwingScene {
     this.drag = null;
     if (this.overlay) { this.press = hitOverlay(this, x, y); return; }
     if (g.state === 'levelup' || g.state === 'bossChoice') {
+      if (g.state === 'levelup' && g.rerolls > 0 && inside(rerollRect(this), x, y)) {
+        this.press = 'reroll';
+        return;
+      }
       this.press = hitChoice(this, x, y);
       // 只有没点在卡片上时才可能是滑动列表；点在卡片上时按下即选中项，小幅抖动不算滑动
       this.drag = { x, y, scroll: this.attrScroll || 0, moved: false };
@@ -424,14 +568,14 @@ export class SwingScene {
     const pause = pauseRect(this);
     if (inside(pause, x, y)) { this.press = 'pause'; return; }
     // 其余任何位置：按住就是握住支点
+    this.started = true;
     this.touch = { x, y };
     if (this.control === 'stick') {
-      // 摇杆的底座出现在手指按下的位置；按下的瞬间先记下位置，update 里再把偏移交给规则层
       this.stick = { x, y, dx: 0, dy: 0, t: 0 };
       g.setStick(0, 0);
     } else {
       this.stick = null;
-      g.setPointer(x, y);
+      g.setPointer(x, this.clampTouchY(y));
     }
     if (this.guide === 1) this.guide = 2;
   }
@@ -453,7 +597,6 @@ export class SwingScene {
     this.touch.x = x; this.touch.y = y;
     if (this.stick) {
       const st = this.stick;
-      // 推杆夹在底座的圆里
       const R = this.stickRadius();
       let dx = x - st.x, dy = y - st.y;
       const len = Math.hypot(dx, dy);
@@ -496,6 +639,13 @@ export class SwingScene {
     if (p === 'pause') { if (inside(pauseRect(this), x, y)) { app.sound.uiTap(); this.overlay = 'pause'; } return; }
     // 升级界面是在击杀时突然弹出的，这时手指往往还按在屏幕上。
     // 这一下松手只是因为弹出了界面，不算点击，更不能当成选中了手指底下那张卡片
+    if (p === 'reroll' && g.state === 'levelup') {
+      if (inside(rerollRect(this), x, y) && g.rerollChoices()) {
+        app.vibrate('light');
+        this.handleEvents();
+      }
+      return;
+    }
     if (p && (g.state === 'levelup' || g.state === 'bossChoice')) {
       if (hitChoice(this, x, y) === p) {
         app.sound.uiTap();
@@ -520,7 +670,6 @@ SwingScene.prototype.draw = function (ctx) {
     drawFingerHint(ctx, this);
     drawClearBanner(ctx, this);
     drawResumeHint(ctx, this);
-    // 摇杆画在最上面一层：它在手指底下，但不该被提示文字盖住
     drawStick(ctx, this);
   }
   if (g.state === 'levelup') drawChoices(ctx, this);

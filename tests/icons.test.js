@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 import { drawIcon, drawRelicIcon, setIconAssets, hasIconTexture } from '../src/ui/icons.js';
 import { SWING_RELICS, SWING_BOSS_RELICS } from '../src/game/data.js';
 
-// 升级强化 8 种 + 僵尸王强化 6 种，贴图键名是 icon_ + 强化 id
-const SKILL_IDS = [...SWING_RELICS.map(r => r.id), ...SWING_BOSS_RELICS.map(r => r.id)];
+// 原有 14 个带 PNG 贴图的技能图标（升级强化 8 种 + 僵尸王强化 6 种），以及新增 4 个纯程序化元素强化图标
+const TEXTURED_SKILL_IDS = SWING_RELICS.filter(r => !['arc', 'frost', 'fire', 'leech'].includes(r.id)).map(r => r.id).concat(SWING_BOSS_RELICS.map(r => r.id));
+const PROCEDURAL_SKILL_IDS = ['arc', 'frost', 'fire', 'leech'];
+const SKILL_IDS = [...TEXTURED_SKILL_IDS, ...PROCEDURAL_SKILL_IDS];
 
 // 只记录、不绘制的画布：任何方法都能调，数值参数必须是有限数字，非有限的数字直接报错。
 // drawImage 的每次调用连同参数记进 ctx.calls；其余方法只记调用次数（ctx.counts），
@@ -90,13 +92,13 @@ test('贴图保持宽高比，中心对准给定的位置', () => {
   assert.equal(y + h / 2, 60);
 });
 
-test('14 个技能图标都有贴图时画贴图，键名是 icon_ + 强化 id', () => {
-  assert.equal(SKILL_IDS.length, 14);
+test('14 个原有技能图标都有贴图时画贴图，4 个新元素强化图标可走程序化画法', () => {
+  assert.equal(TEXTURED_SKILL_IDS.length, 14);
   const images = {};
-  for (const id of SKILL_IDS) images['icon_' + id] = { width: 128, height: 120 };
+  for (const id of TEXTURED_SKILL_IDS) images['icon_' + id] = { width: 128, height: 120 };
   const assets = makeAssets(images);
   setIconAssets(assets);
-  for (const id of SKILL_IDS) {
+  for (const id of TEXTURED_SKILL_IDS) {
     const ctx = makeCtx();
     drawRelicIcon(ctx, id, 30, 40, 12, '#58b7ff');
     assert.equal(ctx.calls.length, 1, id + ' 应当画一张贴图');
@@ -106,6 +108,12 @@ test('14 个技能图标都有贴图时画贴图，键名是 icon_ + 强化 id',
     assert.ok(Math.abs(x + w / 2 - 30) < 1e-9 && Math.abs(y + h / 2 - 40) < 1e-9, id + ' 的中心应当对准 (30, 40)');
     assert.equal(ctx.counts.fill, undefined, id + ' 不应再走程序化画法');
     assert.ok(assets.asked.includes('icon_' + id), '应当按 icon_ + id 的键名取图');
+  }
+  for (const id of PROCEDURAL_SKILL_IDS) {
+    const ctx = makeCtx();
+    drawRelicIcon(ctx, id, 30, 40, 12, '#6effb8');
+    assert.equal(ctx.calls.length, 0, id + ' 没有 PNG 贴图时应当走程序化画法');
+    assert.ok((ctx.counts.fill || 0) + (ctx.counts.stroke || 0) > 0, id + ' 应当绘制矢量路径');
   }
 });
 

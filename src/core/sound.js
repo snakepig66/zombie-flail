@@ -166,10 +166,11 @@ export class Sound {
   // 链锤扫中僵尸后的爆炸。连击越高音调越高，像一路往上爬的音阶。
   boom(combo) {
     if (!this._gate('boom', 30)) return;
-    const step = Math.min(12, combo || 1);
+    const step = Math.min(18, combo || 1);
     const freq = 330 * Math.pow(2, step / 12);
     this.noise({ dur: 0.16, gain: 0.16, freq: 1800, sweep: 200 });
     this.tone({ type: 'triangle', freq, slide: freq * 0.5, dur: 0.18, gain: 0.12 });
+    if (step >= 10) this.tone({ type: 'sine', freq: freq * 1.5, dur: 0.12, gain: 0.05 });
   }
 
   // 机架被晃坏：金属摩擦的刺耳声，接着是断电一样的下坠
@@ -233,5 +234,102 @@ export class Sound {
   shoot() {
     if (!this._gate('shoot', 50)) return;
     this.tone({ type: 'sine', freq: 740, slide: 1180, dur: 0.08, gain: 0.06 });
+  }
+
+  // ---- 新玩法音效 ----
+
+  // 甩鞭蓄势与命中
+  whoosh(speed) {
+    if (!this._gate('whoosh', 240)) return;
+    const k = Math.min(1, Math.max(0.2, ((speed || 1800) - 1600) / 1400));
+    this.noise({ dur: 0.12, gain: 0.045 * k, filter: 'bandpass', freq: 650 + k * 700, sweep: 320 });
+  }
+
+  whip(primed) {
+    if (!this._gate('whip', primed ? 180 : 60)) return;
+    if (primed) {
+      this.tone({ type: 'sine', freq: 620, slide: 1180, dur: 0.11, gain: 0.07 });
+      return;
+    }
+    this.noise({ dur: 0.16, gain: 0.28, filter: 'bandpass', freq: 2800, sweep: 520 });
+    this.tone({ type: 'sawtooth', freq: 1100, slide: 210, dur: 0.13, gain: 0.13 });
+  }
+
+  // 保龄球互撞 / 撞墙
+  knock() {
+    if (!this._gate('knock', 45)) return;
+    this.tone({ type: 'triangle', freq: 290, slide: 120, dur: 0.09, gain: 0.13 });
+    this.noise({ dur: 0.06, gain: 0.09, freq: 1100, sweep: 360 });
+  }
+
+  wallSlam() {
+    if (!this._gate('wallSlam', 55)) return;
+    this.noise({ dur: 0.14, gain: 0.22, freq: 950, sweep: 140 });
+    this.tone({ type: 'square', freq: 150, slide: 55, dur: 0.14, gain: 0.13 });
+  }
+
+  // 反弹酸液弹
+  deflectShot() {
+    if (!this._gate('deflectShot', 50)) return;
+    this.tone({ type: 'triangle', freq: 580, slide: 1460, dur: 0.13, gain: 0.14 });
+    this.tone({ type: 'sine', freq: 1160, slide: 1840, dur: 0.09, gain: 0.08, delay: 0.03 });
+  }
+
+  // 炸药桶 / 炸弹尸大爆
+  barrelBoom() {
+    if (!this._gate('barrelBoom', 60)) return;
+    this.noise({ dur: 0.55, gain: 0.36, freq: 1500, sweep: 65 });
+    this.tone({ type: 'sine', freq: 110, slide: 34, dur: 0.48, gain: 0.32 });
+    this.tone({ type: 'sawtooth', freq: 220, slide: 55, dur: 0.24, gain: 0.10, filter: 'lowpass', filterFreq: 700 });
+  }
+
+  // 道具拾取 / 回血 / 护盾破裂
+  pickup() {
+    if (!this._gate('pickup', 40)) return;
+    [660, 880, 1175].forEach((f, i) => this.tone({ type: 'triangle', freq: f, dur: 0.11, gain: 0.10, delay: i * 0.04 }));
+  }
+
+  heal() {
+    if (!this._gate('heal', 80)) return;
+    [523, 659, 784, 1046].forEach((f, i) => this.tone({ type: 'sine', freq: f, dur: 0.16, gain: 0.11, delay: i * 0.05 }));
+  }
+
+  shieldBreak() {
+    this.noise({ dur: 0.22, gain: 0.22, filter: 'highpass', freq: 1600, sweep: 600 });
+    this.tone({ type: 'triangle', freq: 1320, slide: 420, dur: 0.22, gain: 0.14 });
+  }
+
+  // 元素特效：雷弧 / 霜冻 / 灼烧融合
+  zap() {
+    if (!this._gate('zap', 70)) return;
+    this.tone({ type: 'sawtooth', freq: 1480, slide: 420, dur: 0.09, gain: 0.08, filter: 'bandpass', filterFreq: 2000 });
+    this.noise({ dur: 0.06, gain: 0.09, filter: 'highpass', freq: 2400, sweep: 1100 });
+  }
+
+  freeze() {
+    if (!this._gate('freeze', 90)) return;
+    this.tone({ type: 'sine', freq: 1760, slide: 1240, dur: 0.12, gain: 0.06 });
+  }
+
+  burn() {
+    if (!this._gate('burn', 90)) return;
+    this.noise({ dur: 0.12, gain: 0.08, filter: 'bandpass', freq: 1400, sweep: 600 });
+  }
+
+  // 刷新强化 / 流派共鸣 / 完美波次 / 点金震荡
+  reroll() {
+    [520, 680, 920].forEach((f, i) => this.tone({ type: 'sine', freq: f, dur: 0.08, gain: 0.09, delay: i * 0.035 }));
+  }
+
+  synergy() {
+    [523, 659, 784, 988, 1318, 1568].forEach((f, i) => this.tone({ type: 'triangle', freq: f, dur: 0.22, gain: 0.12, delay: i * 0.06 }));
+  }
+
+  perfectWave() {
+    [587, 740, 880, 1175].forEach((f, i) => this.tone({ type: 'triangle', freq: f, dur: 0.18, gain: 0.12, delay: i * 0.065 }));
+  }
+
+  goldWave() {
+    [988, 1318, 1568, 2093].forEach((f, i) => this.tone({ type: 'square', freq: f, dur: 0.11, gain: 0.06, delay: i * 0.04 }));
   }
 }

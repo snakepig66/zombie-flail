@@ -7,7 +7,7 @@
 
 import { Rng } from '../core/rng.js';
 import { clamp } from '../core/math.js';
-import { SWING, SWING_RELICS, SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, RARITY_KEYS } from './data.js';
+import { SWING, SWING_RELICS, SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, RARITY_KEYS, SYNERGIES } from './data.js';
 
 // 升到下一级需要的经验
 export function xpNeed(level) { return SWING.xpPerLevel + (level - 1) * SWING.xpGrow; }
@@ -34,14 +34,17 @@ export class Swing {
     this.view = { left: this.field.left, right: this.field.right, top: this.field.top, bottom: this.field.bottom };
     this.talents = o.talents || {};
     this.mods = o.mods || {};
+    this.effect = o.effect || 'none';     // 装备链锤的元素特效（每日/好友挑战为 'none'）
     this.level = 1;
     this.xp = 0;
     this.pending = 0;                     // 待领取的升级次数
-    // 起始生命：天赋加生命，每日词条可以增减，但至少留 1 点
-    this.lives = Math.max(1, SWING.lives + Math.floor((this.talents.life || 0) / 4) + (this.mods.life || 0));
+    this.rerolls = SWING.rerolls;         // 升级界面刷新次数（击杀僵尸王 +1）
+    // 起始生命：天赋每 5 级加 1 点生命，每日词条可以增减，但至少留 1 点
+    this.lives = Math.max(1, SWING.lives + Math.floor((this.talents.life || 0) / 5) + (this.mods.life || 0));
     this.maxLives = this.lives;
     this.relics = {};
     this.bossRelics = [];
+    this.synergies = {};                  // 已觉醒的流派组合共鸣
     this.overloads = 0;                   // 强化全部拿满后折算成伤害的升级次数
     this.cleared = false;                 // 是否已经撑过 SWING.waves 波，之后进入无尽模式
     this.wave = 0;
@@ -53,6 +56,18 @@ export class Swing {
     this.time = 0;
     this.grace = SWING.openGrace;      // 开局保护：这段时间里僵尸碰到支点不扣生命
     this.shield = 0;                      // 被击中后的短暂无敌
+    this.brainShield = false;             // 拾取护盾道具后可抵挡 1 次伤害
+    this.magnetTimer = 0;                 // 拾取大磁铁后全图吸金币
+    this.leechMeter = 0;                  // 狂怒强化累计回血槽
+    this.goldKillCount = 0;               // 黄金锤点金震荡计数
+    this.whipTimer = 0;                   // 甩鞭蓄势窗口
+    this.whipCd = 0;                      // 甩鞭触发冷却
+    this.prevCoreDir = null;
+    this.prevCoreSpeed = 0;
+    this.waveDamaged = false;             // 本波是否受过伤（用于无伤奖励）
+    this.waveEvent = '';                  // 本波特殊事件：barrels / doubleGold / swarm
+    this.extraGoldAt = -1;
+    this.swarmBonus = 0;
     this.combo = 0;                       // 当前连击（短时间内连续引爆）
     this.comboTimer = 0;
     this.maxCombo = 0;
@@ -67,12 +82,11 @@ export class Swing {
     const py0 = this.world ? 0 : this.field.bottom - SWING.chainLen - 40;
     this.target = { x: px0, y: py0 };
     this.pivot = { x: px0, y: py0, vx: 0, vy: 0 };
-    // 摇杆操作：stick 是推杆的偏移（-1~1 的两个分量，推满为 1），anchor 是握住时脑子所在的位置。
-    // 摇杆推多远，脑子就在 anchor 上挪多远；同时 anchor 沿推的方向持续行走。
+    // 摇杆操作：stick 是推杆的偏移（-1~1 的两个分量，推满为 1），stickAnchor 是转圈圆心。
     this.stick = null;
     this.stickAnchor = { x: px0, y: py0 };
     this.stickMean = { x: 0, y: 0 };
-    this.walkScale = 1;                  // 行走速度按屏幕宽度换算（375 宽的手机为 1）；场景里设置
+    this.walkScale = 1;
     // 链锤：被链子拴住的重锤
     // 链锤自然垂在支点下方：这是甩链锤的起手姿势，也是稳定平衡点
     this.core = { x: this.pivot.x, y: this.pivot.y + SWING.chainLen, vx: 0, vy: 0 };
@@ -85,9 +99,17 @@ export class Swing {
     this.shots = [];                      // 场上的僵尸
     this.coins = [];
     this.bolts = [];                      // 甩动时飞出的火星
+    this.barrels = [];                    // 场上的炸药桶
+    this.pickups = [];                    // 场上的战术补给道具
+    this.enemyShots = [];                 // 酸液僵尸吐出的弹丸（可被链锤反杀）
+    this.barrelTimer = SWING.barrelGap * 0.55;
     this.spawnTimer = 0;
     this.waveTimer = 0;
-    this.stats = { kills: 0, bosses: 0, bossLeaks: 0, crits: 0, bounces: 0, maxCombo: 0, coins: 0, relics: 0, pickups: 0, damage: 0, shells: 0 };
+    this.stats = {
+      kills: 0, bosses: 0, bossLeaks: 0, crits: 0, bounces: 0, maxCombo: 0, coins: 0,
+      relics: 0, pickups: 0, damage: 0, shells: 0,
+      whips: 0, knockKills: 0, wallSlams: 0, deflects: 0, barrels: 0, perfectWaves: 0, pickupsGot: 0,
+    };
     // demo：主页标题区里的展示对局。僵尸更密，也不会失败
     this.demo = !!o.demo;
     this.startWave(1);
@@ -110,13 +132,12 @@ export class Swing {
   // 第二个锤头的链长：同样跟着每日词条伸缩
   get chain2Len() { return SWING.chain2Len * (this.mods.reach || 1); }
   // 麒麟臂：手臂的拖拽更有力，链锤更容易被甩到高速（高速才有高伤害）。
-  // 麒麟臂天赋每 3 级同样 +12%，两者相加后最多 3.6 倍
+  // 麒麟臂天赋每级 +4%，与局内强化相加后最多 3.6 倍
   get handBoost() {
-    const k = this.lv('wind') + Math.floor((this.talents.bounce || 0) / 3);
-    return Math.min(3.6, 1 + 0.12 * k + (this.stack('boss_swift', 0.4, 0.2) - 1));
+    return Math.min(3.6, 1 + 0.12 * this.lv('wind') + 0.04 * (this.talents.bounce || 0) + (this.stack('boss_swift', 0.4, 0.2) - 1));
   }
   get coreSize() {
-    return SWING.coreSize * (1 + 0.14 * this.lv('giant')) * (1 + 0.06 * Math.floor((this.talents.balls || 0) / 3))
+    return SWING.coreSize * (1 + 0.14 * this.lv('giant')) * (1 + 0.02 * (this.talents.balls || 0))
       * this.stack('boss_reach', 0.45, 0.2) * (this.mods.size || 1) * (this.overdrive > 0 ? SWING.overdriveSize : 1);
   }
   get critChance() { return Math.min(0.8, SWING.critChance + 0.06 * this.lv('scope') + (this.mods.crit || 0)); }
@@ -133,6 +154,25 @@ export class Swing {
   get shotHpBase() { return 1 + (this.mods.shotHp || 0); }
   // 强化全部拿满之后，多出来的升级折算成伤害：无尽模式里玩家还在成长
   get overload() { return 1 + SWING.overload * (this.overloads || 0); }
+  // 元素与流派衍生数值
+  get arcTargets() { return (this.effect === 'shock' ? 2 : 0) + this.lv('arc'); }
+  get frostRatio() { return Math.min(0.45, (this.effect === 'frost' ? 0.28 : 0) + this.lv('frost') * 0.08); }
+  get burnRate() { return (this.effect === 'burn' ? 0.22 : 0) + this.lv('fire') * 0.18; }
+  get chargeMult() { return 1 + this.lv('leech') * 0.12; }
+  get blastBonus() { return this.hasSynergy('blast_master') ? 1.25 : 1; }
+  get coinMagnetR() {
+    return (SWING.coinMagnetR + this.lv('magnet') * 45) * (this.effect === 'gale' ? 1.35 : 1) + this.bossCount('boss_magnet') * 70;
+  }
+  hasSynergy(id) { return !!(this.synergies && this.synergies[id]); }
+  checkSynergies() {
+    for (const syn of SYNERGIES) {
+      if (this.synergies[syn.id]) continue;
+      if (syn.need(this)) {
+        this.synergies[syn.id] = true;
+        this.events.push({ type: 'synergy', id: syn.id, name: syn.name, desc: syn.desc, color: syn.color });
+      }
+    }
+  }
 
   // ---- 输入 ----
   // 手指按下或移动：记下手指想去的位置。支点会在下一帧朝它加速。
@@ -145,14 +185,9 @@ export class Swing {
   setPointer(sx, sy) { this.setPivot(this.view.left + sx, this.view.top + sy); }
   release() { this.holding = false; this.stick = null; }
 
-  // 摇杆：dx、dy 是推杆相对底座的偏移（屏幕像素，推满时长度等于 stickRadius × walkScale）。
-  // 推杆偏移是相对「转圈圆心」（stickAnchor）而言的。圆心只有往一边推着走时才会移动；
-  // 按下、松手、升级后重新按下都不会改变它。
-  // 以前每次按下都把圆心重置到脑子当时的位置：升级时游戏会松开手指，脑子停在圆上的随机一点，
-  // 重新按下后圆心就往那边跳约 100 像素，几十次升级后漂到场地边缘（实测单局均值 11 波，不松手是 20 波）。
   setStick(dx, dy) {
     if (!this.holding || !this.stick) {
-      this.stickMean.x = 0; this.stickMean.y = 0;      // 推杆朝向的滑动平均：它指向哪边，脑子就往哪边走
+      this.stickMean.x = 0; this.stickMean.y = 0;
       this.stick = { x: 0, y: 0 };
     }
     this.holding = true;
@@ -163,11 +198,7 @@ export class Swing {
     this.stick.x = x; this.stick.y = y;
     this.placeStick();
   }
-  // 推杆偏移 1 个屏幕像素，脑子在世界里要挪多少像素。
-  // 直接按住时，手指在屏幕上挪 1 像素，镜头追上之后脑子正好停在手指下面：脑子在世界里挪的是 1 / (1 − 镜头跟随比例)。
-  // 摇杆用同样的换算，两种操作的手感才一样。没有镜头（矩形场地）时就是 1:1。
   get stickGain() { return SWING.stickRadius * this.walkScale / (this.world ? 1 - this.world.k : 1); }
-  // 脑子要去的位置 = 行走基准 + 推杆偏移
   placeStick() {
     const k = this.stickGain, st = this.stick, a = this.stickAnchor;
     this.target.x = a.x + st.x * k; this.target.y = a.y + st.y * k;
@@ -280,6 +311,7 @@ export class Swing {
     };
     this.core2Speed = 0;
     this.events.push({ type: 'twin' });
+    this.checkSynergies();
   }
 
   // 升级列表里现在会不会出现「双锤」
@@ -302,8 +334,27 @@ export class Swing {
     this.goldAt = n >= SWING.goldWave ? Math.floor(this.toSpawn * 0.5) : -1;
     // 这一波的僵尸王有没有被打掉：决定波次结束时有没有僵尸王强化
     this.bossDown = false;
+    this.waveDamaged = false;
+    this.waveEvent = '';
+    this.extraGoldAt = -1;
+    this.swarmBonus = 0;
+    // 世界场地里的特殊波次事件（保持矩形测试模式的波次单调性不受影响）
+    if (this.world && !this.demo && n >= 4 && (n % 5 === 4 || (n > 5 && this.rng.chance(0.28)))) {
+      const r = this.rng.next();
+      if (r < 0.34) {
+        this.waveEvent = 'barrels';
+        this.spawnBarrel();
+        this.spawnBarrel();
+      } else if (r < 0.67) {
+        this.waveEvent = 'doubleGold';
+        this.extraGoldAt = Math.max(1, Math.floor(this.toSpawn * 0.25));
+      } else {
+        this.waveEvent = 'swarm';
+        this.swarmBonus = Math.max(2, Math.round(this.toSpawn * 0.25));
+      }
+    }
     this.state = 'aim';
-    this.events.push({ type: 'wave', wave: n });
+    this.events.push({ type: 'wave', wave: n, waveEvent: this.waveEvent });
     if (n % 5 === 0) this.events.push({ type: 'bossWave', name: '僵尸王' });
     // 展示对局：僵尸密集一些，画面上才一直有东西可打
     if (this.demo) { this.toSpawn = 40; this.spawnGap = 0.22; this.armorBudget = 8; this.goldAt = 14; }
@@ -350,50 +401,69 @@ export class Swing {
     return this.spawnPoint(Math.atan2(best.y - p.y, best.x - p.x) + this.rng.range(-0.25, 0.25), m);
   }
 
-  // 生成一颗僵尸。forceKind 省略时按波次随机决定种类（普通 / 分裂 / 冲刺）。
-  spawnShot(forceKind) {
+  // 生成一颗僵尸。forceKind 省略时按波次随机决定种类（普通 / 寄生 / 狂奔 / 炸弹 / 酸液）。
+  // angleOpt 与 distOpt 用来成群刷怪时让几只僵尸从同一方向紧挨着冲出来
+  spawnShot(forceKind, angleOpt) {
     const f = this.field;
     // 僵尸王：每 5 波的最后一只。它永远不会带铁锅
-    const boss = this.wave % 5 === 0 && this.toSpawn === 0;
+    const boss = !forceKind && this.wave % 5 === 0 && this.toSpawn === 0;
     // 从场外出现，朝支点飞过来。目标会自己送上门，玩家只需要挥出去扫。
     // 展示对局的场地很小：僵尸从紧贴场地边缘的一圈出现
-    const pt = boss && !this.demo ? this.farSpawn(SWING.spawnMargin) : this.pickSpawn(this.demo ? 14 : SWING.spawnMargin, this.demo ? 0 : SWING.spawnMinDist);
+    const pt = boss && !this.demo
+      ? this.farSpawn(SWING.spawnMargin)
+      : angleOpt != null
+        ? this.spawnPoint(angleOpt, this.demo ? 14 : SWING.spawnMargin)
+        : this.pickSpawn(this.demo ? 14 : SWING.spawnMargin, this.demo ? 0 : SWING.spawnMinDist);
     const x = pt.x, y = pt.y;
     const aim = Math.atan2(this.pivot.y - y, this.pivot.x - x) + this.rng.range(-0.12, 0.12);
     const roll = this.rng.next();
     const hue = this.rng.int(0, 359);
-    // 种类：普通 / 分裂 / 冲刺。展示对局里只有普通僵尸，首页的小画面才不会被新东西抢戏
+    // 种类：普通 / 寄生 / 狂奔 / 炸弹 / 酸液。展示对局里只有普通僵尸
     let kind = forceKind || 'basic';
     if (!forceKind && !boss && !this.demo) {
-      const splitShare = this.wave >= SWING.splitWave ? Math.min(SWING.splitShareMax, SWING.splitShare + (this.wave - SWING.splitWave) * 0.02) : 0;
-      const dashShare = this.wave >= SWING.dashWave ? Math.min(SWING.dashShareMax, SWING.dashShare + (this.wave - SWING.dashWave) * 0.02) : 0;
-      if (roll < splitShare) kind = 'split';
-      else if (roll < splitShare + dashShare) kind = 'dash';
+      const splitShare = this.wave >= SWING.splitWave ? Math.min(0.14, SWING.splitShare + (this.wave - SWING.splitWave) * 0.015) : 0;
+      const dashShare = this.wave >= SWING.dashWave ? Math.min(0.12, SWING.dashShare + (this.wave - SWING.dashWave) * 0.015) : 0;
+      const bomberShare = this.world && this.wave >= SWING.bomberWave ? Math.min(SWING.bomberShareMax, SWING.bomberShare + (this.wave - SWING.bomberWave) * 0.01) : 0;
+      const spitterShare = this.world && this.wave >= SWING.spitterWave ? Math.min(SWING.spitterShareMax, SWING.spitterShare + (this.wave - SWING.spitterWave) * 0.01) : 0;
+      let acc = splitShare;
+      if (roll < acc) kind = 'split';
+      else if (roll < (acc += dashShare)) kind = 'dash';
+      else if (roll < (acc += bomberShare)) kind = 'bomber';
+      else if (roll < (acc += spitterShare)) kind = 'spitter';
     }
     // 铁锅僵尸：外面包着几层钢板，必须撞碎壳才能打爆本体。只有普通僵尸会带铁锅
     const armored = !boss && kind === 'basic' && this.wave >= SWING.armorWave && this.armorBudget > 0;
     if (armored) this.armorBudget--;
     const beyond = Math.max(0, this.wave - SWING.waves);
-    const sp = this.shotSpeedBase * (1 + 0.025 * (this.wave - 1)) * Math.pow(1 + SWING.endlessSpeed, beyond) * (boss ? SWING.bossSpeed : 1);
+    const sp = this.shotSpeedBase * (1 + 0.025 * (this.wave - 1)) * Math.pow(1 + SWING.endlessSpeed, beyond)
+      * (boss ? SWING.bossSpeed : kind === 'bomber' ? 0.78 : kind === 'spitter' ? 0.92 : 1);
     const hp = waveHpMult(this.wave) * (1 + SWING.endlessHp * beyond) * this.shotHpBase
       * (boss ? SWING.bossHp : SWING.shotHp) * (armored ? SWING.armorHp : 1)
-      * (kind === 'split' ? SWING.splitHp : 1) * (kind === 'dash' ? SWING.dashHp : 1);
-    const r = (boss ? SWING.bossSize : SWING.shotSize) * this.rng.range(0.85, 1.15) * (kind === 'split' ? 1.25 : kind === 'dash' ? 0.9 : 1);
+      * (kind === 'split' ? SWING.splitHp : 1)
+      * (kind === 'dash' ? SWING.dashHp : 1)
+      * (kind === 'bomber' ? SWING.bomberHp : 1)
+      * (kind === 'spitter' ? SWING.spitterHp : 1);
+    const r = (boss ? SWING.bossSize : SWING.shotSize) * this.rng.range(0.85, 1.15)
+      * (kind === 'split' ? 1.25 : kind === 'dash' ? 0.9 : kind === 'bomber' ? 1.22 : kind === 'spitter' ? 1.0 : 1);
     this.shots.push({
       id: this.rng.int(1, 1e9), x, y, vx: Math.cos(aim) * sp, vy: Math.sin(aim) * sp, hp, maxHp: hp,
       r, boss, dead: false, kind,
-      // 寄生僵尸固定是紫色、狂奔僵尸固定是橙红色：靠颜色和造型一眼分得出来
-      hue: kind === 'split' ? 285 : kind === 'dash' ? 12 : hue, hitFlash: 0, chain: 0, born: this.time,
+      // 寄生紫色、狂奔橙红、炸弹琥珀黄、酸液毒绿
+      hue: kind === 'split' ? 285 : kind === 'dash' ? 12 : kind === 'bomber' ? 36 : kind === 'spitter' ? 105 : hue,
+      hitFlash: 0, chain: 0, born: this.time,
       // 每颗僵尸自己的基准速度：僵尸王比普通僵尸慢，不能被「不低于基准速度」的规则抬回去
       baseSpeed: sp,
       // 僵尸王匀速飞行：不加速
       noAccel: boss,
       // 铁锅层数：通关前都是一层（要撞两次才能打爆），通关之后每 5 波加一层，最多三层。
-      // 两层以上的壳很硬：实测两层壳出现在哪一波，匀速画圈的打法就停在哪一波，
-      // 所以把它放在无尽模式里当加压手段，不挡在通关之前
       shell: armored ? (this.wave <= SWING.waves ? 1 : Math.min(SWING.shellMax, 2 + Math.floor((this.wave - SWING.waves - 1) / 5))) : 0,
-      // 狂奔僵尸的状态：approach 追踪 → windup 蓄力 → dash 冲刺
-      phase: 'approach', timer: 0, dashCd: 0, aim: aim,
+      // 狂奔/酸液僵尸的状态：approach 追踪 → windup 蓄力 → dash 冲刺
+      phase: 'approach', timer: 0, dashCd: 0, spitCd: SWING.spitterCd * 0.55, aim: aim,
+      // 炸弹僵尸引信状态
+      armed: false, fuse: 0,
+      // 击飞保龄球物理 & 元素状态
+      knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0,
+      slowTimer: 0, slowAmt: 0, burnTimer: 0, burnDps: 0,
       // 僵尸王的召唤计时
       summon: SWING.bossSummonGap * 0.7,
     });
@@ -475,6 +545,7 @@ export class Swing {
     // 没有这一步的话，玩家把支点挪开之后，僵尸会从原来的位置擦过去继续往前飞，再也碰不到任何东西，整局就卡在这一波。
     // 硬保险：僵尸在场上待得太久，就直线冲向支点，保证每一颗都一定会了结
     const late = this.time - (s.born || 0) > SWING.shotLifetime;
+    const slow = s.slowTimer > 0 ? (1 - (s.slowAmt || 0)) : 1;
     const sp = Math.hypot(s.vx, s.vy) || 1;
     const want = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x);
     let cur = Math.atan2(s.vy, s.vx);
@@ -485,12 +556,12 @@ export class Swing {
     const turn = late ? 0 : clamp(diff, -1, 1) * SWING.shotTurn * dt;
     const ns = Math.max(sp, s.baseSpeed || this.shotSpeedBase) * (1 + (s.noAccel ? 0 : SWING.shotAccel * dt));
     s.vx = Math.cos(cur + turn) * ns; s.vy = Math.sin(cur + turn) * ns;
-    s.x += s.vx * dt; s.y += s.vy * dt;
+    s.x += s.vx * slow * dt; s.y += s.vy * slow * dt;
     if (canDash && !late) {
-      s.dashCd = (s.dashCd || 0) - dt;
+      s.dashCd = (s.dashCd || 0) - dt * slow;
       if (s.dashCd <= 0 && Math.hypot(this.pivot.x - s.x, this.pivot.y - s.y) < SWING.dashRange) {
         s.phase = 'windup';
-        s.timer = SWING.dashWindup;
+        s.timer = SWING.dashWindup * (s.slowTimer > 0 ? 1.45 : 1);
         s.vx = 0; s.vy = 0;
         s.aim = want;
         this.events.push({ type: 'dashWarn', x: s.x, y: s.y });
@@ -498,8 +569,54 @@ export class Swing {
     }
   }
 
+  // 酸液僵尸：停在射程处蓄力，吐出可被链锤抽飞反杀的酸液弹
+  moveSpitter(s, dt) {
+    const slow = s.slowTimer > 0 ? (1 - (s.slowAmt || 0)) : 1;
+    const dx = this.pivot.x - s.x, dy = this.pivot.y - s.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const want = Math.atan2(dy, dx);
+    if (s.phase === 'spitWindup') {
+      s.aim = want;
+      s.timer -= dt * slow;
+      if (s.timer <= 0) {
+        s.phase = 'approach';
+        s.spitCd = SWING.spitterCd;
+        const spd = SWING.acidSpeed * (1 + 0.015 * Math.min(20, this.wave));
+        this.enemyShots.push({
+          x: s.x + Math.cos(want) * (s.r + 6),
+          y: s.y + Math.sin(want) * (s.r + 6),
+          vx: Math.cos(want) * spd,
+          vy: Math.sin(want) * spd,
+          px: s.x, py: s.y,
+          r: SWING.acidSize,
+          deflected: false,
+          life: 4.5,
+          dead: false,
+        });
+        this.events.push({ type: 'spit', x: s.x, y: s.y });
+      }
+      return;
+    }
+    const late = this.time - (s.born || 0) > SWING.shotLifetime * 1.6;
+    if (dist > SWING.spitterRange || late) {
+      const sp = s.baseSpeed || this.shotSpeedBase;
+      s.vx = Math.cos(want) * sp; s.vy = Math.sin(want) * sp;
+      s.x += s.vx * slow * dt; s.y += s.vy * slow * dt;
+    } else {
+      s.vx = 0; s.vy = 0;
+    }
+    s.spitCd = (s.spitCd || 0) - dt * slow;
+    if (!late && dist <= SWING.spitterRange + 85 && s.spitCd <= 0) {
+      s.phase = 'spitWindup';
+      s.timer = SWING.spitterWindup * (s.slowTimer > 0 ? 1.35 : 1);
+      s.aim = want;
+      this.events.push({ type: 'spitWarn', x: s.x, y: s.y });
+    }
+  }
+
   // 狂奔僵尸的蓄力与冲刺：蓄力时停在原地瞄准，冲刺时沿直线飞、不转向
   moveDash(s, dt) {
+    const slow = s.slowTimer > 0 ? (1 - (s.slowAmt || 0) * 0.6) : 1;
     s.timer -= dt;
     if (s.phase === 'windup') {
       s.vx = 0; s.vy = 0;
@@ -513,7 +630,7 @@ export class Swing {
       }
       return;
     }
-    s.x += s.vx * dt; s.y += s.vy * dt;
+    s.x += s.vx * slow * dt; s.y += s.vy * slow * dt;
     if (s.timer <= 0) {
       // 冲完了：回到普通追踪，速度降回正常水平
       s.phase = 'approach';
@@ -533,11 +650,324 @@ export class Swing {
     s.x += s.vx * k * dt; s.y += s.vy * k * dt;
   }
 
+  // ---- 场地交互：炸药桶 / 补给道具 / 点金震荡 / 甩鞭 / 保龄球 / 元素 ----
+  spawnBarrel() {
+    if (!this.world || this.demo) return;
+    const cap = SWING.barrelMax + (this.waveEvent === 'barrels' ? 1 : 0);
+    if (this.barrels.length >= cap) return;
+    for (let i = 0; i < 10; i++) {
+      const a = this.rng.range(0, Math.PI * 2);
+      const dist = this.rng.range(115, 330);
+      let x = this.pivot.x + Math.cos(a) * dist;
+      let y = this.pivot.y + Math.sin(a) * dist;
+      const wa = Math.atan2(y, x);
+      const maxR = Math.max(40, this.worldR(wa) - 65);
+      const wd = Math.hypot(x, y);
+      if (wd > maxR) { x = Math.cos(wa) * maxR; y = Math.sin(wa) * maxR; }
+      if (Math.hypot(x - this.pivot.x, y - this.pivot.y) < 95) continue;
+      if (this.barrels.some(b => !b.dead && Math.hypot(b.x - x, b.y - y) < 85)) continue;
+      this.barrels.push({ x, y, r: SWING.barrelSize, dead: false, born: this.time });
+      this.events.push({ type: 'barrelSpawn', x, y });
+      return;
+    }
+  }
+
+  detonateBarrel(b, depth) {
+    if (!b || b.dead) return;
+    b.dead = true;
+    const d0 = depth || 0;
+    const radius = SWING.barrelRadius * this.blastBonus;
+    const dmg = SWING.barrelDmg * this.atk;
+    this.stats.barrels++;
+    this.events.push({ type: 'barrelBoom', x: b.x, y: b.y, radius });
+    for (const o of this.shots) {
+      if (o.dead || o.fresh > 0) continue;
+      const dx = o.x - b.x, dy = o.y - b.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < radius + o.r) {
+        if (o.shell > 0) {
+          this.stats.shells += o.shell;
+          this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.shell, byChain: true });
+          o.shell = 0;
+        }
+        o.hp -= dmg;
+        o.hitFlash = 0.14;
+        if (o.hp <= 0) this.explode(o, Math.min(SWING.chainDepth, d0 + 1), false);
+        else if (!o.boss && o.kind !== 'gold') {
+          const nd = dist || 1;
+          this.applyKnock(o, dx / nd, dy / nd, 1500, false);
+        }
+      }
+    }
+    if (d0 < 3) {
+      for (const other of this.barrels) {
+        if (!other.dead && Math.hypot(other.x - b.x, other.y - b.y) < radius + other.r) {
+          this.detonateBarrel(other, d0 + 1);
+        }
+      }
+    }
+  }
+
+  spawnPickup(x, y, forceKind) {
+    if (!this.world || this.demo) return;
+    if (this.pickups.length >= 4) return;
+    let kind = forceKind;
+    if (!kind) {
+      const r = this.rng.next();
+      const hurt = this.lives < this.maxLives;
+      if (r < (hurt ? 0.28 : 0.12)) kind = 'heal';
+      else if (r < (hurt ? 0.56 : 0.45)) kind = 'charge';
+      else if (r < (hurt ? 0.80 : 0.75)) kind = 'magnet';
+      else kind = 'shield';
+    }
+    const p = { x, y, r: 16, kind, life: SWING.pickupLife, maxLife: SWING.pickupLife, done: false };
+    this.clampPoint(p, 48);
+    this.pickups.push(p);
+    this.events.push({ type: 'pickupSpawn', x: p.x, y: p.y, kind });
+  }
+
+  collectPickup(p) {
+    if (!p || p.done) return;
+    p.done = true;
+    this.stats.pickupsGot++;
+    if (p.kind === 'heal') {
+      if (this.lives < this.maxLives) this.lives++;
+      else {
+        const bonus = 30;
+        this.coinCount += bonus; this.stats.coins += bonus;
+        if (this.overdrive <= 0) {
+          this.charge += 20;
+          if (this.charge >= 100) this.startOverdrive();
+        }
+      }
+    } else if (p.kind === 'charge') {
+      if (this.overdrive <= 0) {
+        this.charge += 28;
+        if (this.charge >= 100) this.startOverdrive();
+      } else {
+        this.overdrive = Math.min(SWING.overdriveTime + 1.5, this.overdrive + 1.2);
+      }
+    } else if (p.kind === 'magnet') {
+      this.magnetTimer = SWING.magnetTime;
+    } else if (p.kind === 'shield') {
+      this.brainShield = true;
+    }
+    this.events.push({ type: 'pickup', kind: p.kind, x: p.x, y: p.y });
+  }
+
+  goldWave() {
+    this.events.push({ type: 'goldWave', x: this.pivot.x, y: this.pivot.y });
+    for (const c of this.coins) {
+      if (!c.done) { c.done = true; this.collect(c.value); }
+    }
+    for (const s of this.shots) {
+      if (s.dead || s.fresh > 0 || s.kind === 'gold') continue;
+      const dx = s.x - this.pivot.x, dy = s.y - this.pivot.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d < 290 && !s.boss) this.applyKnock(s, dx / d, dy / d, 1400, false);
+    }
+  }
+
+  explodeBomber(s, depth) {
+    if (s.exploded) return;
+    s.exploded = true;
+    const radius = SWING.bomberRadius * this.blastBonus;
+    const dmg = SWING.bomberDmg * this.atk;
+    this.events.push({ type: 'bomberBoom', x: s.x, y: s.y, radius });
+    for (const o of this.shots) {
+      if (o.dead || o === s || o.fresh > 0) continue;
+      const dx = o.x - s.x, dy = o.y - s.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < radius + o.r) {
+        if (o.shell > 0) {
+          this.stats.shells += o.shell;
+          this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.shell, byChain: true });
+          o.shell = 0;
+        }
+        o.hp -= dmg;
+        o.hitFlash = 0.14;
+        if (o.hp <= 0) this.explode(o, Math.min(SWING.chainDepth, (depth || 0) + 1), false);
+        else if (!o.boss && o.kind !== 'gold') {
+          const nd = dist || 1;
+          this.applyKnock(o, dx / nd, dy / nd, 1300, false);
+        }
+      }
+    }
+    for (const b of this.barrels) {
+      if (!b.dead && Math.hypot(b.x - s.x, b.y - s.y) < radius + b.r) {
+        this.detonateBarrel(b, (depth || 0) + 1);
+      }
+    }
+  }
+
+  rerollChoices() {
+    if (this.state !== 'levelup' || this.rerolls <= 0) return false;
+    this.rerolls--;
+    this.choices = this.rollChoices();
+    this.events.push({ type: 'reroll', left: this.rerolls });
+    return true;
+  }
+
+  updateWhip(dt) {
+    if (this.whipTimer > 0) this.whipTimer -= dt;
+    if (this.whipCd > 0) this.whipCd -= dt;
+    const c = this.core;
+    const sp = this.coreSpeed || 0;
+    const minSp = SWING.whipMinSpeed * (this.effect === 'gale' ? 0.85 : 1);
+    if (sp > 200) {
+      const dirX = c.vx / sp, dirY = c.vy / sp;
+      if (this.holding && this.whipCd <= 0 && sp >= minSp) {
+        const dot = this.prevCoreDir ? (dirX * this.prevCoreDir.x + dirY * this.prevCoreDir.y) : 1;
+        const sharpTurn = dot < 0.72 && this.prevCoreSpeed > 900;
+        const surge = sp - this.prevCoreSpeed > 360;
+        if (sharpTurn || surge) {
+          this.whipTimer = SWING.whipWindow;
+          this.whipCd = SWING.whipCd;
+          this.events.push({ type: 'whipPrime', x: c.x, y: c.y });
+        }
+      }
+      this.prevCoreDir = { x: dirX, y: dirY };
+    } else {
+      this.prevCoreDir = null;
+    }
+    this.prevCoreSpeed = sp;
+  }
+
+  applyElementalHit(s, isSecondary) {
+    const fr = this.frostRatio;
+    const br = this.burnRate;
+    const hadSlow = s.slowTimer > 0;
+    const hadBurn = s.burnTimer > 0;
+    if (fr > 0) {
+      s.slowTimer = Math.max(s.slowTimer || 0, 2.4);
+      s.slowAmt = Math.max(s.slowAmt || 0, fr);
+    }
+    if (br > 0) {
+      s.burnTimer = Math.max(s.burnTimer || 0, 3.0);
+      s.burnDps = Math.max(s.burnDps || 0, this.atk * br);
+    }
+    if (this.hasSynergy('melt') && !isSecondary && ((hadSlow && br > 0) || (hadBurn && fr > 0))) {
+      const meltDmg = this.atk * 0.5;
+      s.hp -= meltDmg;
+      this.stats.damage += meltDmg;
+      this.events.push({ type: 'melt', x: s.x, y: s.y });
+    }
+    const jumps = this.arcTargets;
+    if (jumps > 0 && !isSecondary) {
+      const seen = new Set([s]);
+      const points = [{ x: s.x, y: s.y }];
+      let cur = s;
+      const arcDmg = this.atk * 0.38 * (this.hasSynergy('thunder_twin') ? 1.4 : 1);
+      for (let j = 0; j < jumps; j++) {
+        let best = null, bestD = 165;
+        for (const o of this.shots) {
+          if (o.dead || o.fresh > 0 || seen.has(o)) continue;
+          const d = Math.hypot(o.x - cur.x, o.y - cur.y);
+          if (d < bestD) { bestD = d; best = o; }
+        }
+        if (!best) break;
+        seen.add(best);
+        points.push({ x: best.x, y: best.y });
+        if (best.shell > 0) {
+          best.shell--;
+          this.stats.shells++;
+          this.events.push({ type: 'crack', x: best.x, y: best.y, left: best.shell, n: 1, byChain: true });
+        } else {
+          best.hp -= arcDmg;
+          best.hitFlash = 0.08;
+          this.stats.damage += arcDmg;
+          if (fr > 0) { best.slowTimer = Math.max(best.slowTimer || 0, 1.8); best.slowAmt = Math.max(best.slowAmt || 0, fr * 0.8); }
+          if (best.hp <= 0) this.explode(best, 1, false);
+        }
+        cur = best;
+      }
+      if (points.length > 1) this.events.push({ type: 'arc', points });
+    }
+  }
+
+  applyKnock(s, ux, uy, sp, isWhip) {
+    if (!s || s.dead || s.kind === 'gold') return;
+    if (s.kind === 'bomber' && !s.armed) {
+      s.armed = true;
+      s.fuse = SWING.bomberFuse;
+      this.events.push({ type: 'bomberArm', x: s.x, y: s.y });
+    }
+    const mult = (isWhip ? 1.35 : 1) * (this.effect === 'gale' ? 1.3 : 1) * (s.boss ? 0.14 : 1);
+    const kSp = clamp(SWING.knockBase * (0.65 + sp / 2400) * mult, 0, SWING.knockMax);
+    s.knockVx = ux * kSp;
+    s.knockVy = uy * kSp;
+    s.knockTimer = s.boss ? 0.14 : 0.42;
+  }
+
+  updateKnock(s, dt) {
+    if (s.knockTimer <= 0) return;
+    s.knockTimer -= dt;
+    s.x += s.knockVx * dt;
+    s.y += s.knockVy * dt;
+    const damp = Math.exp(-SWING.knockDecay * dt);
+    s.knockVx *= damp;
+    s.knockVy *= damp;
+    const kSp = Math.hypot(s.knockVx, s.knockVy);
+    if (this.world) {
+      const n = this.clampPoint(s, s.r + 4);
+      if (n && kSp >= SWING.knockMinHit) {
+        const dmg = this.atk * SWING.wallSlamMult;
+        if (s.shell > 0) {
+          s.shell--; this.stats.shells++;
+          this.events.push({ type: 'crack', x: s.x, y: s.y, left: s.shell, n: 1 });
+        }
+        s.hp -= dmg; s.hitFlash = 0.14;
+        this.stats.damage += dmg;
+        this.stats.wallSlams++;
+        s.knockVx = -s.knockVx * 0.35; s.knockVy = -s.knockVy * 0.35; s.knockTimer = 0;
+        this.events.push({ type: 'wallSlam', x: s.x, y: s.y, dmg });
+        if (s.kind === 'bomber' && s.armed && s.hp > 0) s.fuse = Math.min(s.fuse, 0.01);
+        if (s.hp <= 0) { this.stats.knockKills++; this.explode(s, 0, false); }
+        return;
+      }
+    }
+    if (kSp >= SWING.knockMinHit && !s.dead) {
+      for (const o of this.shots) {
+        if (o === s || o.dead || o.fresh > 0 || o.knockCd > 0) continue;
+        const dx = o.x - s.x, dy = o.y - s.y;
+        const rr = s.r + o.r;
+        if (dx * dx + dy * dy <= rr * rr) {
+          o.knockCd = 0.25;
+          const dmg = this.atk * SWING.bowlingMult;
+          if (o.shell > 0) {
+            o.shell--; this.stats.shells++;
+            this.events.push({ type: 'crack', x: o.x, y: o.y, left: o.shell, n: 1, byChain: true });
+          } else {
+            o.hp -= dmg; o.hitFlash = 0.12;
+            this.stats.damage += dmg;
+          }
+          const d = Math.hypot(dx, dy) || 1;
+          o.knockVx = (dx / d) * kSp * 0.72;
+          o.knockVy = (dy / d) * kSp * 0.72;
+          o.knockTimer = o.boss ? 0.12 : 0.45;
+          s.knockVx *= 0.65; s.knockVy *= 0.65;
+          this.events.push({ type: 'knock', x: o.x, y: o.y, dmg });
+          if (s.kind === 'bomber' && s.armed) s.fuse = Math.min(s.fuse, 0.01);
+          if (o.hp <= 0 && !o.dead) { this.stats.knockKills++; this.explode(o, 1, false); }
+        }
+      }
+    }
+    if (s.knockTimer <= 0 || kSp < 45) { s.knockTimer = 0; s.knockVx = 0; s.knockVy = 0; }
+  }
+
   // 暴走槽攒满：进入暴走
   startOverdrive() {
     this.charge = 0;
     this.overdrive = SWING.overdriveTime;
     this.overdrives++;
+    // 清空敌方未反弹弹丸并震开贴脸尸群
+    this.enemyShots = this.enemyShots.filter(e => e.deflected);
+    for (const s of this.shots) {
+      if (s.dead || s.fresh > 0 || s.kind === 'gold') continue;
+      const dx = s.x - this.pivot.x, dy = s.y - this.pivot.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d < 210 && !s.boss) this.applyKnock(s, dx / d, dy / d, 1800, true);
+    }
     this.events.push({ type: 'overdrive' });
   }
 
@@ -570,6 +1000,7 @@ export class Swing {
     this.time += dt;
     if (this.grace > 0) this.grace -= dt;
     if (this.shield > 0) this.shield -= dt;
+    if (this.magnetTimer > 0) this.magnetTimer -= dt;
     if (this.overdrive > 0) {
       this.overdrive -= dt;
       if (this.overdrive <= 0) { this.overdrive = 0; this.events.push({ type: 'overdriveEnd' }); }
@@ -579,20 +1010,65 @@ export class Swing {
     this.updateCamera(dt);
     this.updatePivot(dt);
     this.updateCore(dt);
-    // 本波僵尸还没放完
-    if (this.toSpawn > 0) {
-      this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0) { this.spawnTimer += this.spawnGap; this.toSpawn--; this.spawnShot(); }
+    // 周期刷新炸药桶
+    if (this.world && !this.demo && this.wave >= 2) {
+      this.barrelTimer -= dt;
+      if (this.barrelTimer <= 0) {
+        this.barrelTimer = SWING.barrelGap;
+        this.spawnBarrel();
+      }
     }
-    // 钱袋僵尸：这一波放到一半时出现一颗
+    // 本波僵尸还没放完（第 3 波起偶发小群齐冲，增强割草爽感）
+    if (this.toSpawn > 0 || this.swarmBonus > 0) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        this.spawnTimer += this.spawnGap;
+        if (this.toSpawn > 0) {
+          if (this.world && !this.demo && this.wave >= 3 && this.toSpawn >= 3 && this.wave % 5 !== 0 && this.rng.chance(0.26)) {
+            const clumpA = this.rng.range(0, Math.PI * 2);
+            const n = Math.min(3, this.toSpawn);
+            for (let k = 0; k < n; k++) {
+              this.toSpawn--;
+              this.spawnShot(null, clumpA + (k - 1) * 0.14);
+            }
+          } else {
+            this.toSpawn--;
+            this.spawnShot();
+          }
+        } else if (this.swarmBonus > 0) {
+          this.swarmBonus--;
+          this.spawnShot();
+        }
+      }
+    }
+    // 钱袋僵尸：这一波放到一半时出现一颗（doubleGold 事件再加一颗）
     if (this.goldAt >= 0 && this.toSpawn <= this.goldAt) { this.goldAt = -1; this.spawnGold(); }
+    if (this.extraGoldAt >= 0 && this.toSpawn <= this.extraGoldAt) { this.extraGoldAt = -1; this.spawnGold(); }
     for (const s of this.shots) {
       if (s.dead) continue;
       if (s.hitFlash > 0) s.hitFlash -= dt;
       if (s.hitCd > 0) s.hitCd -= dt;
       if (s.fresh > 0) s.fresh -= dt;
+      if (s.knockCd > 0) s.knockCd -= dt;
+      if (s.slowTimer > 0) { s.slowTimer -= dt; if (s.slowTimer <= 0) s.slowAmt = 0; }
+      if (s.burnTimer > 0) {
+        s.burnTimer -= dt;
+        const bDmg = (s.burnDps || 0) * dt;
+        s.hp -= bDmg;
+        this.stats.damage += bDmg;
+        if (s.hp <= 0) { this.explode(s, 0, false); continue; }
+      }
+      if (s.armed && s.kind === 'bomber') {
+        s.fuse -= dt;
+        if (s.fuse <= 0) { this.explode(s, 0, false); continue; }
+      }
+      if (s.knockTimer > 0) {
+        this.updateKnock(s, dt);
+        if (s.dead) continue;
+      }
       const kind = s.kind || 'basic';
       if (kind === 'gold') this.moveGold(s, dt);
+      else if (kind === 'spitter') this.moveSpitter(s, dt);
       else if (s.phase === 'windup' || s.phase === 'dash') this.moveDash(s, dt);
       else this.moveHoming(s, dt, kind === 'dash');
       // 飞出场地太远就消散，绝不让任何僵尸永远留在场上
@@ -607,6 +1083,69 @@ export class Swing {
       }
     }
     this.collide();
+    // 酸液弹更新：未反弹命中脑子，已反弹击中僵尸或引爆炸药桶
+    for (const e of this.enemyShots) {
+      if (e.dead) continue;
+      e.px = e.x; e.py = e.y;
+      e.x += e.vx * dt; e.y += e.vy * dt;
+      e.life -= dt;
+      if (e.life <= 0) { e.dead = true; continue; }
+      if (!e.deflected) {
+        const rr = e.r + SWING.guardRadius;
+        const dx = e.x - this.pivot.x, dy = e.y - this.pivot.y;
+        if (dx * dx + dy * dy < rr * rr) {
+          e.dead = true;
+          if (this.grace > 0 || this.shield > 0 || this.demo) {
+            this.events.push({ type: 'deflect', x: e.x, y: e.y });
+          } else {
+            this.breach(e);
+          }
+        }
+      } else {
+        for (const s of this.shots) {
+          if (s.dead || s.fresh > 0) continue;
+          const rr = e.r + s.r;
+          if ((s.x - e.x) * (s.x - e.x) + (s.y - e.y) * (s.y - e.y) <= rr * rr) {
+            e.dead = true;
+            if (s.shell > 0) {
+              this.stats.shells += s.shell;
+              this.events.push({ type: 'crack', x: s.x, y: s.y, left: 0, n: s.shell, byChain: true });
+              s.shell = 0;
+            }
+            const dmg = SWING.acidDeflectDmg * this.atk;
+            s.hp -= dmg; s.hitFlash = 0.14; this.stats.damage += dmg;
+            this.events.push({ type: 'deflectHit', x: s.x, y: s.y, dmg });
+            if (s.hp <= 0) this.explode(s, 0, false);
+            else this.applyKnock(s, e.vx / (Math.hypot(e.vx, e.vy) || 1), e.vy / (Math.hypot(e.vx, e.vy) || 1), 1600, true);
+            break;
+          }
+        }
+        if (!e.dead) {
+          for (const b of this.barrels) {
+            if (!b.dead && Math.hypot(b.x - e.x, b.y - e.y) <= b.r + e.r) {
+              e.dead = true;
+              this.detonateBarrel(b, 0);
+              break;
+            }
+          }
+        }
+      }
+    }
+    this.enemyShots = this.enemyShots.filter(e => !e.dead);
+    // 补给道具更新：支点或任意锤头擦过即拾取
+    for (const p of this.pickups) {
+      if (p.done) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.done = true; continue; }
+      const rp = p.r + SWING.guardRadius;
+      const rc = p.r + this.coreSize + 6;
+      const nearPivot = (p.x - this.pivot.x) ** 2 + (p.y - this.pivot.y) ** 2 <= rp * rp;
+      const nearCore = (p.x - this.core.x) ** 2 + (p.y - this.core.y) ** 2 <= rc * rc;
+      const nearCore2 = this.core2 && ((p.x - this.core2.x) ** 2 + (p.y - this.core2.y) ** 2 <= rc * rc);
+      if (nearPivot || nearCore || nearCore2) this.collectPickup(p);
+    }
+    this.pickups = this.pickups.filter(p => !p.done);
+    this.barrels = this.barrels.filter(b => !b.dead);
     // 僵尸冲到支点身边还没被打掉，就算被击中：扣一点生命
     for (const s of this.shots) {
       if (s.dead) continue;
@@ -624,33 +1163,51 @@ export class Swing {
       }
     }
     this.shots = this.shots.filter(s => !s.dead);
-    // 金币落到底部就收进袋里
-    for (const c of this.coins) {
-      c.vy += 900 * dt; c.x += c.vx * dt; c.y += c.vy * dt;
-      if (c.y >= this.floorY() - 20 && !c.done) { c.done = true; this.collect(c.value); }
+    // 金币：矩形测试模式保留重力落地；世界场地改成四散 + 磁力吸回脑子
+    if (!this.world) {
+      for (const c of this.coins) {
+        c.vy += 900 * dt; c.x += c.vx * dt; c.y += c.vy * dt;
+        if (c.y >= this.floorY() - 20 && !c.done) { c.done = true; this.collect(c.value); }
+      }
+    } else {
+      const magR = this.coinMagnetR;
+      for (const c of this.coins) {
+        if (c.done) continue;
+        c.age = (c.age || 0) + dt;
+        const dx = this.pivot.x - c.x, dy = this.pivot.y - c.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const nearCore = Math.hypot(this.core.x - c.x, this.core.y - c.y) < 95
+          || (this.core2 && Math.hypot(this.core2.x - c.x, this.core2.y - c.y) < 95);
+        if (this.magnetTimer > 0 || c.age >= SWING.coinAutoTime || d <= magR || nearCore) {
+          c.pull = true;
+        }
+        if (c.pull) {
+          const pullSp = this.magnetTimer > 0 ? 780 : 620;
+          c.vx += ((dx / d) * pullSp - c.vx) * Math.min(1, dt * 10);
+          c.vy += ((dy / d) * pullSp - c.vy) * Math.min(1, dt * 10);
+        } else {
+          const drag = Math.exp(-SWING.coinDrag * dt);
+          c.vx *= drag; c.vy *= drag;
+        }
+        c.x += c.vx * dt; c.y += c.vy * dt;
+        if (d <= 26 || c.age > 6.5) { c.done = true; this.collect(c.value); }
+      }
     }
     this.coins = this.coins.filter(c => !c.done);
     this.bolts = this.bolts.filter(b => (b.life -= dt) > 0);
     // 本波清空了
-    if (this.toSpawn <= 0 && this.shots.length === 0 && this.state === 'aim') this.endWave();
+    if (this.toSpawn <= 0 && this.swarmBonus <= 0 && this.shots.length === 0 && this.state === 'aim') this.endWave();
   }
 
   updatePivot(dt) {
-    // 摇杆：推杆超过死区时，脑子的「行走基准」沿推的方向持续前进，推得越远走得越快。
-    // 走路的是基准而不是手指目标点：手指目标点始终相对基准，所以边走边抡不会越抡越偏。
     if (this.holding && this.stick) {
       const sx = this.stick.x, sy = this.stick.y;
       const len = Math.hypot(sx, sy);
       if (len > SWING.stickDead) {
-        const k = Math.min(1, (len - SWING.stickDead) / (1 - SWING.stickDead)) / len;
         const a = this.stickAnchor;
-        // 推杆朝向推出去的平均方向走：一直往一边推，平均方向就是那一边，脑子持续前进；
-        // 在摇杆上转圈时推杆朝向一直在变，平均方向远小于推杆本身，脑子只在原地绕一个小圈。
-        // 这个平均方向是缓变的（约 0.25 秒），所以从「转圈」变成「往一边推」很快，从「往一边推」变回「转圈」会先滑行一小段。
         const m = this.stickMean;
         const ease = 1 - Math.exp(-dt / 0.25);
         m.x += (sx - m.x) * ease; m.y += (sy - m.y) * ease;
-        // 平均方向超过 stickDrift 的一半才算在走：纯转圈时平均方向只有推杆的 2~3 成，达不到
         const ml = Math.hypot(m.x, m.y);
         if (ml > SWING.stickDrift / 100) {
           const step = SWING.stickWalk * this.walkScale * dt * Math.min(1, (ml - SWING.stickDrift / 100) / (1 - SWING.stickDrift / 100));
@@ -728,6 +1285,7 @@ export class Swing {
     // 甩得越快，链锤越烫：速度决定伤害
     const sp = Math.hypot(c.vx, c.vy);
     this.coreSpeed = sp;
+    this.updateWhip(dt);
     // 高速时甩出火星
     if (sp > SWING.sparkSpeed && this.rng.chance(dt * 30)) {
       this.bolts.push({ x: c.x, y: c.y, vx: -c.vx * 0.15 + this.rng.range(-60, 60), vy: -c.vy * 0.15 + this.rng.range(-60, 60), life: 0.3, maxLife: 0.3 });
@@ -768,7 +1326,7 @@ export class Swing {
     if (this.core2) this.collideHead(this.core2, this.core2Speed || 0, SWING.twinDamage);
   }
 
-  // 一个锤头对场上僵尸的碰撞。sp 是它这一帧的速度，mul 是它的伤害系数（第二个锤头低一些）
+  // 一个锤头对场上僵尸、弹丸与炸药桶的碰撞。sp 是它这一帧的速度，mul 是它的伤害系数（第二个锤头低一些）
   collideHead(c, sp, mul) {
     // 只有甩得够快才能打爆僵尸。慢吞吞地挪动链锤不算攻击。暴走时门槛减半
     if (sp < this.hitSpeed) return;
@@ -779,6 +1337,46 @@ export class Swing {
     const bx = c.x, by = c.y;
     const abx = bx - ax, aby = by - ay;
     const ab2 = abx * abx + aby * aby;
+    // 1) 反弹酸液弹：瞄准最近的僵尸或原路反抽
+    for (const e of this.enemyShots) {
+      if (e.dead || e.deflected) continue;
+      let t = ab2 > 0 ? ((e.x - ax) * abx + (e.y - ay) * aby) / ab2 : 0;
+      t = clamp(t, 0, 1);
+      const qx = ax + abx * t, qy = ay + aby * t;
+      const rr = R + e.r + 6;
+      if ((e.x - qx) * (e.x - qx) + (e.y - qy) * (e.y - qy) > rr * rr) continue;
+      e.deflected = true;
+      e.life = 2.6;
+      let best = null, bestD = 420;
+      for (const s of this.shots) {
+        if (s.dead || s.fresh > 0 || s.kind === 'gold') continue;
+        const d = Math.hypot(s.x - e.x, s.y - e.y);
+        if (d < bestD) { bestD = d; best = s; }
+      }
+      const aimA = best ? Math.atan2(best.y - e.y, best.x - e.x) : Math.atan2(-e.vy, -e.vx);
+      e.vx = Math.cos(aimA) * SWING.acidDeflectSpeed;
+      e.vy = Math.sin(aimA) * SWING.acidDeflectSpeed;
+      this.stats.deflects++;
+      if (this.overdrive <= 0) {
+        this.charge += 6 * this.chargeMult;
+        if (this.charge >= 100) this.startOverdrive();
+      }
+      this.events.push({ type: 'deflectAcid', x: e.x, y: e.y });
+    }
+    // 2) 引爆炸药桶
+    for (const b of this.barrels) {
+      if (b.dead) continue;
+      let t = ab2 > 0 ? ((b.x - ax) * abx + (b.y - ay) * aby) / ab2 : 0;
+      t = clamp(t, 0, 1);
+      const qx = ax + abx * t, qy = ay + aby * t;
+      const rr = R + b.r;
+      if ((b.x - qx) * (b.x - qx) + (b.y - qy) * (b.y - qy) <= rr * rr) {
+        this.detonateBarrel(b, 0);
+      }
+    }
+    // 3) 打击僵尸
+    const cLen = Math.hypot(c.vx, c.vy) || 1;
+    const vxDir = c.vx / cLen, vyDir = c.vy / cLen;
     for (const s of this.shots) {
       if (s.dead) continue;
       // 刚裂出来的小僵尸和刚被召唤出来的小僵尸有一小段保护期
@@ -790,8 +1388,8 @@ export class Swing {
       const dx = s.x - qx, dy = s.y - qy;
       const rr = R + s.r;
       if (dx * dx + dy * dy > rr * rr) continue;
-      // 速度越快伤害越高
-      // 甩得越快伤害越高：最低 0.4 倍，最高 powerMax 倍
+      const isWhip = this.whipTimer > 0 && c === this.core;
+      // 速度越快伤害越高：最低 0.4 倍，最高 powerMax 倍
       const power = clamp(sp / SWING.launchRef, 0.4, SWING.powerMax);
       const crit = this.rng.next() < this.critChance;
       // 还有铁锅时，这一击全部用来击碎铁锅，不伤本体。
@@ -799,24 +1397,34 @@ export class Swing {
       if (s.shell > 0) {
         if (s.hitCd > 0) continue;
         s.hitCd = SWING.hitGap;
-        const n = Math.min(s.shell, 1 + this.lv('break') + (crit ? SWING.pierceCrit : 0));
+        const n = Math.min(s.shell, 1 + this.lv('break') + (crit ? SWING.pierceCrit : 0) + (isWhip ? 1 : 0));
         s.shell -= n;
         s.hitFlash = 0.12;
         this.stats.shells += n;
+        if (isWhip) { this.whipTimer = 0; this.stats.whips++; this.events.push({ type: 'whip', x: s.x, y: s.y }); }
         this.events.push({ type: 'crack', x: s.x, y: s.y, left: s.shell, n, crit });
+        this.applyElementalHit(s, false);
+        this.applyKnock(s, vxDir, vyDir, sp, isWhip);
         hitThisFrame++;
         continue;
       }
-      let dmg = this.atk * power * mul * (crit ? this.critMult : 1);
+      let dmg = this.atk * power * mul * (crit ? this.critMult : 1) * (isWhip ? SWING.whipMult : 1);
       s.hp -= dmg;
       s.hitFlash = 0.12;
       this.stats.damage += dmg;
-      if (crit) this.stats.crits++;
-      this.events.push({ type: 'hit', x: s.x, y: s.y, dmg, crit });
+      if (crit) {
+        this.stats.crits++;
+        if (this.effect === 'gold') this.dropCoins(s.x, s.y, 1);
+      }
+      if (isWhip) { this.whipTimer = 0; this.stats.whips++; this.events.push({ type: 'whip', x: s.x, y: s.y }); }
+      this.events.push({ type: 'hit', x: s.x, y: s.y, dmg, crit, whip: isWhip });
+      this.applyElementalHit(s, false);
       if (s.hp <= 0) this.explode(s, 0);
+      else this.applyKnock(s, vxDir, vyDir, sp, isWhip);
       hitThisFrame++;
     }
     if (hitThisFrame) {
+      if (hitThisFrame > this.bestSwing) this.bestSwing = hitThisFrame;
       this.stats.bounces += hitThisFrame;
       this.events.push({ type: 'smash', x: c.x, y: c.y, count: hitThisFrame });
     }
@@ -842,19 +1450,52 @@ export class Swing {
     if (this.pending > 0) this.openLevelUp();
     // 暴走槽：连击越高攒得越快；暴走期间不再攒
     if (this.overdrive <= 0 && kind !== 'shard') {
-      this.charge += SWING.chargeKill + Math.min(this.combo, 25) * SWING.chargeCombo;
+      this.charge += (SWING.chargeKill + Math.min(this.combo, 25) * SWING.chargeCombo) * this.chargeMult;
       if (this.charge >= 100) this.startOverdrive();
+    }
+    // 狂怒强化：攒满一定击杀数回血（满血则给金币和充能）
+    if (this.lv('leech') > 0 && kind !== 'shard') {
+      this.leechMeter += this.lv('leech');
+      if (this.leechMeter >= SWING.leechGoal) {
+        this.leechMeter -= SWING.leechGoal;
+        if (this.lives < this.maxLives) { this.lives++; this.events.push({ type: 'pickup', kind: 'heal', x: this.pivot.x, y: this.pivot.y }); }
+        else { this.coinCount += 25; this.stats.coins += 25; if (this.overdrive <= 0) this.charge = Math.min(99, this.charge + 20); }
+      }
+    }
+    // 黄金锤：累计击杀触发点金震荡波，瞬间吸光所有金币
+    if (this.effect === 'gold' && kind !== 'shard') {
+      this.goldKillCount++;
+      if (this.goldKillCount >= SWING.goldWaveKills) {
+        this.goldKillCount = 0;
+        this.goldWave();
+      }
+    }
+    // 僵尸王掉落：刷新次数 +1，并掉落补给（血不满高概率回血，满血掉充能）
+    if (s.boss) {
+      this.rerolls++;
+      this.spawnPickup(s.x, s.y, this.lives < this.maxLives && this.rng.chance(0.5) ? 'heal' : 'charge');
+    } else if (kind === 'gold') {
+      if (this.rng.chance(0.25)) this.spawnPickup(s.x, s.y);
+    } else if (kind === 'bomber') {
+      if (this.rng.chance(0.08)) this.spawnPickup(s.x, s.y);
+    } else if (kind !== 'shard' && this.world && !this.demo) {
+      if (this.rng.chance(0.014)) this.spawnPickup(s.x, s.y);
     }
     // 寄生僵尸：裂成两只小僵尸
     if (kind === 'split') this.spawnShards(s);
+    // 炸弹僵尸：触发大爆炸
+    if (kind === 'bomber') this.explodeBomber(s, depth);
     // 连锁：爆炸波及附近的僵尸
     const chainR = this.blastRadius * (s.boss ? 1.8 : 1);
+    const hasFrost = this.frostRatio > 0;
+    const burnPop = s.burnTimer > 0 && this.burnRate > 0;
     if (depth < SWING.chainDepth) {
       for (const o of this.shots) {
         if (o.dead) continue;
         if (o.fresh > 0) continue;
         const d = Math.hypot(o.x - s.x, o.y - s.y);
         if (d < chainR + o.r) {
+          if (hasFrost) { o.slowTimer = Math.max(o.slowTimer || 0, 2.0); o.slowAmt = Math.max(o.slowAmt || 0, this.frostRatio * 0.85); }
           // 爆炸会震掉铁锅僵尸的全部铁锅（打不到本体）：
           // 所以「先打爆它旁边那一颗」就是破壳的办法，砸锅不是唯一出路
           if (o.shell > 0) {
@@ -863,8 +1504,14 @@ export class Swing {
             o.shell = 0;
             continue;
           }
-          o.hp -= this.atk * SWING.chainDamage;
+          o.hp -= this.atk * (SWING.chainDamage + (burnPop ? 0.9 : 0));
           if (o.hp <= 0) this.explode(o, depth + 1, quiet);
+        }
+      }
+      // 连锁引爆附近炸药桶
+      for (const b of this.barrels) {
+        if (!b.dead && Math.hypot(b.x - s.x, b.y - s.y) < chainR + b.r) {
+          this.detonateBarrel(b, depth + 1);
         }
       }
     }
@@ -877,9 +1524,9 @@ export class Swing {
 
   dropCoins(x, y, n) {
     for (let i = 0; i < n; i++) {
-      const a = this.rng.range(-Math.PI * 0.85, -Math.PI * 0.15);
-      const sp = this.rng.range(120, 320);
-      this.coins.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, value: 1, done: false });
+      const a = this.world ? this.rng.range(0, Math.PI * 2) : this.rng.range(-Math.PI * 0.85, -Math.PI * 0.15);
+      const sp = this.world ? this.rng.range(90, 230) : this.rng.range(120, 320);
+      this.coins.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, value: 1, done: false, age: 0, pull: false });
     }
   }
 
@@ -892,6 +1539,13 @@ export class Swing {
   }
 
   breach(s) {
+    if (this.brainShield) {
+      this.brainShield = false;
+      this.shield = SWING.hitShield;
+      this.events.push({ type: 'shieldBreak', x: this.pivot.x, y: this.pivot.y });
+      return;
+    }
+    this.waveDamaged = true;
     this.lives--;
     // 被击中后短暂无敌，避免几颗僵尸同时闯进来瞬间扣光生命
     this.shield = SWING.hitShield;
@@ -901,6 +1555,17 @@ export class Swing {
 
   endWave() {
     if (this.state !== 'aim') return;
+    // 过波金币奖励 & 无伤波次奖励
+    if (!this.demo && this.wave >= 1) {
+      const base = (8 + this.wave * 2) * this.goldMult;
+      this.coinCount += base; this.stats.coins += base;
+      if (!this.waveDamaged && this.wave >= 2) {
+        const bonus = (15 + this.wave * 3) * this.goldMult;
+        this.coinCount += bonus; this.stats.coins += bonus;
+        this.stats.perfectWaves++;
+        this.events.push({ type: 'perfectWave', wave: this.wave, bonus: Math.round(bonus) });
+      }
+    }
     // 撑过 SWING.waves 波算通关，但不停：之后进入无尽模式，一直打到失败为止
     if (this.wave >= SWING.waves && !this.cleared) {
       this.cleared = true;
@@ -975,6 +1640,7 @@ export class Swing {
     this.pending--;
     this.stats.relics++;
     this.events.push({ type: 'pick', id, rarity });
+    this.checkSynergies();
     if (this.pending > 0) {
       const next = this.rollChoices();
       if (next.length) { this.choices = next; return true; }
@@ -991,6 +1657,7 @@ export class Swing {
     // 续命：生命上限 +1，并立刻回满
     if (id === 'boss_vital') { this.maxLives++; this.lives = this.maxLives; }
     this.events.push({ type: 'pickBoss', id });
+    this.checkSynergies();
     this.state = 'aim';
     this.startWave(this.wave + 1);
     return true;
@@ -1003,8 +1670,10 @@ export class Swing {
     this.lives = this.maxLives;
     this.grace = SWING.openGrace;
     this.shield = 0;
+    this.brainShield = true;
     for (const s of this.shots) s.dead = true;
     this.shots.length = 0;
+    this.enemyShots.length = 0;
     this.state = 'aim';
     this.events.push({ type: 'revive' });
     return true;

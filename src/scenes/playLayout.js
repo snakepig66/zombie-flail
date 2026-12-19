@@ -2,6 +2,13 @@
 // 单独放在一个文件里，是因为 swing.js、swingDraw.js、playOverlays.js 都要用到这些位置，
 // 而它们之间不应该互相引用。
 
+// 屏幕缩放系数：竖屏手机按屏宽比例，宽屏或矮屏同时受限于屏高，避免弹层和 HUD 溢出
+export function playScale(app) {
+  const sw = app.w / 375;
+  const sh = app.h > 0 ? app.h / 660 : sw;
+  return Math.min(sw, sh, 1.35);
+}
+
 // 点是否落在矩形范围内
 export function inside(r, x, y) {
   return !!r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
@@ -10,7 +17,7 @@ export function inside(r, x, y) {
 // 暂停按钮的位置：避开右上角的胶囊按钮
 export function pauseRect(scene) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const size = 40 * s;
   return { x: app.w - app.capsuleRight - size - 12 * s, y: app.safeTop + 10 * s, w: size, h: size };
 }
@@ -23,7 +30,7 @@ export const ATTR_CARD_H = 190;
 
 export function attrRects(scene, ids) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const top = app.safeTop + 58 * s;
   const bottom = app.h - app.safeBottom - 46 * s;
   const n = Math.max(1, ids.length);
@@ -45,7 +52,7 @@ export function attrRects(scene, ids) {
 // 升级界面里卡片可以占用的区域：标题下方到底部提示上方
 export function attrBand(scene) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   return { top: app.safeTop + 58 * s, bottom: app.h - app.safeBottom - 46 * s };
 }
 
@@ -73,7 +80,7 @@ export function attrLayout(scene) {
 // 三选一与僵尸王二选一里，每个选项的位置
 export function choiceRects(scene) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const b = scene.battle;
   if (b.state === 'bossChoice') {
     const gap = 12 * s;
@@ -105,41 +112,57 @@ export function hitChoice(scene, x, y) {
 }
 
 // 结算面板上「分享战绩」按钮的位置：做成标题右侧的一枚圆形小按钮，不占内容区
-export function shareRect(scene, panelTop) {
+export function shareRect(scene, panelTop, sOpt) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = sOpt || playScale(app);
   const w = Math.min(app.w * 0.86, 340 * s);
   const size = 38 * s;
   return { x: (app.w - w) / 2 + w - 16 * s - size, y: panelTop + 21 * s, w: size, h: size };
 }
 
+// 升级界面底部「刷新强化」按钮的位置：坐在卡片区下沿与安全区之间，不压住任何卡片
+export function rerollRect(scene) {
+  const app = scene.app;
+  const s = playScale(app);
+  const w = Math.min(app.w * 0.48, 168 * s);
+  const h = 34 * s;
+  const clipBottom = app.h - app.safeBottom - 46 * s;
+  return { x: (app.w - w) / 2, y: clipBottom + 7 * s, w, h };
+}
+
 // 弹层上的按钮位置
 export function overlayRects(scene) {
   const app = scene.app;
-  const s = app.w / 375;
-  const w = Math.min(app.w * 0.86, 340 * s);
-  const bw = w - 48 * s, bh = 52 * s;
-  const bx = (app.w - bw) / 2;
   const canDouble = scene.overlay === 'result' && !scene.doubled && app.platform.hasRewardedAd();
   const rows = scene.overlay === 'result' ? 2 + (canDouble ? 1 : 0) : 2;
-  let ph;
+  let baseH;
   if (scene.overlay === 'result') {
     // 面板高度按内容撑开：金币行下面可能有成就、每日挑战、好友挑战几行，按钮数量也随广告入口变化。
     // 这样在没有广告入口的小屏手机上不会留下一大块空白，有广告入口时也不会把金币行压住。
     const res = scene.result;
     const nLines = res && res.lines ? res.lines.length : 0;
-    const contentEnd = (nLines ? 268 + nLines * 32 : 258) * s;
-    ph = contentEnd + 20 * s + rows * bh + (rows - 1) * 12 * s + 24 * s;
+    const baseEnd = nLines ? 268 + nLines * 32 : 258;
+    baseH = baseEnd + 20 + rows * 52 + (rows - 1) * 12 + 24;
+  } else if (scene.overlay === 'pause') {
+    baseH = scene.game && scene.game.stats ? 356 : 230;
   } else {
-    ph = (scene.overlay === 'revive' ? 360 : 230) * s;
+    baseH = scene.overlay === 'revive' ? 360 : 230;
   }
-  const py = (app.h - ph) / 2;
+  const availH = Math.max(180, app.h - app.safeTop - app.safeBottom - 16);
+  const s = Math.min(playScale(app), availH / baseH);
+  const w = Math.min(app.w * 0.86, 340 * s);
+  const bw = w - 48 * s, bh = 52 * s;
+  const bx = (app.w - bw) / 2;
+  const ph = baseH * s;
+  const minY = app.safeTop + 8;
+  const maxY = Math.max(minY, app.h - app.safeBottom - ph - 8);
+  const py = Math.max(minY, Math.min(maxY, (app.h - ph) / 2));
   // 按钮从面板底部往上排
   const y0 = py + ph - 24 * s - rows * bh - (rows - 1) * 12 * s;
   const row = i => ({ x: bx, y: y0 + i * (bh + 12 * s), w: bw, h: bh });
-  if (scene.overlay === 'pause') return { panel: { x: (app.w - w) / 2, y: py, w, h: ph }, resume: row(0), home: row(1) };
-  if (scene.overlay === 'revive') return { panel: { x: (app.w - w) / 2, y: py, w, h: ph }, revive: row(0), giveup: row(1) };
-  return { panel: { x: (app.w - w) / 2, y: py, w, h: ph }, again: row(0), double: canDouble ? row(1) : null, home: row(rows - 1), share: shareRect(scene, py) };
+  if (scene.overlay === 'pause') return { s, panel: { x: (app.w - w) / 2, y: py, w, h: ph }, resume: row(0), home: row(1) };
+  if (scene.overlay === 'revive') return { s, panel: { x: (app.w - w) / 2, y: py, w, h: ph }, revive: row(0), giveup: row(1) };
+  return { s, panel: { x: (app.w - w) / 2, y: py, w, h: ph }, again: row(0), double: canDouble ? row(1) : null, home: row(rows - 1), share: shareRect(scene, py, s) };
 }
 
 // 点中了弹层上的哪个按钮

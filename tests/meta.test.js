@@ -6,7 +6,8 @@ import { Save, migrate, defaultSave } from '../src/core/save.js';
 import { Meta } from '../src/game/meta.js';
 import '../src/game/metaDaily.js';
 import { talentCost } from '../src/game/metaValues.js';
-import { TALENTS, BALLS, ACHIEVEMENTS, DAILY_QUESTS } from '../src/game/data.js';
+import { TALENTS, BALLS, ACHIEVEMENTS, DAILY_QUESTS, SWING } from '../src/game/data.js';
+import { Swing } from '../src/game/swing.js';
 
 // 每个测试用自己的假存储，互不影响
 function fresh() {
@@ -230,4 +231,40 @@ test('每日免费金币：一天只能领一次，跨天恢复', () => {
 test('旧存档没有 freeAdDay 字段时按「今天没领过」处理', () => {
   const old = migrate({ coins: 5 });
   assert.equal(old.freeAdDay, '');
+});
+
+test('补签不传时间参数时第 1 天不会出现 NaN 误判，漏签时能正常补签', () => {
+  const { meta, save } = fresh();
+  save.data.gems = 30;
+  assert.equal(meta.checkin().ok, true);
+  assert.equal(meta.checkinState().missed, 0);
+  assert.deepEqual(meta.makeupCheckin(), { ok: false, reason: 'none' });
+  assert.equal(save.data.gems, 30, '没有漏签时不应当扣钻石');
+
+  // 模拟 3 天前签过第 1 天、今天签了第 2 天（中间漏签 2 天）
+  const { meta: m2, save: s2 } = fresh();
+  s2.data.gems = 20;
+  const d1 = new Date(2026, 11, 10, 10, 0).getTime();
+  const d4 = new Date(2026, 11, 13, 10, 0).getTime();
+  assert.equal(m2.checkin(d1).ok, true);
+  assert.equal(m2.checkin(d4).ok, true);
+  assert.equal(m2.checkinState(d4).missed, 2);
+  assert.deepEqual(m2.makeupCheckin(d4), { ok: true });
+  assert.equal(s2.data.gems, 10);
+  assert.equal(m2.checkinState(d4).missed, 1);
+});
+
+test('大锤与麒麟臂天赋每级平滑生效，续命每 5 级加 1 点生命', () => {
+  const f = { left: 0, right: 390, top: 0, bottom: 844 };
+  const base = new Swing({ seed: 1, field: f, talents: {} });
+  const lv1 = new Swing({ seed: 1, field: f, talents: { balls: 1, bounce: 1, life: 4 } });
+  assert.ok(Math.abs(lv1.coreSize - SWING.coreSize * 1.02) < 1e-6);
+  assert.ok(Math.abs(lv1.handBoost - 1.04) < 1e-6);
+  assert.equal(lv1.lives, base.lives, '续命 4 级未满 5 级不加生命');
+  const lv5 = new Swing({ seed: 1, field: f, talents: { balls: 5, bounce: 5, life: 5 } });
+  assert.ok(Math.abs(lv5.coreSize - SWING.coreSize * 1.10) < 1e-6);
+  assert.ok(Math.abs(lv5.handBoost - 1.20) < 1e-6);
+  assert.equal(lv5.lives, base.lives + 1, '续命 5 级应当 +1 起始生命');
+  const lv10 = new Swing({ seed: 1, field: f, talents: { life: 10 } });
+  assert.equal(lv10.lives, base.lives + 2, '续命 10 级应当 +2 起始生命');
 });

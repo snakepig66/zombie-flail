@@ -13,26 +13,36 @@ export const RARITY_KEYS = ['common', 'rare', 'epic', 'legendary'];
 // 天赋：金币升级，各 10 级
 export const TALENTS = [
   { id: 'sharp', name: '重磅', desc: '链锤伤害 +{v}%', per: 8, max: 10, base: 20, grow: 1.5 },
-  { id: 'balls', name: '大锤', desc: '每 3 级锤头变大 6%', per: 0, max: 10, base: 150, grow: 1.6 },
-  { id: 'life', name: '续命', desc: '每 4 级起始生命 +1', per: 0, max: 10, base: 300, grow: 1.6 },
+  { id: 'balls', name: '大锤', desc: '锤头变大 +{v}%', per: 2, max: 10, base: 150, grow: 1.6 },
+  { id: 'life', name: '续命', desc: '每 5 级起始生命 +1', per: 0, max: 10, base: 150, grow: 1.6 },
   { id: 'gold', name: '拾荒', desc: '金币获取 +{v}%', per: 10, max: 10, base: 60, grow: 1.5 },
-  { id: 'bounce', name: '麒麟臂', desc: '每 3 级手臂发力 +12%', per: 0, max: 10, max2: 10, base: 120, grow: 1.55 },
+  { id: 'bounce', name: '麒麟臂', desc: '手臂发力 +{v}%', per: 4, max: 10, max2: 10, base: 120, grow: 1.55 },
   { id: 'luck', name: '好运', desc: '稀有以上的强化概率 +{v}%', per: 2, max: 10, base: 100, grow: 1.6 },
 ];
 export const TALENT_BY_ID = {};
 for (const t of TALENTS) TALENT_BY_ID[t.id] = t;
 
-// 链锤（玩家装备的武器）：id、名称、解锁价、锤头色、被动
+// 链锤（玩家装备的武器）：id、名称、解锁价、锤头色、元素特效、被动说明、数值修正
 export const BALLS = [
-  { id: 'amber', name: '生锈铁锤', cost: 0, core: '#ffb03a', passive: '最初的链锤，没有特殊效果', mods: {} },
-  { id: 'jade', name: '青铜锤', cost: 800, core: '#58d68d', passive: '链锤伤害 +10%', mods: { atk: 0.10 } },
-  { id: 'ocean', name: '寒冰锤', cost: 3000, core: '#4fb3ff', passive: '爆炸范围 +12%', mods: { chain: 0.12 } },
-  { id: 'crimson', name: '赤焰锤', cost: 8000, core: '#ff5a4e', passive: '暴击率 +8%', mods: { crit: 0.08 } },
-  { id: 'stardust', name: '轻羽锤', cost: 20000, core: '#e6d6ff', passive: '手臂发力 +20%', mods: { hand: 0.2 } },
-  { id: 'sol', name: '黄金锤', cost: 50000, core: '#ffe27a', passive: '金币 +25%，链锤伤害 +6%', mods: { gold: 0.25, atk: 0.06 } },
+  { id: 'amber', name: '生锈铁锤', cost: 0, core: '#ffb03a', effect: 'none', passive: '扎实沉重，击飞与甩鞭稳定', mods: {} },
+  { id: 'jade', name: '青铜锤', cost: 800, core: '#58d68d', effect: 'shock', passive: '伤害 +10% · 雷霆连锁闪电', mods: { atk: 0.10 } },
+  { id: 'ocean', name: '寒冰锤', cost: 3000, core: '#4fb3ff', effect: 'frost', passive: '爆炸 +12% · 霜冻减速打断', mods: { chain: 0.12 } },
+  { id: 'crimson', name: '赤焰锤', cost: 8000, core: '#ff5a4e', effect: 'burn', passive: '暴击 +8% · 烈焰灼烧引爆', mods: { crit: 0.08 } },
+  { id: 'stardust', name: '轻羽锤', cost: 20000, core: '#e6d6ff', effect: 'gale', passive: '发力 +20% · 疾风强甩击飞', mods: { hand: 0.2 } },
+  { id: 'sol', name: '黄金锤', cost: 50000, core: '#ffe27a', effect: 'gold', passive: '金币 +25% · 点金震荡收割', mods: { gold: 0.25, atk: 0.06 } },
 ];
 export const BALL_BY_ID = {};
 for (const b of BALLS) BALL_BY_ID[b.id] = b;
+
+// 武器元素标签与拖尾色
+export const BALL_EFFECT_INFO = {
+  none: { tag: '重锤', color: '#ffb03a' },
+  shock: { tag: '雷霆', color: '#6effb8' },
+  frost: { tag: '霜冻', color: '#68d4ff' },
+  burn: { tag: '烈焰', color: '#ff6e42' },
+  gale: { tag: '疾风', color: '#d8bfff' },
+  gold: { tag: '点金', color: '#ffe27a' },
+};
 
 // 每日任务：id、名称、统计字段、目标数量、奖励金币
 export const DAILY_QUESTS = [
@@ -97,7 +107,7 @@ export const CHECKIN = [
 export const FREE_AD_COINS = 60;
 
 // 《向僵尸抡锤》的强化：手指是支点，链锤被链子拴在支点上，甩动它去扫飞僵尸。
-// line: 臂 / 锤 / 力 / 尸
+// line: 臂 / 锤 / 力 / 尸 / 元
 export const SWING_RELICS = [
   { id: 'wind', name: '麒麟臂', line: '臂', desc: '手臂发力 +{v}%，链锤更容易甩到高速', per: 12, max: 5, icon: 'wind' },
   { id: 'giant', name: '大锤', line: '锤', desc: '锤头变大 {v}%，更容易扫中僵尸', per: 14, max: 5, icon: 'giant' },
@@ -106,10 +116,21 @@ export const SWING_RELICS = [
   { id: 'heavy', name: '爆头', line: '力', desc: '暴击伤害 +{v}%', per: 30, max: 5, icon: 'heavy' },
   { id: 'break', name: '砸锅', line: '力', desc: '每次撞击多砸碎 {v} 口铁锅', per: 1, max: 3, icon: 'break' },
   { id: 'chain', name: '炸飞', line: '尸', desc: '爆炸范围 +{v}%，一次扫飞更多僵尸', per: 25, max: 5, icon: 'chain' },
-  { id: 'magnet', name: '拾荒', line: '尸', desc: '金币获取 +{v}%', per: 20, max: 3, icon: 'magnet' },
+  { id: 'magnet', name: '拾荒', line: '尸', desc: '金币与吸附范围 +{v}%', per: 20, max: 3, icon: 'magnet' },
+  { id: 'arc', name: '雷弧', line: '元', desc: '命中触发连锁闪电（跳击 {v} 只）', per: 1, max: 5, icon: 'arc' },
+  { id: 'frost', name: '冰环', line: '元', desc: '命中与爆炸冰霜减速（{v}%）', per: 8, max: 4, icon: 'frost' },
+  { id: 'fire', name: '爆燃', line: '元', desc: '点燃僵尸持续灼烧（{v}% 攻击/秒）', per: 18, max: 5, icon: 'fire' },
+  { id: 'leech', name: '狂怒', line: '元', desc: '暴走充能 +{v}%，攒满击杀还可回血', per: 12, max: 3, icon: 'leech' },
 ];
 export const SWING_RELIC_BY_ID = {};
 for (const r of SWING_RELICS) SWING_RELIC_BY_ID[r.id] = r;
+
+// 流派组合共鸣：拿齐指定强化后自动觉醒，改变战斗体验
+export const SYNERGIES = [
+  { id: 'thunder_twin', name: '雷霆双锤', desc: '双锤同时释放强化雷弧，闪电伤害 +40%', color: '#6effb8', need: g => g.twin && g.lv('arc') >= 2 },
+  { id: 'melt', name: '冰火两重天', desc: '冰霜与灼烧叠加引发融化，伤害 +50%', color: '#ff8a5a', need: g => g.lv('frost') >= 2 && g.lv('fire') >= 2 },
+  { id: 'blast_master', name: '爆破狂徒', desc: '炸药桶与炸弹尸范围 +25%，并直接震碎铁锅', color: '#ffe27a', need: g => g.lv('chain') >= 2 && g.lv('break') >= 1 },
+];
 
 // 僵尸王强化：每打完第 5 的倍数波，从还没拿满的里面抽两项二选一。
 // max 是同一局里最多能拿几层；超过一层时效果递减（见 swing.js 的 bossCount 用法）。
@@ -147,8 +168,8 @@ export const SWING = {
   xpPerLevel: 10,
   xpGrow: 4,
   waves: 15,            // 撑过这么多波算通关，之后进入无尽模式，一直打到失败为止
-  endlessHp: 0.10,      // 通关之后每再打一波，僵尸生命额外增长的比例
-  endlessSpeed: 0.05,   // 通关之后每再打一波，僵尸速度额外增长的比例
+  endlessHp: 0.22,      // 通关之后每再打一波，僵尸生命额外增长的比例
+  endlessSpeed: 0.065,  // 通关之后每再打一波，僵尸速度额外增长的比例
   armorWave: 3,         // 从这一波开始出现铁锅僵尸
   armorHp: 0.6,         // 铁锅僵尸去掉铁锅之后的生命，是普通僵尸的多少倍
   armorShareMax: 0.5,   // 铁锅僵尸最多占一半
@@ -159,18 +180,18 @@ export const SWING = {
   perWaveGrow: 0.65,    // 每多一波多几只
   perWaveLate: 0.36,    // 第 10 波之后每波额外多几只（按「超出第 10 波几波」的平方累加）
   perWaveEndless: 2.4,  // 无尽模式里每再打一波多几只
-  spawnGap: 2.35,       // 两只僵尸的间隔（秒），随波次缩短
-  minSpawnGap: 0.4,     // 间隔的下限
+  spawnGap: 1.95,       // 两只僵尸的间隔（秒），随波次缩短（开局更紧凑）
+  minSpawnGap: 0.32,    // 间隔的下限
   // 僵尸从场地外多远处出现。必须小于「飞出场地多远就消散」的 160，否则僵尸一出生就被清掉
   spawnMargin: 110,
   spawnMinDist: 220,    // 出现位置离支点至少多远：太近的僵尸一出生就贴脸，玩家来不及反应
-  shotSpeed: 95,        // 僵尸飞行速度：慢一些，玩家才来得及抡过去
+  shotSpeed: 104,       // 僵尸飞行速度：紧凑有压迫感，玩家甩锤迎击更爽
   shotSize: 16,
   shotHp: 9,
   bossHp: 130,
   bossSize: 38,
   bossSpeed: 0.42,       // 僵尸王的飞行速度是普通僵尸的多少倍（匀速，不加速）
-  hpGrow: 0.30,         // 每波僵尸生命增长。升级改成击杀后立即自选，玩家成长更快，所以僵尸也要更硬
+  hpGrow: 0.42,         // 每波僵尸生命增长。配合甩鞭/击飞/元素/爆桶，维持前紧后爽的挑战曲线
   relicMax: 9,
   choices: 4,           // 每次升级列几项强化（从没拿满的里面随机抽）
   twinLevel: 8,         // 从这一级开始，升级列表里会出现「双锤」，直到被拿走
@@ -193,14 +214,10 @@ export const SWING = {
   pivotMaxSpeed: 900,   // 支点追手指的最高速度：手指甩得比它快，链锤才会被甩出去
   handPower: 9,         // 手指拖拽力直接作用在链锤上的强度
   // ---- 摇杆操作 ----
-  // 推杆的偏移按「手指直接按住时同样的换算」传给脑子（见 swing.js 的 stickGain），所以在摇杆上转圈
-  // 就是原地抡锤，手感和直接按住一样。同时脑子会沿着推的方向持续行走：推得越远走得越快，松手即停。
   stickRadius: 60,      // 摇杆推到头的距离（屏幕像素，按 375 宽的手机换算）
   stickWalk: 280,       // 推满时脑子的行走速度（世界像素/秒，按 375 宽换算）
   stickDead: 0.2,       // 推杆没有超过这个比例（0~1）时不行走，只是原地抡锤
-  stickDrift: 34,       // 推杆朝向的平均值超过这个百分比（0~100）才算在往一边走。
-                        // 真人转圈时推杆离中心的距离并不固定，半径 54 像素的圈里离中心 40 以内的时候占大半，
-                        // 但朝向一直在变，平均下来只有两三成：所以转圈只是原地抡，不会漂走
+  stickDrift: 34,       // 推杆朝向的平均值超过这个百分比（0~100）才算在往一边走
   chainBounce: 0.35,    // 链子绷直时保留的弹性
   guardRadius: 30,      // 脑子周围的保护圈：僵尸闯进来就算被击中
   openGrace: 4,          // 开局保护（秒）：这段时间僵尸碰到脑子不扣生命
@@ -251,4 +268,50 @@ export const SWING = {
   // ---- 全垒打（僵尸王强化） ----
   novaCombo: 25,         // 每多少连击触发一次
   novaDamage: 1.5,       // 冲击波伤害是连锁伤害的多少倍
+  // ---- 甩鞭暴击 & 击飞保龄球 ----
+  whipMinSpeed: 1350,    // 触发甩鞭蓄势所需的最低锤速
+  whipWindow: 0.48,      // 甩鞭蓄势持续时间（秒）
+  whipCd: 0.65,          // 甩鞭蓄势冷却
+  whipMult: 1.55,        // 甩鞭命中伤害倍率
+  knockBase: 340,        // 非致死命中的基础击飞速度
+  knockMax: 700,         // 击飞速度上限
+  knockDecay: 2.8,       // 击飞滑行阻力
+  knockMinHit: 180,      // 高于这个速度才会撞伤其他僵尸
+  bowlingMult: 0.9,      // 保龄球撞击伤害倍率（× 链锤基础伤害）
+  wallSlamMult: 1.35,    // 撞墙伤害倍率（× 链锤基础伤害）
+  // ---- 炸弹僵尸（第 4 波起，打飞后变身流动炸弹） ----
+  bomberWave: 4,
+  bomberShare: 0.07,
+  bomberShareMax: 0.13,
+  bomberHp: 1.8,
+  bomberFuse: 0.68,
+  bomberRadius: 145,
+  bomberDmg: 4.0,
+  // ---- 酸液僵尸（第 7 波起，远程吐酸液，可用链锤抽飞反杀） ----
+  spitterWave: 7,
+  spitterShare: 0.07,
+  spitterShareMax: 0.14,
+  spitterHp: 1.0,
+  spitterRange: 270,
+  spitterWindup: 0.8,
+  spitterCd: 2.8,
+  acidSpeed: 265,
+  acidSize: 10,
+  acidDeflectSpeed: 560,
+  acidDeflectDmg: 2.8,
+  // ---- 场地交互：炸药桶 & 道具 & 磁吸金币 ----
+  barrelMax: 1,
+  barrelGap: 24,
+  barrelRadius: 145,
+  barrelDmg: 4.2,
+  barrelSize: 20,
+  pickupLife: 11,
+  magnetTime: 6.0,
+  coinMagnetR: 120,
+  coinAutoTime: 3.8,
+  coinDrag: 3.2,
+  // ---- 升级刷新 & 回血 ----
+  rerolls: 2,
+  leechGoal: 160,
+  goldWaveKills: 15,
 };

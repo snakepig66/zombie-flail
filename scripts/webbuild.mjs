@@ -4,7 +4,9 @@
 //   网页版多出来的只有三样：index.html（手机浏览器页面）、图标、manifest.json（可装到桌面）。
 //   浏览器里没有 wx，游戏自动走平台层的浏览器分支：存档在 localStorage，没有广告和好友排行榜。
 
+import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile, rm, readdir, stat, copyFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,6 +35,7 @@ for (const name of (await readdir(assetDir)).sort()) {
 // 2. 图标：网页图标、苹果主屏图标、安装到桌面时用的图标，都取自小游戏头像 art/app_icon.png
 //    （512×512 的 png 有 442 KB，手机上加载偏慢；浏览器支持 svg 图标，这里用同一张图缩到 192×192 做三份）
 async function resizeIcon(size) {
+  const srcPath = join(root, 'art', 'app_icon.png');
   const pw = [
     process.env.PLAYWRIGHT_CORE,
     process.env.APPDATA ? process.env.APPDATA.replace(/\\/g, '/') + '/npm/node_modules/zcode-app-cli/node_modules/playwright-core/index.mjs' : '',
@@ -42,8 +45,35 @@ async function resizeIcon(size) {
   for (const cand of pw) {
     try { ({ chromium } = await import(cand.startsWith('C:') ? 'file:///' + cand : cand)); break; } catch (e) { /* 换下一个 */ }
   }
-  if (!chromium) throw new Error('找不到 playwright-core，无法缩放图标；设置 PLAYWRIGHT_CORE 后重试');
-  const src = 'data:image/png;base64,' + (await readFile(join(root, 'art', 'app_icon.png'))).toString('base64');
+  if (!chromium) {
+    if (size === 512) return await readFile(srcPath);
+    if (process.platform === 'win32') {
+      const tmpOut = join(tmpdir(), 'zf-icon-' + size + '-' + process.pid + '.png');
+      const ps = [
+        'Add-Type -AssemblyName System.Drawing;',
+        '$src = [System.Drawing.Image]::FromFile($env:ZF_ICON_SRC);',
+        '$s = [int]$env:ZF_ICON_SIZE;',
+        '$dst = New-Object System.Drawing.Bitmap($s, $s);',
+        '$g = [System.Drawing.Graphics]::FromImage($dst);',
+        '$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic;',
+        '$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality;',
+        '$g.DrawImage($src, 0, 0, $s, $s);',
+        '$dst.Save($env:ZF_ICON_DST, [System.Drawing.Imaging.ImageFormat]::Png);',
+        '$g.Dispose(); $dst.Dispose(); $src.Dispose();',
+      ].join(' ');
+      try {
+        execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], {
+          env: { ...process.env, ZF_ICON_SRC: srcPath, ZF_ICON_DST: tmpOut, ZF_ICON_SIZE: String(size) },
+          stdio: 'pipe',
+        });
+        return await readFile(tmpOut);
+      } finally {
+        await rm(tmpOut, { force: true }).catch(() => {});
+      }
+    }
+    throw new Error('找不到 playwright-core，无法缩放图标；设置 PLAYWRIGHT_CORE 后重试');
+  }
+  const src = 'data:image/png;base64,' + (await readFile(srcPath)).toString('base64');
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
     args: ['--disable-gpu-sandbox'],

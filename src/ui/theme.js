@@ -31,8 +31,19 @@ export const C = {
 
 export const FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
 
-// 以 375 宽为基准的缩放系数：字号与间距随屏宽等比变化
-export function scaleOf(w) { return Math.max(0.85, Math.min(1.25, w / 375)); }
+// 以 375 宽为基准的缩放系数：字号与间距随屏宽等比变化；传入屏高时同时受限于高度，避免宽屏或矮屏裁切
+export function scaleOf(w, h) {
+  const sw = Math.max(0.85, Math.min(1.25, w / 375));
+  return typeof h === 'number' && h > 0 ? Math.min(sw, Math.max(0.65, h / 660)) : sw;
+}
+
+// 菜单页水平排版区域：手机端按屏宽留边距，宽屏桌面端限制最大宽度并居中
+export function contentBox(w, s) {
+  const minSide = Math.max(12, w * 0.04);
+  const maxW = 520 * (s || 1);
+  if (w - minSide * 2 <= maxW) return { side: minSide, cw: w - minSide * 2 };
+  return { side: (w - maxW) / 2, cw: maxW };
+}
 export const font = (px, weight, s) => (weight || 400) + ' ' + Math.round(px * (s == null ? 1 : s)) + 'px ' + FONT;
 
 export const RADIUS = { button: 10, panel: 16, full: 999 };

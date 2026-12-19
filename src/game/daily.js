@@ -34,6 +34,10 @@ export const DAILY_MODIFIERS = [
   { id: 'shortchain', name: '短柄', desc: '链条缩短 25%，链锤伤害 +40%', mods: { reach: 0.75, atk: 0.4 } },
   { id: 'ironwall', name: '铁头', desc: '多一条命，链锤伤害 -10%', mods: { life: 1, atk: -0.1 } },
   { id: 'horde', name: '蜂拥', desc: '僵尸多 40%，金币 +80%', mods: { count: 1.4, gold: 0.8 } },
+  { id: 'berserk', name: '暴击狂', desc: '暴击率 +45%，僵尸生命 +18%', mods: { crit: 0.45, shotHp: 0.18 } },
+  { id: 'giantwave', name: '巨锤潮', desc: '锤头变大 55%，僵尸多 35%', mods: { size: 1.55, count: 1.35 } },
+  { id: 'blitz', name: '极速战', desc: '手臂发力 +80%，僵尸快 15%', mods: { hand: 0.8, shotSpeed: 0.15 } },
+  { id: 'bigboom', name: '大爆破', desc: '爆炸范围 +80%，僵尸生命 +20%', mods: { chain: 0.8, shotHp: 0.2 } },
 ];
 
 // ---- 种子与词条 ----

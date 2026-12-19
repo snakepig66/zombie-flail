@@ -32,7 +32,7 @@ export class Achievements {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const b = this.frame.body(app);
     const list = this.list(app);

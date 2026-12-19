@@ -19,10 +19,11 @@ export const BG_STYLE = BASE + NO + '手机游戏的场地背景图，从正上�
   + '整体很暗、对比度低，画面中央的大片区域是空的地面，杂物只放在画面最外圈。';
 
 export const ART_STYLE = STYLE + '完整的插画画面，构图饱满，色调以深夜蓝紫为主，暖橙色点缀。';
+export const MENU_BG_STYLE = BASE + NO + '完整的手机游戏菜单背景插画，色调以深夜蓝紫为主，微弱暖光点缀。画面里绝对没有任何人物、角色、生物、怪物和文字，一个都没有。';
 
 // 提示词 = 共用的画风 + 这一项要画的东西。subject 省略时用清单里写的。
 export function buildPrompt(item, subject) {
-  const style = item.kind === 'art' ? (item.cat === 'bg' ? BG_STYLE : item.cat === 'menu' ? ART_STYLE : ART_STYLE)
+  const style = item.kind === 'art' ? (item.cat === 'bg' ? BG_STYLE : item.cat === 'menu' ? MENU_BG_STYLE : ART_STYLE)
     : item.cat === 'icon' ? ICON_STYLE
     : item.cat === 'fx' ? FX_STYLE
     : item.kind === 'object' ? OBJECT_STYLE : SPRITE_STYLE;

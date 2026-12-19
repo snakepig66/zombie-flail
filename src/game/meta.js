@@ -93,4 +93,10 @@ export class Meta {
     const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
     return b.mods;
   }
+
+  // 开局时使用的链锤元素特效
+  ballEffect() {
+    const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
+    return b.effect || 'none';
+  }
 }

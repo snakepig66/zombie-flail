@@ -545,10 +545,11 @@ class Sound {
   // 链锤扫中僵尸后的爆炸。连击越高音调越高，像一路往上爬的音阶。
   boom(combo) {
     if (!this._gate('boom', 30)) return;
-    const step = Math.min(12, combo || 1);
+    const step = Math.min(18, combo || 1);
     const freq = 330 * Math.pow(2, step / 12);
     this.noise({ dur: 0.16, gain: 0.16, freq: 1800, sweep: 200 });
     this.tone({ type: 'triangle', freq, slide: freq * 0.5, dur: 0.18, gain: 0.12 });
+    if (step >= 10) this.tone({ type: 'sine', freq: freq * 1.5, dur: 0.12, gain: 0.05 });
   }
 
   // 机架被晃坏：金属摩擦的刺耳声，接着是断电一样的下坠
@@ -613,6 +614,103 @@ class Sound {
     if (!this._gate('shoot', 50)) return;
     this.tone({ type: 'sine', freq: 740, slide: 1180, dur: 0.08, gain: 0.06 });
   }
+
+  // ---- 新玩法音效 ----
+
+  // 甩鞭蓄势与命中
+  whoosh(speed) {
+    if (!this._gate('whoosh', 240)) return;
+    const k = Math.min(1, Math.max(0.2, ((speed || 1800) - 1600) / 1400));
+    this.noise({ dur: 0.12, gain: 0.045 * k, filter: 'bandpass', freq: 650 + k * 700, sweep: 320 });
+  }
+
+  whip(primed) {
+    if (!this._gate('whip', primed ? 180 : 60)) return;
+    if (primed) {
+      this.tone({ type: 'sine', freq: 620, slide: 1180, dur: 0.11, gain: 0.07 });
+      return;
+    }
+    this.noise({ dur: 0.16, gain: 0.28, filter: 'bandpass', freq: 2800, sweep: 520 });
+    this.tone({ type: 'sawtooth', freq: 1100, slide: 210, dur: 0.13, gain: 0.13 });
+  }
+
+  // 保龄球互撞 / 撞墙
+  knock() {
+    if (!this._gate('knock', 45)) return;
+    this.tone({ type: 'triangle', freq: 290, slide: 120, dur: 0.09, gain: 0.13 });
+    this.noise({ dur: 0.06, gain: 0.09, freq: 1100, sweep: 360 });
+  }
+
+  wallSlam() {
+    if (!this._gate('wallSlam', 55)) return;
+    this.noise({ dur: 0.14, gain: 0.22, freq: 950, sweep: 140 });
+    this.tone({ type: 'square', freq: 150, slide: 55, dur: 0.14, gain: 0.13 });
+  }
+
+  // 反弹酸液弹
+  deflectShot() {
+    if (!this._gate('deflectShot', 50)) return;
+    this.tone({ type: 'triangle', freq: 580, slide: 1460, dur: 0.13, gain: 0.14 });
+    this.tone({ type: 'sine', freq: 1160, slide: 1840, dur: 0.09, gain: 0.08, delay: 0.03 });
+  }
+
+  // 炸药桶 / 炸弹尸大爆
+  barrelBoom() {
+    if (!this._gate('barrelBoom', 60)) return;
+    this.noise({ dur: 0.55, gain: 0.36, freq: 1500, sweep: 65 });
+    this.tone({ type: 'sine', freq: 110, slide: 34, dur: 0.48, gain: 0.32 });
+    this.tone({ type: 'sawtooth', freq: 220, slide: 55, dur: 0.24, gain: 0.10, filter: 'lowpass', filterFreq: 700 });
+  }
+
+  // 道具拾取 / 回血 / 护盾破裂
+  pickup() {
+    if (!this._gate('pickup', 40)) return;
+    [660, 880, 1175].forEach((f, i) => this.tone({ type: 'triangle', freq: f, dur: 0.11, gain: 0.10, delay: i * 0.04 }));
+  }
+
+  heal() {
+    if (!this._gate('heal', 80)) return;
+    [523, 659, 784, 1046].forEach((f, i) => this.tone({ type: 'sine', freq: f, dur: 0.16, gain: 0.11, delay: i * 0.05 }));
+  }
+
+  shieldBreak() {
+    this.noise({ dur: 0.22, gain: 0.22, filter: 'highpass', freq: 1600, sweep: 600 });
+    this.tone({ type: 'triangle', freq: 1320, slide: 420, dur: 0.22, gain: 0.14 });
+  }
+
+  // 元素特效：雷弧 / 霜冻 / 灼烧融合
+  zap() {
+    if (!this._gate('zap', 70)) return;
+    this.tone({ type: 'sawtooth', freq: 1480, slide: 420, dur: 0.09, gain: 0.08, filter: 'bandpass', filterFreq: 2000 });
+    this.noise({ dur: 0.06, gain: 0.09, filter: 'highpass', freq: 2400, sweep: 1100 });
+  }
+
+  freeze() {
+    if (!this._gate('freeze', 90)) return;
+    this.tone({ type: 'sine', freq: 1760, slide: 1240, dur: 0.12, gain: 0.06 });
+  }
+
+  burn() {
+    if (!this._gate('burn', 90)) return;
+    this.noise({ dur: 0.12, gain: 0.08, filter: 'bandpass', freq: 1400, sweep: 600 });
+  }
+
+  // 刷新强化 / 流派共鸣 / 完美波次 / 点金震荡
+  reroll() {
+    [520, 680, 920].forEach((f, i) => this.tone({ type: 'sine', freq: f, dur: 0.08, gain: 0.09, delay: i * 0.035 }));
+  }
+
+  synergy() {
+    [523, 659, 784, 988, 1318, 1568].forEach((f, i) => this.tone({ type: 'triangle', freq: f, dur: 0.22, gain: 0.12, delay: i * 0.06 }));
+  }
+
+  perfectWave() {
+    [587, 740, 880, 1175].forEach((f, i) => this.tone({ type: 'triangle', freq: f, dur: 0.18, gain: 0.12, delay: i * 0.065 }));
+  }
+
+  goldWave() {
+    [988, 1318, 1568, 2093].forEach((f, i) => this.tone({ type: 'square', freq: f, dur: 0.11, gain: 0.06, delay: i * 0.04 }));
+  }
 }
 
 exports.Sound = Sound;
@@ -650,6 +748,7 @@ class Music {
     this.timer = null;
     this.step = 0;
     this.ready = false;
+    this.intensity = 'normal'; // normal / boss / overdrive
   }
 
   unlock() {
@@ -673,21 +772,30 @@ class Music {
     if (this.ready) this._start(name);
   }
 
+  setIntensity(level) {
+    if (level !== 'normal' && level !== 'boss' && level !== 'overdrive') return;
+    this.intensity = level;
+  }
+
   _start(name) {
     this._stopTimer();
     this.step = 0;
     this.melody = name === 'battle' ? BATTLE : MENU;
-    this.beat = name === 'battle' ? 0.36 : BEAT;
+    const baseBeat = name === 'battle' ? 0.36 : BEAT;
     const tick = () => {
       if (!this.enabled) return;
+      const inten = name === 'battle' ? this.intensity : 'normal';
+      const beat = inten === 'overdrive' ? baseBeat * 0.78 : inten === 'boss' ? baseBeat * 0.88 : baseBeat;
       const i = this.step % this.melody.length;
-      this._note(hz(this.melody[i]), this.beat * 0.9, 'triangle', 0.5);
+      const f = hz(this.melody[i]);
+      this._note(f, beat * 0.9, inten === 'overdrive' ? 'sawtooth' : 'triangle', inten === 'overdrive' ? 0.34 : 0.5);
       // 每 4 拍加一个低音
-      if (i % 4 === 0) this._note(hz(this.melody[i]) / 2, this.beat * 3.2, 'sine', 0.6);
-      // 对局曲加轻微的节拍
-      if (this.melody === BATTLE && i % 2 === 1) this._note(110, 0.05, 'square', 0.12);
+      if (i % 4 === 0) this._note(f / 2, beat * 3.0, inten === 'boss' ? 'sawtooth' : 'sine', inten === 'normal' ? 0.6 : 0.42);
+      // 对局曲加节奏脉冲（Boss / 暴走时更紧）
+      if (this.melody === BATTLE && i % 2 === 1) this._note(inten === 'overdrive' ? 146 : 110, 0.055, 'square', inten === 'overdrive' ? 0.17 : 0.12);
+      if (this.melody === BATTLE && inten === 'overdrive' && i % 4 === 2) this._note(f * 2, beat * 0.4, 'triangle', 0.14);
       this.step++;
-      this.timer = setTimeout(tick, this.beat * 1000);
+      this.timer = setTimeout(tick, beat * 1000);
     };
     tick();
   }
@@ -903,26 +1011,36 @@ const RARITY_KEYS = ['common', 'rare', 'epic', 'legendary'];
 // 天赋：金币升级，各 10 级
 const TALENTS = [
   { id: 'sharp', name: '重磅', desc: '链锤伤害 +{v}%', per: 8, max: 10, base: 20, grow: 1.5 },
-  { id: 'balls', name: '大锤', desc: '每 3 级锤头变大 6%', per: 0, max: 10, base: 150, grow: 1.6 },
-  { id: 'life', name: '续命', desc: '每 4 级起始生命 +1', per: 0, max: 10, base: 300, grow: 1.6 },
+  { id: 'balls', name: '大锤', desc: '锤头变大 +{v}%', per: 2, max: 10, base: 150, grow: 1.6 },
+  { id: 'life', name: '续命', desc: '每 5 级起始生命 +1', per: 0, max: 10, base: 150, grow: 1.6 },
   { id: 'gold', name: '拾荒', desc: '金币获取 +{v}%', per: 10, max: 10, base: 60, grow: 1.5 },
-  { id: 'bounce', name: '麒麟臂', desc: '每 3 级手臂发力 +12%', per: 0, max: 10, max2: 10, base: 120, grow: 1.55 },
+  { id: 'bounce', name: '麒麟臂', desc: '手臂发力 +{v}%', per: 4, max: 10, max2: 10, base: 120, grow: 1.55 },
   { id: 'luck', name: '好运', desc: '稀有以上的强化概率 +{v}%', per: 2, max: 10, base: 100, grow: 1.6 },
 ];
 const TALENT_BY_ID = {};
 for (const t of TALENTS) TALENT_BY_ID[t.id] = t;
 
-// 链锤（玩家装备的武器）：id、名称、解锁价、锤头色、被动
+// 链锤（玩家装备的武器）：id、名称、解锁价、锤头色、元素特效、被动说明、数值修正
 const BALLS = [
-  { id: 'amber', name: '生锈铁锤', cost: 0, core: '#ffb03a', passive: '最初的链锤，没有特殊效果', mods: {} },
-  { id: 'jade', name: '青铜锤', cost: 800, core: '#58d68d', passive: '链锤伤害 +10%', mods: { atk: 0.10 } },
-  { id: 'ocean', name: '寒冰锤', cost: 3000, core: '#4fb3ff', passive: '爆炸范围 +12%', mods: { chain: 0.12 } },
-  { id: 'crimson', name: '赤焰锤', cost: 8000, core: '#ff5a4e', passive: '暴击率 +8%', mods: { crit: 0.08 } },
-  { id: 'stardust', name: '轻羽锤', cost: 20000, core: '#e6d6ff', passive: '手臂发力 +20%', mods: { hand: 0.2 } },
-  { id: 'sol', name: '黄金锤', cost: 50000, core: '#ffe27a', passive: '金币 +25%，链锤伤害 +6%', mods: { gold: 0.25, atk: 0.06 } },
+  { id: 'amber', name: '生锈铁锤', cost: 0, core: '#ffb03a', effect: 'none', passive: '扎实沉重，击飞与甩鞭稳定', mods: {} },
+  { id: 'jade', name: '青铜锤', cost: 800, core: '#58d68d', effect: 'shock', passive: '伤害 +10% · 雷霆连锁闪电', mods: { atk: 0.10 } },
+  { id: 'ocean', name: '寒冰锤', cost: 3000, core: '#4fb3ff', effect: 'frost', passive: '爆炸 +12% · 霜冻减速打断', mods: { chain: 0.12 } },
+  { id: 'crimson', name: '赤焰锤', cost: 8000, core: '#ff5a4e', effect: 'burn', passive: '暴击 +8% · 烈焰灼烧引爆', mods: { crit: 0.08 } },
+  { id: 'stardust', name: '轻羽锤', cost: 20000, core: '#e6d6ff', effect: 'gale', passive: '发力 +20% · 疾风强甩击飞', mods: { hand: 0.2 } },
+  { id: 'sol', name: '黄金锤', cost: 50000, core: '#ffe27a', effect: 'gold', passive: '金币 +25% · 点金震荡收割', mods: { gold: 0.25, atk: 0.06 } },
 ];
 const BALL_BY_ID = {};
 for (const b of BALLS) BALL_BY_ID[b.id] = b;
+
+// 武器元素标签与拖尾色
+const BALL_EFFECT_INFO = {
+  none: { tag: '重锤', color: '#ffb03a' },
+  shock: { tag: '雷霆', color: '#6effb8' },
+  frost: { tag: '霜冻', color: '#68d4ff' },
+  burn: { tag: '烈焰', color: '#ff6e42' },
+  gale: { tag: '疾风', color: '#d8bfff' },
+  gold: { tag: '点金', color: '#ffe27a' },
+};
 
 // 每日任务：id、名称、统计字段、目标数量、奖励金币
 const DAILY_QUESTS = [
@@ -987,7 +1105,7 @@ const CHECKIN = [
 const FREE_AD_COINS = 60;
 
 // 《向僵尸抡锤》的强化：手指是支点，链锤被链子拴在支点上，甩动它去扫飞僵尸。
-// line: 臂 / 锤 / 力 / 尸
+// line: 臂 / 锤 / 力 / 尸 / 元
 const SWING_RELICS = [
   { id: 'wind', name: '麒麟臂', line: '臂', desc: '手臂发力 +{v}%，链锤更容易甩到高速', per: 12, max: 5, icon: 'wind' },
   { id: 'giant', name: '大锤', line: '锤', desc: '锤头变大 {v}%，更容易扫中僵尸', per: 14, max: 5, icon: 'giant' },
@@ -996,10 +1114,21 @@ const SWING_RELICS = [
   { id: 'heavy', name: '爆头', line: '力', desc: '暴击伤害 +{v}%', per: 30, max: 5, icon: 'heavy' },
   { id: 'break', name: '砸锅', line: '力', desc: '每次撞击多砸碎 {v} 口铁锅', per: 1, max: 3, icon: 'break' },
   { id: 'chain', name: '炸飞', line: '尸', desc: '爆炸范围 +{v}%，一次扫飞更多僵尸', per: 25, max: 5, icon: 'chain' },
-  { id: 'magnet', name: '拾荒', line: '尸', desc: '金币获取 +{v}%', per: 20, max: 3, icon: 'magnet' },
+  { id: 'magnet', name: '拾荒', line: '尸', desc: '金币与吸附范围 +{v}%', per: 20, max: 3, icon: 'magnet' },
+  { id: 'arc', name: '雷弧', line: '元', desc: '命中触发连锁闪电（跳击 {v} 只）', per: 1, max: 5, icon: 'arc' },
+  { id: 'frost', name: '冰环', line: '元', desc: '命中与爆炸冰霜减速（{v}%）', per: 8, max: 4, icon: 'frost' },
+  { id: 'fire', name: '爆燃', line: '元', desc: '点燃僵尸持续灼烧（{v}% 攻击/秒）', per: 18, max: 5, icon: 'fire' },
+  { id: 'leech', name: '狂怒', line: '元', desc: '暴走充能 +{v}%，攒满击杀还可回血', per: 12, max: 3, icon: 'leech' },
 ];
 const SWING_RELIC_BY_ID = {};
 for (const r of SWING_RELICS) SWING_RELIC_BY_ID[r.id] = r;
+
+// 流派组合共鸣：拿齐指定强化后自动觉醒，改变战斗体验
+const SYNERGIES = [
+  { id: 'thunder_twin', name: '雷霆双锤', desc: '双锤同时释放强化雷弧，闪电伤害 +40%', color: '#6effb8', need: g => g.twin && g.lv('arc') >= 2 },
+  { id: 'melt', name: '冰火两重天', desc: '冰霜与灼烧叠加引发融化，伤害 +50%', color: '#ff8a5a', need: g => g.lv('frost') >= 2 && g.lv('fire') >= 2 },
+  { id: 'blast_master', name: '爆破狂徒', desc: '炸药桶与炸弹尸范围 +25%，并直接震碎铁锅', color: '#ffe27a', need: g => g.lv('chain') >= 2 && g.lv('break') >= 1 },
+];
 
 // 僵尸王强化：每打完第 5 的倍数波，从还没拿满的里面抽两项二选一。
 // max 是同一局里最多能拿几层；超过一层时效果递减（见 swing.js 的 bossCount 用法）。
@@ -1037,8 +1166,8 @@ const SWING = {
   xpPerLevel: 10,
   xpGrow: 4,
   waves: 15,            // 撑过这么多波算通关，之后进入无尽模式，一直打到失败为止
-  endlessHp: 0.10,      // 通关之后每再打一波，僵尸生命额外增长的比例
-  endlessSpeed: 0.05,   // 通关之后每再打一波，僵尸速度额外增长的比例
+  endlessHp: 0.22,      // 通关之后每再打一波，僵尸生命额外增长的比例
+  endlessSpeed: 0.065,  // 通关之后每再打一波，僵尸速度额外增长的比例
   armorWave: 3,         // 从这一波开始出现铁锅僵尸
   armorHp: 0.6,         // 铁锅僵尸去掉铁锅之后的生命，是普通僵尸的多少倍
   armorShareMax: 0.5,   // 铁锅僵尸最多占一半
@@ -1049,18 +1178,18 @@ const SWING = {
   perWaveGrow: 0.65,    // 每多一波多几只
   perWaveLate: 0.36,    // 第 10 波之后每波额外多几只（按「超出第 10 波几波」的平方累加）
   perWaveEndless: 2.4,  // 无尽模式里每再打一波多几只
-  spawnGap: 2.35,       // 两只僵尸的间隔（秒），随波次缩短
-  minSpawnGap: 0.4,     // 间隔的下限
+  spawnGap: 1.95,       // 两只僵尸的间隔（秒），随波次缩短（开局更紧凑）
+  minSpawnGap: 0.32,    // 间隔的下限
   // 僵尸从场地外多远处出现。必须小于「飞出场地多远就消散」的 160，否则僵尸一出生就被清掉
   spawnMargin: 110,
   spawnMinDist: 220,    // 出现位置离支点至少多远：太近的僵尸一出生就贴脸，玩家来不及反应
-  shotSpeed: 95,        // 僵尸飞行速度：慢一些，玩家才来得及抡过去
+  shotSpeed: 104,       // 僵尸飞行速度：紧凑有压迫感，玩家甩锤迎击更爽
   shotSize: 16,
   shotHp: 9,
   bossHp: 130,
   bossSize: 38,
   bossSpeed: 0.42,       // 僵尸王的飞行速度是普通僵尸的多少倍（匀速，不加速）
-  hpGrow: 0.30,         // 每波僵尸生命增长。升级改成击杀后立即自选，玩家成长更快，所以僵尸也要更硬
+  hpGrow: 0.42,         // 每波僵尸生命增长。配合甩鞭/击飞/元素/爆桶，维持前紧后爽的挑战曲线
   relicMax: 9,
   choices: 4,           // 每次升级列几项强化（从没拿满的里面随机抽）
   twinLevel: 8,         // 从这一级开始，升级列表里会出现「双锤」，直到被拿走
@@ -1083,14 +1212,10 @@ const SWING = {
   pivotMaxSpeed: 900,   // 支点追手指的最高速度：手指甩得比它快，链锤才会被甩出去
   handPower: 9,         // 手指拖拽力直接作用在链锤上的强度
   // ---- 摇杆操作 ----
-  // 推杆的偏移按「手指直接按住时同样的换算」传给脑子（见 swing.js 的 stickGain），所以在摇杆上转圈
-  // 就是原地抡锤，手感和直接按住一样。同时脑子会沿着推的方向持续行走：推得越远走得越快，松手即停。
   stickRadius: 60,      // 摇杆推到头的距离（屏幕像素，按 375 宽的手机换算）
   stickWalk: 280,       // 推满时脑子的行走速度（世界像素/秒，按 375 宽换算）
   stickDead: 0.2,       // 推杆没有超过这个比例（0~1）时不行走，只是原地抡锤
-  stickDrift: 34,       // 推杆朝向的平均值超过这个百分比（0~100）才算在往一边走。
-                        // 真人转圈时推杆离中心的距离并不固定，半径 54 像素的圈里离中心 40 以内的时候占大半，
-                        // 但朝向一直在变，平均下来只有两三成：所以转圈只是原地抡，不会漂走
+  stickDrift: 34,       // 推杆朝向的平均值超过这个百分比（0~100）才算在往一边走
   chainBounce: 0.35,    // 链子绷直时保留的弹性
   guardRadius: 30,      // 脑子周围的保护圈：僵尸闯进来就算被击中
   openGrace: 4,          // 开局保护（秒）：这段时间僵尸碰到脑子不扣生命
@@ -1141,6 +1266,52 @@ const SWING = {
   // ---- 全垒打（僵尸王强化） ----
   novaCombo: 25,         // 每多少连击触发一次
   novaDamage: 1.5,       // 冲击波伤害是连锁伤害的多少倍
+  // ---- 甩鞭暴击 & 击飞保龄球 ----
+  whipMinSpeed: 1350,    // 触发甩鞭蓄势所需的最低锤速
+  whipWindow: 0.48,      // 甩鞭蓄势持续时间（秒）
+  whipCd: 0.65,          // 甩鞭蓄势冷却
+  whipMult: 1.55,        // 甩鞭命中伤害倍率
+  knockBase: 340,        // 非致死命中的基础击飞速度
+  knockMax: 700,         // 击飞速度上限
+  knockDecay: 2.8,       // 击飞滑行阻力
+  knockMinHit: 180,      // 高于这个速度才会撞伤其他僵尸
+  bowlingMult: 0.9,      // 保龄球撞击伤害倍率（× 链锤基础伤害）
+  wallSlamMult: 1.35,    // 撞墙伤害倍率（× 链锤基础伤害）
+  // ---- 炸弹僵尸（第 4 波起，打飞后变身流动炸弹） ----
+  bomberWave: 4,
+  bomberShare: 0.07,
+  bomberShareMax: 0.13,
+  bomberHp: 1.8,
+  bomberFuse: 0.68,
+  bomberRadius: 145,
+  bomberDmg: 4.0,
+  // ---- 酸液僵尸（第 7 波起，远程吐酸液，可用链锤抽飞反杀） ----
+  spitterWave: 7,
+  spitterShare: 0.07,
+  spitterShareMax: 0.14,
+  spitterHp: 1.0,
+  spitterRange: 270,
+  spitterWindup: 0.8,
+  spitterCd: 2.8,
+  acidSpeed: 265,
+  acidSize: 10,
+  acidDeflectSpeed: 560,
+  acidDeflectDmg: 2.8,
+  // ---- 场地交互：炸药桶 & 道具 & 磁吸金币 ----
+  barrelMax: 1,
+  barrelGap: 24,
+  barrelRadius: 145,
+  barrelDmg: 4.2,
+  barrelSize: 20,
+  pickupLife: 11,
+  magnetTime: 6.0,
+  coinMagnetR: 120,
+  coinAutoTime: 3.8,
+  coinDrag: 3.2,
+  // ---- 升级刷新 & 回血 ----
+  rerolls: 2,
+  leechGoal: 160,
+  goldWaveKills: 15,
 };
 
 exports.RARITY = RARITY;
@@ -1149,6 +1320,7 @@ exports.TALENTS = TALENTS;
 exports.TALENT_BY_ID = TALENT_BY_ID;
 exports.BALLS = BALLS;
 exports.BALL_BY_ID = BALL_BY_ID;
+exports.BALL_EFFECT_INFO = BALL_EFFECT_INFO;
 exports.DAILY_QUESTS = DAILY_QUESTS;
 exports.QUEST_BY_ID = QUEST_BY_ID;
 exports.ACHIEVEMENTS = ACHIEVEMENTS;
@@ -1157,6 +1329,7 @@ exports.CHECKIN = CHECKIN;
 exports.FREE_AD_COINS = FREE_AD_COINS;
 exports.SWING_RELICS = SWING_RELICS;
 exports.SWING_RELIC_BY_ID = SWING_RELIC_BY_ID;
+exports.SYNERGIES = SYNERGIES;
 exports.SWING_BOSS_RELICS = SWING_BOSS_RELICS;
 exports.SWING_TWIN = SWING_TWIN;
 exports.SWING = SWING;
@@ -1380,6 +1553,12 @@ class Meta {
     const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
     return b.mods;
   }
+
+  // 开局时使用的链锤元素特效
+  ballEffect() {
+    const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
+    return b.effect || 'none';
+  }
 }
 
 exports.Meta = Meta;
@@ -1502,14 +1681,30 @@ Meta.prototype.claimAchievements = function () {
 // 本轮签到的进度。每 7 天为一轮。
 Meta.prototype.checkinState = function (now) {
   const d = this.data;
-  const month = Save.monthKey(now);
+  const ts = now == null ? Date.now() : now;
+  const month = Save.monthKey(ts);
+  const today = Save.dayKey(ts);
   let days = d.checkinDays;
-  // 换月后重新开始一轮
-  if (d.checkinMonth !== month) { d.checkinMonth = month; d.checkinDays = []; days = d.checkinDays; this.save.mark(); }
+  // 换月或签满 7 天后新的一天重新开始一轮
+  if (d.checkinMonth !== month || (days.length >= 7 && days.indexOf(today) < 0)) {
+    d.checkinMonth = month;
+    d.checkinDays = [];
+    days = d.checkinDays;
+    this.save.mark();
+  }
   const claimed = days.length;
-  const todayDone = days.indexOf(Save.dayKey(now)) >= 0;
+  const todayDone = days.indexOf(today) >= 0;
   const nextIndex = Math.min(6, claimed);
-  return { claimed, todayDone, nextIndex, rewards: CHECKIN };
+  // 计算本轮漏签天数：从本轮第一次签到到今天经过的天数 - 已签天数
+  const dated = days.filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort();
+  let missed = 0;
+  if (dated.length) {
+    const first = new Date(dated[0] + 'T00:00:00');
+    const cur = new Date(ts); cur.setHours(0, 0, 0, 0);
+    const elapsed = Math.max(1, Math.round((cur - first) / 86400000) + 1);
+    missed = Math.max(0, Math.min(7, elapsed) - days.length);
+  }
+  return { claimed, todayDone, nextIndex, missed, rewards: CHECKIN };
 };
 
 Meta.prototype.checkin = function (now) {
@@ -1542,16 +1737,13 @@ Meta.prototype.claimFreeAd = function (now) {
 // 补签：花钻石把本轮里漏掉的天数补上。只补到昨天为止。
 Meta.prototype.makeupCheckin = function (now) {
   const d = this.data;
-  const st = this.checkinState(now);
-  // 漏签的天数 = 本轮已过的天数 - 已签天数
-  const first = new Date(now); first.setHours(0, 0, 0, 0); first.setDate(first.getDate() - 6);
-  const elapsedDays = Math.round((new Date(now).setHours(0, 0, 0, 0) - first) / 86400000) + 1;
-  const missed = Math.max(0, Math.min(6, elapsedDays) - st.claimed);
-  if (missed <= 0) return { ok: false, reason: 'none' };
+  const ts = now == null ? Date.now() : now;
+  const st = this.checkinState(ts);
+  if (st.missed <= 0) return { ok: false, reason: 'none' };
   if (this.data.gems < DAILY_GEMS_COST) return { ok: false, reason: 'poor', cost: DAILY_GEMS_COST };
   this.save.addGems(-DAILY_GEMS_COST);
   // 补签不发奖励，只推进进度
-  d.checkinDays.push('makeup-' + Date.now());
+  d.checkinDays.push('makeup-' + ts);
   this.save.save();
   return { ok: true };
 };
@@ -1727,13 +1919,13 @@ __modules[15] = function(exports) {
 // 布局自上而下：货币栏、正在自动打一局的标题区、开始按钮、四个功能入口、成就与排行榜。
 // 标题区里的微缩对局用的是真实的规则层（Swing），只是手指由一段周期动作代替，让人一眼看懂玩法。
 
-const { C, font, scaleOf } = __require(16);
+const { C, font, scaleOf, contentBox } = __require(16);
 const { nightSky } = __require(17);
 const { woodPanel, brassButton, woodButton, glassButton, arcText, chip, medallion, titleText, roundRect, fitText } = __require(19);
 const { drawIcon } = __require(20);
 const { drawSprite, drawBackdrop } = __require(21);
 const { Particles } = __require(22);
-const { BALL_BY_ID, FREE_AD_COINS } = __require(7);
+const { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS } = __require(7);
 const { Swing } = __require(23);
 const { pendingChallenge } = __require(14);
 const { dailyLeft } = __require(24);
@@ -1782,12 +1974,11 @@ class Home {
 
   layout() {
     const w = this.app.w, h = this.app.h;
-    const s = scaleOf(w);
+    const s = scaleOf(w, h);
     const top = this.app.safeTop;
     const bottom = h - this.app.safeBottom;
     const cap = this.app.capsuleRight;
-    const side = Math.max(12, w * 0.04);
-    const cw = w - side * 2;
+    const { side, cw } = contentBox(w, s);
     // 底部区域自下而上排列：底栏、四个入口、开始按钮
     const rowH = 44 * s;
     const rowY = bottom - rowH - 12 * s;
@@ -1822,7 +2013,7 @@ class Home {
       challenge: { x: side + cw * 0.18, y: heroY + heroH * 0.2 + 38 * s, w: cw * 0.64, h: 28 * s },
       board: { x: side, y: rowY, w: cw, h: rowH },
       achievements: { x: side, y: rowY, w: cw * 0.49, h: rowH },
-      settings: { x: w - cap - 44 * s, y: top + 8, w: 40 * s, h: 40 * s },
+      settings: { x: cap > 0 ? w - cap - 44 * s : side + cw - 40 * s, y: top + 8, w: 40 * s, h: 40 * s },
     };
   }
 
@@ -2074,7 +2265,7 @@ class Home {
 
   // 开始按钮旁边的「看视频领金币」小按钮
   freeAdButton(ctx, r) {
-    const s = scaleOf(this.app.w);
+    const s = scaleOf(this.app.w, this.app.h);
     const ready = this.app.meta.freeAdReady();
     woodButton(ctx, r.x, r.y, r.w, r.h, '', this.press === 'freead' ? 1 : 0);
     ctx.save();
@@ -2097,8 +2288,15 @@ class Home {
     }
   }
 
+  hasEntryBadge(id) {
+    if (id === 'daily') return dailyLeft(this.app.save, Date.now()) > 0;
+    if (id === 'checkin') return !this.app.meta.checkinState().todayDone;
+    if (id === 'quests') return this.app.meta.todayQuests().some(q => q.done && !q.claimed);
+    return false;
+  }
+
   entry(ctx, e, pressed) {
-    const s = scaleOf(this.app.w);
+    const s = scaleOf(this.app.w, this.app.h);
     const oy = pressed ? 2 : 0;
     woodPanel(ctx, e.x, e.y + oy, e.w, e.h, { radius: 14 * s, shadow: false, top: pressed ? '#1c2256' : '#2f3878', bottom: pressed ? '#0f1334' : '#161b48' });
     // 图标坐在黄铜圈里
@@ -2110,8 +2308,8 @@ class Home {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(e.label, e.x + e.w / 2, e.y + oy + 49 * s);
-    // 每日挑战今天还有次数：角上一个呼吸的小红点
-    if (e.id === 'daily' && dailyLeft(this.app.save, Date.now()) > 0) {
+    // 有可领奖励或剩余挑战次数：角上一个呼吸的小红点
+    if (this.hasEntryBadge(e.id)) {
       const k = 0.55 + Math.sin(this.t * 5) * 0.45;
       ctx.fillStyle = 'rgba(255,90,78,' + (0.5 + k * 0.5).toFixed(2) + ')';
       ctx.beginPath(); ctx.arc(e.x + e.w - 9 * s, e.y + oy + 9 * s, 4 * s, 0, Math.PI * 2); ctx.fill();
@@ -2226,12 +2424,25 @@ class Home {
     ctx.fillStyle = C.cream;
     ctx.font = font(13 * s, 800);
     ctx.fillText(ball.name, bx + 38 * s, by + 1);
+    const eff = BALL_EFFECT_INFO[ball.effect || 'none'];
+    const nameW = ctx.measureText(ball.name).width;
+    let rightStart = bx + 38 * s + nameW + 6 * s;
+    if (eff) {
+      ctx.font = font(9.5 * s, 800);
+      const tw = ctx.measureText(eff.tag).width + 10 * s;
+      ctx.fillStyle = eff.color + '26';
+      roundRect(ctx, rightStart, by - 7.5 * s, tw, 15 * s, 7.5 * s); ctx.fill();
+      ctx.strokeStyle = eff.color; ctx.lineWidth = 0.9; ctx.stroke();
+      ctx.fillStyle = eff.color; ctx.textAlign = 'center';
+      ctx.fillText(eff.tag, rightStart + tw / 2, by + 0.5);
+      rightStart += tw + 6 * s;
+    }
     // 被动说明太长时缩小字号，保证完整显示
     ctx.fillStyle = C.creamDim;
-    const maxW = boxW - 38 * s - 110 * s;
-    let size = 11 * s;
+    const maxW = Math.max(40 * s, (bx + boxW - 14 * s) - rightStart - 4 * s);
+    let size = 10.5 * s;
     ctx.font = font(size, 400);
-    while (ctx.measureText(ball.passive).width > maxW && size > 8.5 * s) { size -= 0.5 * s; ctx.font = font(size, 400); }
+    while (ctx.measureText(ball.passive).width > maxW && size > 8 * s) { size -= 0.5 * s; ctx.font = font(size, 400); }
     ctx.textAlign = 'right';
     ctx.fillText(ball.passive, bx + boxW - 14 * s, by + 1);
   }
@@ -2313,8 +2524,19 @@ const C = {
 
 const FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
 
-// 以 375 宽为基准的缩放系数：字号与间距随屏宽等比变化
-function scaleOf(w) { return Math.max(0.85, Math.min(1.25, w / 375)); }
+// 以 375 宽为基准的缩放系数：字号与间距随屏宽等比变化；传入屏高时同时受限于高度，避免宽屏或矮屏裁切
+function scaleOf(w, h) {
+  const sw = Math.max(0.85, Math.min(1.25, w / 375));
+  return typeof h === 'number' && h > 0 ? Math.min(sw, Math.max(0.65, h / 660)) : sw;
+}
+
+// 菜单页水平排版区域：手机端按屏宽留边距，宽屏桌面端限制最大宽度并居中
+function contentBox(w, s) {
+  const minSide = Math.max(12, w * 0.04);
+  const maxW = 520 * (s || 1);
+  if (w - minSide * 2 <= maxW) return { side: minSide, cw: w - minSide * 2 };
+  return { side: (w - maxW) / 2, cw: maxW };
+}
 const font = (px, weight, s) => (weight || 400) + ' ' + Math.round(px * (s == null ? 1 : s)) + 'px ' + FONT;
 
 const RADIUS = { button: 10, panel: 16, full: 999 };
@@ -2322,6 +2544,7 @@ const RADIUS = { button: 10, panel: 16, full: 999 };
 const EASE_MS = { press: 80, release: 200, panelIn: 300 };
 
 exports.scaleOf = scaleOf;
+exports.contentBox = contentBox;
 exports.C = C;
 exports.FONT = FONT;
 exports.font = font;
@@ -3781,7 +4004,7 @@ __modules[23] = function(exports) {
 
 const { Rng } = __require(18);
 const { clamp } = __require(3);
-const { SWING, SWING_RELICS, SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, RARITY_KEYS } = __require(7);
+const { SWING, SWING_RELICS, SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, RARITY_KEYS, SYNERGIES } = __require(7);
 
 // 升到下一级需要的经验
 function xpNeed(level) { return SWING.xpPerLevel + (level - 1) * SWING.xpGrow; }
@@ -3808,14 +4031,17 @@ class Swing {
     this.view = { left: this.field.left, right: this.field.right, top: this.field.top, bottom: this.field.bottom };
     this.talents = o.talents || {};
     this.mods = o.mods || {};
+    this.effect = o.effect || 'none';     // 装备链锤的元素特效（每日/好友挑战为 'none'）
     this.level = 1;
     this.xp = 0;
     this.pending = 0;                     // 待领取的升级次数
-    // 起始生命：天赋加生命，每日词条可以增减，但至少留 1 点
-    this.lives = Math.max(1, SWING.lives + Math.floor((this.talents.life || 0) / 4) + (this.mods.life || 0));
+    this.rerolls = SWING.rerolls;         // 升级界面刷新次数（击杀僵尸王 +1）
+    // 起始生命：天赋每 5 级加 1 点生命，每日词条可以增减，但至少留 1 点
+    this.lives = Math.max(1, SWING.lives + Math.floor((this.talents.life || 0) / 5) + (this.mods.life || 0));
     this.maxLives = this.lives;
     this.relics = {};
     this.bossRelics = [];
+    this.synergies = {};                  // 已觉醒的流派组合共鸣
     this.overloads = 0;                   // 强化全部拿满后折算成伤害的升级次数
     this.cleared = false;                 // 是否已经撑过 SWING.waves 波，之后进入无尽模式
     this.wave = 0;
@@ -3827,6 +4053,18 @@ class Swing {
     this.time = 0;
     this.grace = SWING.openGrace;      // 开局保护：这段时间里僵尸碰到支点不扣生命
     this.shield = 0;                      // 被击中后的短暂无敌
+    this.brainShield = false;             // 拾取护盾道具后可抵挡 1 次伤害
+    this.magnetTimer = 0;                 // 拾取大磁铁后全图吸金币
+    this.leechMeter = 0;                  // 狂怒强化累计回血槽
+    this.goldKillCount = 0;               // 黄金锤点金震荡计数
+    this.whipTimer = 0;                   // 甩鞭蓄势窗口
+    this.whipCd = 0;                      // 甩鞭触发冷却
+    this.prevCoreDir = null;
+    this.prevCoreSpeed = 0;
+    this.waveDamaged = false;             // 本波是否受过伤（用于无伤奖励）
+    this.waveEvent = '';                  // 本波特殊事件：barrels / doubleGold / swarm
+    this.extraGoldAt = -1;
+    this.swarmBonus = 0;
     this.combo = 0;                       // 当前连击（短时间内连续引爆）
     this.comboTimer = 0;
     this.maxCombo = 0;
@@ -3841,12 +4079,11 @@ class Swing {
     const py0 = this.world ? 0 : this.field.bottom - SWING.chainLen - 40;
     this.target = { x: px0, y: py0 };
     this.pivot = { x: px0, y: py0, vx: 0, vy: 0 };
-    // 摇杆操作：stick 是推杆的偏移（-1~1 的两个分量，推满为 1），anchor 是握住时脑子所在的位置。
-    // 摇杆推多远，脑子就在 anchor 上挪多远；同时 anchor 沿推的方向持续行走。
+    // 摇杆操作：stick 是推杆的偏移（-1~1 的两个分量，推满为 1），stickAnchor 是转圈圆心。
     this.stick = null;
     this.stickAnchor = { x: px0, y: py0 };
     this.stickMean = { x: 0, y: 0 };
-    this.walkScale = 1;                  // 行走速度按屏幕宽度换算（375 宽的手机为 1）；场景里设置
+    this.walkScale = 1;
     // 链锤：被链子拴住的重锤
     // 链锤自然垂在支点下方：这是甩链锤的起手姿势，也是稳定平衡点
     this.core = { x: this.pivot.x, y: this.pivot.y + SWING.chainLen, vx: 0, vy: 0 };
@@ -3859,9 +4096,17 @@ class Swing {
     this.shots = [];                      // 场上的僵尸
     this.coins = [];
     this.bolts = [];                      // 甩动时飞出的火星
+    this.barrels = [];                    // 场上的炸药桶
+    this.pickups = [];                    // 场上的战术补给道具
+    this.enemyShots = [];                 // 酸液僵尸吐出的弹丸（可被链锤反杀）
+    this.barrelTimer = SWING.barrelGap * 0.55;
     this.spawnTimer = 0;
     this.waveTimer = 0;
-    this.stats = { kills: 0, bosses: 0, bossLeaks: 0, crits: 0, bounces: 0, maxCombo: 0, coins: 0, relics: 0, pickups: 0, damage: 0, shells: 0 };
+    this.stats = {
+      kills: 0, bosses: 0, bossLeaks: 0, crits: 0, bounces: 0, maxCombo: 0, coins: 0,
+      relics: 0, pickups: 0, damage: 0, shells: 0,
+      whips: 0, knockKills: 0, wallSlams: 0, deflects: 0, barrels: 0, perfectWaves: 0, pickupsGot: 0,
+    };
     // demo：主页标题区里的展示对局。僵尸更密，也不会失败
     this.demo = !!o.demo;
     this.startWave(1);
@@ -3884,13 +4129,12 @@ class Swing {
   // 第二个锤头的链长：同样跟着每日词条伸缩
   get chain2Len() { return SWING.chain2Len * (this.mods.reach || 1); }
   // 麒麟臂：手臂的拖拽更有力，链锤更容易被甩到高速（高速才有高伤害）。
-  // 麒麟臂天赋每 3 级同样 +12%，两者相加后最多 3.6 倍
+  // 麒麟臂天赋每级 +4%，与局内强化相加后最多 3.6 倍
   get handBoost() {
-    const k = this.lv('wind') + Math.floor((this.talents.bounce || 0) / 3);
-    return Math.min(3.6, 1 + 0.12 * k + (this.stack('boss_swift', 0.4, 0.2) - 1));
+    return Math.min(3.6, 1 + 0.12 * this.lv('wind') + 0.04 * (this.talents.bounce || 0) + (this.stack('boss_swift', 0.4, 0.2) - 1));
   }
   get coreSize() {
-    return SWING.coreSize * (1 + 0.14 * this.lv('giant')) * (1 + 0.06 * Math.floor((this.talents.balls || 0) / 3))
+    return SWING.coreSize * (1 + 0.14 * this.lv('giant')) * (1 + 0.02 * (this.talents.balls || 0))
       * this.stack('boss_reach', 0.45, 0.2) * (this.mods.size || 1) * (this.overdrive > 0 ? SWING.overdriveSize : 1);
   }
   get critChance() { return Math.min(0.8, SWING.critChance + 0.06 * this.lv('scope') + (this.mods.crit || 0)); }
@@ -3907,6 +4151,25 @@ class Swing {
   get shotHpBase() { return 1 + (this.mods.shotHp || 0); }
   // 强化全部拿满之后，多出来的升级折算成伤害：无尽模式里玩家还在成长
   get overload() { return 1 + SWING.overload * (this.overloads || 0); }
+  // 元素与流派衍生数值
+  get arcTargets() { return (this.effect === 'shock' ? 2 : 0) + this.lv('arc'); }
+  get frostRatio() { return Math.min(0.45, (this.effect === 'frost' ? 0.28 : 0) + this.lv('frost') * 0.08); }
+  get burnRate() { return (this.effect === 'burn' ? 0.22 : 0) + this.lv('fire') * 0.18; }
+  get chargeMult() { return 1 + this.lv('leech') * 0.12; }
+  get blastBonus() { return this.hasSynergy('blast_master') ? 1.25 : 1; }
+  get coinMagnetR() {
+    return (SWING.coinMagnetR + this.lv('magnet') * 45) * (this.effect === 'gale' ? 1.35 : 1) + this.bossCount('boss_magnet') * 70;
+  }
+  hasSynergy(id) { return !!(this.synergies && this.synergies[id]); }
+  checkSynergies() {
+    for (const syn of SYNERGIES) {
+      if (this.synergies[syn.id]) continue;
+      if (syn.need(this)) {
+        this.synergies[syn.id] = true;
+        this.events.push({ type: 'synergy', id: syn.id, name: syn.name, desc: syn.desc, color: syn.color });
+      }
+    }
+  }
 
   // ---- 输入 ----
   // 手指按下或移动：记下手指想去的位置。支点会在下一帧朝它加速。
@@ -3919,14 +4182,9 @@ class Swing {
   setPointer(sx, sy) { this.setPivot(this.view.left + sx, this.view.top + sy); }
   release() { this.holding = false; this.stick = null; }
 
-  // 摇杆：dx、dy 是推杆相对底座的偏移（屏幕像素，推满时长度等于 stickRadius × walkScale）。
-  // 推杆偏移是相对「转圈圆心」（stickAnchor）而言的。圆心只有往一边推着走时才会移动；
-  // 按下、松手、升级后重新按下都不会改变它。
-  // 以前每次按下都把圆心重置到脑子当时的位置：升级时游戏会松开手指，脑子停在圆上的随机一点，
-  // 重新按下后圆心就往那边跳约 100 像素，几十次升级后漂到场地边缘（实测单局均值 11 波，不松手是 20 波）。
   setStick(dx, dy) {
     if (!this.holding || !this.stick) {
-      this.stickMean.x = 0; this.stickMean.y = 0;      // 推杆朝向的滑动平均：它指向哪边，脑子就往哪边走
+      this.stickMean.x = 0; this.stickMean.y = 0;
       this.stick = { x: 0, y: 0 };
     }
     this.holding = true;
@@ -3937,11 +4195,7 @@ class Swing {
     this.stick.x = x; this.stick.y = y;
     this.placeStick();
   }
-  // 推杆偏移 1 个屏幕像素，脑子在世界里要挪多少像素。
-  // 直接按住时，手指在屏幕上挪 1 像素，镜头追上之后脑子正好停在手指下面：脑子在世界里挪的是 1 / (1 − 镜头跟随比例)。
-  // 摇杆用同样的换算，两种操作的手感才一样。没有镜头（矩形场地）时就是 1:1。
   get stickGain() { return SWING.stickRadius * this.walkScale / (this.world ? 1 - this.world.k : 1); }
-  // 脑子要去的位置 = 行走基准 + 推杆偏移
   placeStick() {
     const k = this.stickGain, st = this.stick, a = this.stickAnchor;
     this.target.x = a.x + st.x * k; this.target.y = a.y + st.y * k;
@@ -4054,6 +4308,7 @@ class Swing {
     };
     this.core2Speed = 0;
     this.events.push({ type: 'twin' });
+    this.checkSynergies();
   }
 
   // 升级列表里现在会不会出现「双锤」
@@ -4076,8 +4331,27 @@ class Swing {
     this.goldAt = n >= SWING.goldWave ? Math.floor(this.toSpawn * 0.5) : -1;
     // 这一波的僵尸王有没有被打掉：决定波次结束时有没有僵尸王强化
     this.bossDown = false;
+    this.waveDamaged = false;
+    this.waveEvent = '';
+    this.extraGoldAt = -1;
+    this.swarmBonus = 0;
+    // 世界场地里的特殊波次事件（保持矩形测试模式的波次单调性不受影响）
+    if (this.world && !this.demo && n >= 4 && (n % 5 === 4 || (n > 5 && this.rng.chance(0.28)))) {
+      const r = this.rng.next();
+      if (r < 0.34) {
+        this.waveEvent = 'barrels';
+        this.spawnBarrel();
+        this.spawnBarrel();
+      } else if (r < 0.67) {
+        this.waveEvent = 'doubleGold';
+        this.extraGoldAt = Math.max(1, Math.floor(this.toSpawn * 0.25));
+      } else {
+        this.waveEvent = 'swarm';
+        this.swarmBonus = Math.max(2, Math.round(this.toSpawn * 0.25));
+      }
+    }
     this.state = 'aim';
-    this.events.push({ type: 'wave', wave: n });
+    this.events.push({ type: 'wave', wave: n, waveEvent: this.waveEvent });
     if (n % 5 === 0) this.events.push({ type: 'bossWave', name: '僵尸王' });
     // 展示对局：僵尸密集一些，画面上才一直有东西可打
     if (this.demo) { this.toSpawn = 40; this.spawnGap = 0.22; this.armorBudget = 8; this.goldAt = 14; }
@@ -4124,50 +4398,69 @@ class Swing {
     return this.spawnPoint(Math.atan2(best.y - p.y, best.x - p.x) + this.rng.range(-0.25, 0.25), m);
   }
 
-  // 生成一颗僵尸。forceKind 省略时按波次随机决定种类（普通 / 分裂 / 冲刺）。
-  spawnShot(forceKind) {
+  // 生成一颗僵尸。forceKind 省略时按波次随机决定种类（普通 / 寄生 / 狂奔 / 炸弹 / 酸液）。
+  // angleOpt 与 distOpt 用来成群刷怪时让几只僵尸从同一方向紧挨着冲出来
+  spawnShot(forceKind, angleOpt) {
     const f = this.field;
     // 僵尸王：每 5 波的最后一只。它永远不会带铁锅
-    const boss = this.wave % 5 === 0 && this.toSpawn === 0;
+    const boss = !forceKind && this.wave % 5 === 0 && this.toSpawn === 0;
     // 从场外出现，朝支点飞过来。目标会自己送上门，玩家只需要挥出去扫。
     // 展示对局的场地很小：僵尸从紧贴场地边缘的一圈出现
-    const pt = boss && !this.demo ? this.farSpawn(SWING.spawnMargin) : this.pickSpawn(this.demo ? 14 : SWING.spawnMargin, this.demo ? 0 : SWING.spawnMinDist);
+    const pt = boss && !this.demo
+      ? this.farSpawn(SWING.spawnMargin)
+      : angleOpt != null
+        ? this.spawnPoint(angleOpt, this.demo ? 14 : SWING.spawnMargin)
+        : this.pickSpawn(this.demo ? 14 : SWING.spawnMargin, this.demo ? 0 : SWING.spawnMinDist);
     const x = pt.x, y = pt.y;
     const aim = Math.atan2(this.pivot.y - y, this.pivot.x - x) + this.rng.range(-0.12, 0.12);
     const roll = this.rng.next();
     const hue = this.rng.int(0, 359);
-    // 种类：普通 / 分裂 / 冲刺。展示对局里只有普通僵尸，首页的小画面才不会被新东西抢戏
+    // 种类：普通 / 寄生 / 狂奔 / 炸弹 / 酸液。展示对局里只有普通僵尸
     let kind = forceKind || 'basic';
     if (!forceKind && !boss && !this.demo) {
-      const splitShare = this.wave >= SWING.splitWave ? Math.min(SWING.splitShareMax, SWING.splitShare + (this.wave - SWING.splitWave) * 0.02) : 0;
-      const dashShare = this.wave >= SWING.dashWave ? Math.min(SWING.dashShareMax, SWING.dashShare + (this.wave - SWING.dashWave) * 0.02) : 0;
-      if (roll < splitShare) kind = 'split';
-      else if (roll < splitShare + dashShare) kind = 'dash';
+      const splitShare = this.wave >= SWING.splitWave ? Math.min(0.14, SWING.splitShare + (this.wave - SWING.splitWave) * 0.015) : 0;
+      const dashShare = this.wave >= SWING.dashWave ? Math.min(0.12, SWING.dashShare + (this.wave - SWING.dashWave) * 0.015) : 0;
+      const bomberShare = this.world && this.wave >= SWING.bomberWave ? Math.min(SWING.bomberShareMax, SWING.bomberShare + (this.wave - SWING.bomberWave) * 0.01) : 0;
+      const spitterShare = this.world && this.wave >= SWING.spitterWave ? Math.min(SWING.spitterShareMax, SWING.spitterShare + (this.wave - SWING.spitterWave) * 0.01) : 0;
+      let acc = splitShare;
+      if (roll < acc) kind = 'split';
+      else if (roll < (acc += dashShare)) kind = 'dash';
+      else if (roll < (acc += bomberShare)) kind = 'bomber';
+      else if (roll < (acc += spitterShare)) kind = 'spitter';
     }
     // 铁锅僵尸：外面包着几层钢板，必须撞碎壳才能打爆本体。只有普通僵尸会带铁锅
     const armored = !boss && kind === 'basic' && this.wave >= SWING.armorWave && this.armorBudget > 0;
     if (armored) this.armorBudget--;
     const beyond = Math.max(0, this.wave - SWING.waves);
-    const sp = this.shotSpeedBase * (1 + 0.025 * (this.wave - 1)) * Math.pow(1 + SWING.endlessSpeed, beyond) * (boss ? SWING.bossSpeed : 1);
+    const sp = this.shotSpeedBase * (1 + 0.025 * (this.wave - 1)) * Math.pow(1 + SWING.endlessSpeed, beyond)
+      * (boss ? SWING.bossSpeed : kind === 'bomber' ? 0.78 : kind === 'spitter' ? 0.92 : 1);
     const hp = waveHpMult(this.wave) * (1 + SWING.endlessHp * beyond) * this.shotHpBase
       * (boss ? SWING.bossHp : SWING.shotHp) * (armored ? SWING.armorHp : 1)
-      * (kind === 'split' ? SWING.splitHp : 1) * (kind === 'dash' ? SWING.dashHp : 1);
-    const r = (boss ? SWING.bossSize : SWING.shotSize) * this.rng.range(0.85, 1.15) * (kind === 'split' ? 1.25 : kind === 'dash' ? 0.9 : 1);
+      * (kind === 'split' ? SWING.splitHp : 1)
+      * (kind === 'dash' ? SWING.dashHp : 1)
+      * (kind === 'bomber' ? SWING.bomberHp : 1)
+      * (kind === 'spitter' ? SWING.spitterHp : 1);
+    const r = (boss ? SWING.bossSize : SWING.shotSize) * this.rng.range(0.85, 1.15)
+      * (kind === 'split' ? 1.25 : kind === 'dash' ? 0.9 : kind === 'bomber' ? 1.22 : kind === 'spitter' ? 1.0 : 1);
     this.shots.push({
       id: this.rng.int(1, 1e9), x, y, vx: Math.cos(aim) * sp, vy: Math.sin(aim) * sp, hp, maxHp: hp,
       r, boss, dead: false, kind,
-      // 寄生僵尸固定是紫色、狂奔僵尸固定是橙红色：靠颜色和造型一眼分得出来
-      hue: kind === 'split' ? 285 : kind === 'dash' ? 12 : hue, hitFlash: 0, chain: 0, born: this.time,
+      // 寄生紫色、狂奔橙红、炸弹琥珀黄、酸液毒绿
+      hue: kind === 'split' ? 285 : kind === 'dash' ? 12 : kind === 'bomber' ? 36 : kind === 'spitter' ? 105 : hue,
+      hitFlash: 0, chain: 0, born: this.time,
       // 每颗僵尸自己的基准速度：僵尸王比普通僵尸慢，不能被「不低于基准速度」的规则抬回去
       baseSpeed: sp,
       // 僵尸王匀速飞行：不加速
       noAccel: boss,
       // 铁锅层数：通关前都是一层（要撞两次才能打爆），通关之后每 5 波加一层，最多三层。
-      // 两层以上的壳很硬：实测两层壳出现在哪一波，匀速画圈的打法就停在哪一波，
-      // 所以把它放在无尽模式里当加压手段，不挡在通关之前
       shell: armored ? (this.wave <= SWING.waves ? 1 : Math.min(SWING.shellMax, 2 + Math.floor((this.wave - SWING.waves - 1) / 5))) : 0,
-      // 狂奔僵尸的状态：approach 追踪 → windup 蓄力 → dash 冲刺
-      phase: 'approach', timer: 0, dashCd: 0, aim: aim,
+      // 狂奔/酸液僵尸的状态：approach 追踪 → windup 蓄力 → dash 冲刺
+      phase: 'approach', timer: 0, dashCd: 0, spitCd: SWING.spitterCd * 0.55, aim: aim,
+      // 炸弹僵尸引信状态
+      armed: false, fuse: 0,
+      // 击飞保龄球物理 & 元素状态
+      knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0,
+      slowTimer: 0, slowAmt: 0, burnTimer: 0, burnDps: 0,
       // 僵尸王的召唤计时
       summon: SWING.bossSummonGap * 0.7,
     });
@@ -4249,6 +4542,7 @@ class Swing {
     // 没有这一步的话，玩家把支点挪开之后，僵尸会从原来的位置擦过去继续往前飞，再也碰不到任何东西，整局就卡在这一波。
     // 硬保险：僵尸在场上待得太久，就直线冲向支点，保证每一颗都一定会了结
     const late = this.time - (s.born || 0) > SWING.shotLifetime;
+    const slow = s.slowTimer > 0 ? (1 - (s.slowAmt || 0)) : 1;
     const sp = Math.hypot(s.vx, s.vy) || 1;
     const want = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x);
     let cur = Math.atan2(s.vy, s.vx);
@@ -4259,12 +4553,12 @@ class Swing {
     const turn = late ? 0 : clamp(diff, -1, 1) * SWING.shotTurn * dt;
     const ns = Math.max(sp, s.baseSpeed || this.shotSpeedBase) * (1 + (s.noAccel ? 0 : SWING.shotAccel * dt));
     s.vx = Math.cos(cur + turn) * ns; s.vy = Math.sin(cur + turn) * ns;
-    s.x += s.vx * dt; s.y += s.vy * dt;
+    s.x += s.vx * slow * dt; s.y += s.vy * slow * dt;
     if (canDash && !late) {
-      s.dashCd = (s.dashCd || 0) - dt;
+      s.dashCd = (s.dashCd || 0) - dt * slow;
       if (s.dashCd <= 0 && Math.hypot(this.pivot.x - s.x, this.pivot.y - s.y) < SWING.dashRange) {
         s.phase = 'windup';
-        s.timer = SWING.dashWindup;
+        s.timer = SWING.dashWindup * (s.slowTimer > 0 ? 1.45 : 1);
         s.vx = 0; s.vy = 0;
         s.aim = want;
         this.events.push({ type: 'dashWarn', x: s.x, y: s.y });
@@ -4272,8 +4566,54 @@ class Swing {
     }
   }
 
+  // 酸液僵尸：停在射程处蓄力，吐出可被链锤抽飞反杀的酸液弹
+  moveSpitter(s, dt) {
+    const slow = s.slowTimer > 0 ? (1 - (s.slowAmt || 0)) : 1;
+    const dx = this.pivot.x - s.x, dy = this.pivot.y - s.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const want = Math.atan2(dy, dx);
+    if (s.phase === 'spitWindup') {
+      s.aim = want;
+      s.timer -= dt * slow;
+      if (s.timer <= 0) {
+        s.phase = 'approach';
+        s.spitCd = SWING.spitterCd;
+        const spd = SWING.acidSpeed * (1 + 0.015 * Math.min(20, this.wave));
+        this.enemyShots.push({
+          x: s.x + Math.cos(want) * (s.r + 6),
+          y: s.y + Math.sin(want) * (s.r + 6),
+          vx: Math.cos(want) * spd,
+          vy: Math.sin(want) * spd,
+          px: s.x, py: s.y,
+          r: SWING.acidSize,
+          deflected: false,
+          life: 4.5,
+          dead: false,
+        });
+        this.events.push({ type: 'spit', x: s.x, y: s.y });
+      }
+      return;
+    }
+    const late = this.time - (s.born || 0) > SWING.shotLifetime * 1.6;
+    if (dist > SWING.spitterRange || late) {
+      const sp = s.baseSpeed || this.shotSpeedBase;
+      s.vx = Math.cos(want) * sp; s.vy = Math.sin(want) * sp;
+      s.x += s.vx * slow * dt; s.y += s.vy * slow * dt;
+    } else {
+      s.vx = 0; s.vy = 0;
+    }
+    s.spitCd = (s.spitCd || 0) - dt * slow;
+    if (!late && dist <= SWING.spitterRange + 85 && s.spitCd <= 0) {
+      s.phase = 'spitWindup';
+      s.timer = SWING.spitterWindup * (s.slowTimer > 0 ? 1.35 : 1);
+      s.aim = want;
+      this.events.push({ type: 'spitWarn', x: s.x, y: s.y });
+    }
+  }
+
   // 狂奔僵尸的蓄力与冲刺：蓄力时停在原地瞄准，冲刺时沿直线飞、不转向
   moveDash(s, dt) {
+    const slow = s.slowTimer > 0 ? (1 - (s.slowAmt || 0) * 0.6) : 1;
     s.timer -= dt;
     if (s.phase === 'windup') {
       s.vx = 0; s.vy = 0;
@@ -4287,7 +4627,7 @@ class Swing {
       }
       return;
     }
-    s.x += s.vx * dt; s.y += s.vy * dt;
+    s.x += s.vx * slow * dt; s.y += s.vy * slow * dt;
     if (s.timer <= 0) {
       // 冲完了：回到普通追踪，速度降回正常水平
       s.phase = 'approach';
@@ -4307,11 +4647,324 @@ class Swing {
     s.x += s.vx * k * dt; s.y += s.vy * k * dt;
   }
 
+  // ---- 场地交互：炸药桶 / 补给道具 / 点金震荡 / 甩鞭 / 保龄球 / 元素 ----
+  spawnBarrel() {
+    if (!this.world || this.demo) return;
+    const cap = SWING.barrelMax + (this.waveEvent === 'barrels' ? 1 : 0);
+    if (this.barrels.length >= cap) return;
+    for (let i = 0; i < 10; i++) {
+      const a = this.rng.range(0, Math.PI * 2);
+      const dist = this.rng.range(115, 330);
+      let x = this.pivot.x + Math.cos(a) * dist;
+      let y = this.pivot.y + Math.sin(a) * dist;
+      const wa = Math.atan2(y, x);
+      const maxR = Math.max(40, this.worldR(wa) - 65);
+      const wd = Math.hypot(x, y);
+      if (wd > maxR) { x = Math.cos(wa) * maxR; y = Math.sin(wa) * maxR; }
+      if (Math.hypot(x - this.pivot.x, y - this.pivot.y) < 95) continue;
+      if (this.barrels.some(b => !b.dead && Math.hypot(b.x - x, b.y - y) < 85)) continue;
+      this.barrels.push({ x, y, r: SWING.barrelSize, dead: false, born: this.time });
+      this.events.push({ type: 'barrelSpawn', x, y });
+      return;
+    }
+  }
+
+  detonateBarrel(b, depth) {
+    if (!b || b.dead) return;
+    b.dead = true;
+    const d0 = depth || 0;
+    const radius = SWING.barrelRadius * this.blastBonus;
+    const dmg = SWING.barrelDmg * this.atk;
+    this.stats.barrels++;
+    this.events.push({ type: 'barrelBoom', x: b.x, y: b.y, radius });
+    for (const o of this.shots) {
+      if (o.dead || o.fresh > 0) continue;
+      const dx = o.x - b.x, dy = o.y - b.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < radius + o.r) {
+        if (o.shell > 0) {
+          this.stats.shells += o.shell;
+          this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.shell, byChain: true });
+          o.shell = 0;
+        }
+        o.hp -= dmg;
+        o.hitFlash = 0.14;
+        if (o.hp <= 0) this.explode(o, Math.min(SWING.chainDepth, d0 + 1), false);
+        else if (!o.boss && o.kind !== 'gold') {
+          const nd = dist || 1;
+          this.applyKnock(o, dx / nd, dy / nd, 1500, false);
+        }
+      }
+    }
+    if (d0 < 3) {
+      for (const other of this.barrels) {
+        if (!other.dead && Math.hypot(other.x - b.x, other.y - b.y) < radius + other.r) {
+          this.detonateBarrel(other, d0 + 1);
+        }
+      }
+    }
+  }
+
+  spawnPickup(x, y, forceKind) {
+    if (!this.world || this.demo) return;
+    if (this.pickups.length >= 4) return;
+    let kind = forceKind;
+    if (!kind) {
+      const r = this.rng.next();
+      const hurt = this.lives < this.maxLives;
+      if (r < (hurt ? 0.28 : 0.12)) kind = 'heal';
+      else if (r < (hurt ? 0.56 : 0.45)) kind = 'charge';
+      else if (r < (hurt ? 0.80 : 0.75)) kind = 'magnet';
+      else kind = 'shield';
+    }
+    const p = { x, y, r: 16, kind, life: SWING.pickupLife, maxLife: SWING.pickupLife, done: false };
+    this.clampPoint(p, 48);
+    this.pickups.push(p);
+    this.events.push({ type: 'pickupSpawn', x: p.x, y: p.y, kind });
+  }
+
+  collectPickup(p) {
+    if (!p || p.done) return;
+    p.done = true;
+    this.stats.pickupsGot++;
+    if (p.kind === 'heal') {
+      if (this.lives < this.maxLives) this.lives++;
+      else {
+        const bonus = 30;
+        this.coinCount += bonus; this.stats.coins += bonus;
+        if (this.overdrive <= 0) {
+          this.charge += 20;
+          if (this.charge >= 100) this.startOverdrive();
+        }
+      }
+    } else if (p.kind === 'charge') {
+      if (this.overdrive <= 0) {
+        this.charge += 28;
+        if (this.charge >= 100) this.startOverdrive();
+      } else {
+        this.overdrive = Math.min(SWING.overdriveTime + 1.5, this.overdrive + 1.2);
+      }
+    } else if (p.kind === 'magnet') {
+      this.magnetTimer = SWING.magnetTime;
+    } else if (p.kind === 'shield') {
+      this.brainShield = true;
+    }
+    this.events.push({ type: 'pickup', kind: p.kind, x: p.x, y: p.y });
+  }
+
+  goldWave() {
+    this.events.push({ type: 'goldWave', x: this.pivot.x, y: this.pivot.y });
+    for (const c of this.coins) {
+      if (!c.done) { c.done = true; this.collect(c.value); }
+    }
+    for (const s of this.shots) {
+      if (s.dead || s.fresh > 0 || s.kind === 'gold') continue;
+      const dx = s.x - this.pivot.x, dy = s.y - this.pivot.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d < 290 && !s.boss) this.applyKnock(s, dx / d, dy / d, 1400, false);
+    }
+  }
+
+  explodeBomber(s, depth) {
+    if (s.exploded) return;
+    s.exploded = true;
+    const radius = SWING.bomberRadius * this.blastBonus;
+    const dmg = SWING.bomberDmg * this.atk;
+    this.events.push({ type: 'bomberBoom', x: s.x, y: s.y, radius });
+    for (const o of this.shots) {
+      if (o.dead || o === s || o.fresh > 0) continue;
+      const dx = o.x - s.x, dy = o.y - s.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < radius + o.r) {
+        if (o.shell > 0) {
+          this.stats.shells += o.shell;
+          this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.shell, byChain: true });
+          o.shell = 0;
+        }
+        o.hp -= dmg;
+        o.hitFlash = 0.14;
+        if (o.hp <= 0) this.explode(o, Math.min(SWING.chainDepth, (depth || 0) + 1), false);
+        else if (!o.boss && o.kind !== 'gold') {
+          const nd = dist || 1;
+          this.applyKnock(o, dx / nd, dy / nd, 1300, false);
+        }
+      }
+    }
+    for (const b of this.barrels) {
+      if (!b.dead && Math.hypot(b.x - s.x, b.y - s.y) < radius + b.r) {
+        this.detonateBarrel(b, (depth || 0) + 1);
+      }
+    }
+  }
+
+  rerollChoices() {
+    if (this.state !== 'levelup' || this.rerolls <= 0) return false;
+    this.rerolls--;
+    this.choices = this.rollChoices();
+    this.events.push({ type: 'reroll', left: this.rerolls });
+    return true;
+  }
+
+  updateWhip(dt) {
+    if (this.whipTimer > 0) this.whipTimer -= dt;
+    if (this.whipCd > 0) this.whipCd -= dt;
+    const c = this.core;
+    const sp = this.coreSpeed || 0;
+    const minSp = SWING.whipMinSpeed * (this.effect === 'gale' ? 0.85 : 1);
+    if (sp > 200) {
+      const dirX = c.vx / sp, dirY = c.vy / sp;
+      if (this.holding && this.whipCd <= 0 && sp >= minSp) {
+        const dot = this.prevCoreDir ? (dirX * this.prevCoreDir.x + dirY * this.prevCoreDir.y) : 1;
+        const sharpTurn = dot < 0.72 && this.prevCoreSpeed > 900;
+        const surge = sp - this.prevCoreSpeed > 360;
+        if (sharpTurn || surge) {
+          this.whipTimer = SWING.whipWindow;
+          this.whipCd = SWING.whipCd;
+          this.events.push({ type: 'whipPrime', x: c.x, y: c.y });
+        }
+      }
+      this.prevCoreDir = { x: dirX, y: dirY };
+    } else {
+      this.prevCoreDir = null;
+    }
+    this.prevCoreSpeed = sp;
+  }
+
+  applyElementalHit(s, isSecondary) {
+    const fr = this.frostRatio;
+    const br = this.burnRate;
+    const hadSlow = s.slowTimer > 0;
+    const hadBurn = s.burnTimer > 0;
+    if (fr > 0) {
+      s.slowTimer = Math.max(s.slowTimer || 0, 2.4);
+      s.slowAmt = Math.max(s.slowAmt || 0, fr);
+    }
+    if (br > 0) {
+      s.burnTimer = Math.max(s.burnTimer || 0, 3.0);
+      s.burnDps = Math.max(s.burnDps || 0, this.atk * br);
+    }
+    if (this.hasSynergy('melt') && !isSecondary && ((hadSlow && br > 0) || (hadBurn && fr > 0))) {
+      const meltDmg = this.atk * 0.5;
+      s.hp -= meltDmg;
+      this.stats.damage += meltDmg;
+      this.events.push({ type: 'melt', x: s.x, y: s.y });
+    }
+    const jumps = this.arcTargets;
+    if (jumps > 0 && !isSecondary) {
+      const seen = new Set([s]);
+      const points = [{ x: s.x, y: s.y }];
+      let cur = s;
+      const arcDmg = this.atk * 0.38 * (this.hasSynergy('thunder_twin') ? 1.4 : 1);
+      for (let j = 0; j < jumps; j++) {
+        let best = null, bestD = 165;
+        for (const o of this.shots) {
+          if (o.dead || o.fresh > 0 || seen.has(o)) continue;
+          const d = Math.hypot(o.x - cur.x, o.y - cur.y);
+          if (d < bestD) { bestD = d; best = o; }
+        }
+        if (!best) break;
+        seen.add(best);
+        points.push({ x: best.x, y: best.y });
+        if (best.shell > 0) {
+          best.shell--;
+          this.stats.shells++;
+          this.events.push({ type: 'crack', x: best.x, y: best.y, left: best.shell, n: 1, byChain: true });
+        } else {
+          best.hp -= arcDmg;
+          best.hitFlash = 0.08;
+          this.stats.damage += arcDmg;
+          if (fr > 0) { best.slowTimer = Math.max(best.slowTimer || 0, 1.8); best.slowAmt = Math.max(best.slowAmt || 0, fr * 0.8); }
+          if (best.hp <= 0) this.explode(best, 1, false);
+        }
+        cur = best;
+      }
+      if (points.length > 1) this.events.push({ type: 'arc', points });
+    }
+  }
+
+  applyKnock(s, ux, uy, sp, isWhip) {
+    if (!s || s.dead || s.kind === 'gold') return;
+    if (s.kind === 'bomber' && !s.armed) {
+      s.armed = true;
+      s.fuse = SWING.bomberFuse;
+      this.events.push({ type: 'bomberArm', x: s.x, y: s.y });
+    }
+    const mult = (isWhip ? 1.35 : 1) * (this.effect === 'gale' ? 1.3 : 1) * (s.boss ? 0.14 : 1);
+    const kSp = clamp(SWING.knockBase * (0.65 + sp / 2400) * mult, 0, SWING.knockMax);
+    s.knockVx = ux * kSp;
+    s.knockVy = uy * kSp;
+    s.knockTimer = s.boss ? 0.14 : 0.42;
+  }
+
+  updateKnock(s, dt) {
+    if (s.knockTimer <= 0) return;
+    s.knockTimer -= dt;
+    s.x += s.knockVx * dt;
+    s.y += s.knockVy * dt;
+    const damp = Math.exp(-SWING.knockDecay * dt);
+    s.knockVx *= damp;
+    s.knockVy *= damp;
+    const kSp = Math.hypot(s.knockVx, s.knockVy);
+    if (this.world) {
+      const n = this.clampPoint(s, s.r + 4);
+      if (n && kSp >= SWING.knockMinHit) {
+        const dmg = this.atk * SWING.wallSlamMult;
+        if (s.shell > 0) {
+          s.shell--; this.stats.shells++;
+          this.events.push({ type: 'crack', x: s.x, y: s.y, left: s.shell, n: 1 });
+        }
+        s.hp -= dmg; s.hitFlash = 0.14;
+        this.stats.damage += dmg;
+        this.stats.wallSlams++;
+        s.knockVx = -s.knockVx * 0.35; s.knockVy = -s.knockVy * 0.35; s.knockTimer = 0;
+        this.events.push({ type: 'wallSlam', x: s.x, y: s.y, dmg });
+        if (s.kind === 'bomber' && s.armed && s.hp > 0) s.fuse = Math.min(s.fuse, 0.01);
+        if (s.hp <= 0) { this.stats.knockKills++; this.explode(s, 0, false); }
+        return;
+      }
+    }
+    if (kSp >= SWING.knockMinHit && !s.dead) {
+      for (const o of this.shots) {
+        if (o === s || o.dead || o.fresh > 0 || o.knockCd > 0) continue;
+        const dx = o.x - s.x, dy = o.y - s.y;
+        const rr = s.r + o.r;
+        if (dx * dx + dy * dy <= rr * rr) {
+          o.knockCd = 0.25;
+          const dmg = this.atk * SWING.bowlingMult;
+          if (o.shell > 0) {
+            o.shell--; this.stats.shells++;
+            this.events.push({ type: 'crack', x: o.x, y: o.y, left: o.shell, n: 1, byChain: true });
+          } else {
+            o.hp -= dmg; o.hitFlash = 0.12;
+            this.stats.damage += dmg;
+          }
+          const d = Math.hypot(dx, dy) || 1;
+          o.knockVx = (dx / d) * kSp * 0.72;
+          o.knockVy = (dy / d) * kSp * 0.72;
+          o.knockTimer = o.boss ? 0.12 : 0.45;
+          s.knockVx *= 0.65; s.knockVy *= 0.65;
+          this.events.push({ type: 'knock', x: o.x, y: o.y, dmg });
+          if (s.kind === 'bomber' && s.armed) s.fuse = Math.min(s.fuse, 0.01);
+          if (o.hp <= 0 && !o.dead) { this.stats.knockKills++; this.explode(o, 1, false); }
+        }
+      }
+    }
+    if (s.knockTimer <= 0 || kSp < 45) { s.knockTimer = 0; s.knockVx = 0; s.knockVy = 0; }
+  }
+
   // 暴走槽攒满：进入暴走
   startOverdrive() {
     this.charge = 0;
     this.overdrive = SWING.overdriveTime;
     this.overdrives++;
+    // 清空敌方未反弹弹丸并震开贴脸尸群
+    this.enemyShots = this.enemyShots.filter(e => e.deflected);
+    for (const s of this.shots) {
+      if (s.dead || s.fresh > 0 || s.kind === 'gold') continue;
+      const dx = s.x - this.pivot.x, dy = s.y - this.pivot.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d < 210 && !s.boss) this.applyKnock(s, dx / d, dy / d, 1800, true);
+    }
     this.events.push({ type: 'overdrive' });
   }
 
@@ -4344,6 +4997,7 @@ class Swing {
     this.time += dt;
     if (this.grace > 0) this.grace -= dt;
     if (this.shield > 0) this.shield -= dt;
+    if (this.magnetTimer > 0) this.magnetTimer -= dt;
     if (this.overdrive > 0) {
       this.overdrive -= dt;
       if (this.overdrive <= 0) { this.overdrive = 0; this.events.push({ type: 'overdriveEnd' }); }
@@ -4353,20 +5007,65 @@ class Swing {
     this.updateCamera(dt);
     this.updatePivot(dt);
     this.updateCore(dt);
-    // 本波僵尸还没放完
-    if (this.toSpawn > 0) {
-      this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0) { this.spawnTimer += this.spawnGap; this.toSpawn--; this.spawnShot(); }
+    // 周期刷新炸药桶
+    if (this.world && !this.demo && this.wave >= 2) {
+      this.barrelTimer -= dt;
+      if (this.barrelTimer <= 0) {
+        this.barrelTimer = SWING.barrelGap;
+        this.spawnBarrel();
+      }
     }
-    // 钱袋僵尸：这一波放到一半时出现一颗
+    // 本波僵尸还没放完（第 3 波起偶发小群齐冲，增强割草爽感）
+    if (this.toSpawn > 0 || this.swarmBonus > 0) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        this.spawnTimer += this.spawnGap;
+        if (this.toSpawn > 0) {
+          if (this.world && !this.demo && this.wave >= 3 && this.toSpawn >= 3 && this.wave % 5 !== 0 && this.rng.chance(0.26)) {
+            const clumpA = this.rng.range(0, Math.PI * 2);
+            const n = Math.min(3, this.toSpawn);
+            for (let k = 0; k < n; k++) {
+              this.toSpawn--;
+              this.spawnShot(null, clumpA + (k - 1) * 0.14);
+            }
+          } else {
+            this.toSpawn--;
+            this.spawnShot();
+          }
+        } else if (this.swarmBonus > 0) {
+          this.swarmBonus--;
+          this.spawnShot();
+        }
+      }
+    }
+    // 钱袋僵尸：这一波放到一半时出现一颗（doubleGold 事件再加一颗）
     if (this.goldAt >= 0 && this.toSpawn <= this.goldAt) { this.goldAt = -1; this.spawnGold(); }
+    if (this.extraGoldAt >= 0 && this.toSpawn <= this.extraGoldAt) { this.extraGoldAt = -1; this.spawnGold(); }
     for (const s of this.shots) {
       if (s.dead) continue;
       if (s.hitFlash > 0) s.hitFlash -= dt;
       if (s.hitCd > 0) s.hitCd -= dt;
       if (s.fresh > 0) s.fresh -= dt;
+      if (s.knockCd > 0) s.knockCd -= dt;
+      if (s.slowTimer > 0) { s.slowTimer -= dt; if (s.slowTimer <= 0) s.slowAmt = 0; }
+      if (s.burnTimer > 0) {
+        s.burnTimer -= dt;
+        const bDmg = (s.burnDps || 0) * dt;
+        s.hp -= bDmg;
+        this.stats.damage += bDmg;
+        if (s.hp <= 0) { this.explode(s, 0, false); continue; }
+      }
+      if (s.armed && s.kind === 'bomber') {
+        s.fuse -= dt;
+        if (s.fuse <= 0) { this.explode(s, 0, false); continue; }
+      }
+      if (s.knockTimer > 0) {
+        this.updateKnock(s, dt);
+        if (s.dead) continue;
+      }
       const kind = s.kind || 'basic';
       if (kind === 'gold') this.moveGold(s, dt);
+      else if (kind === 'spitter') this.moveSpitter(s, dt);
       else if (s.phase === 'windup' || s.phase === 'dash') this.moveDash(s, dt);
       else this.moveHoming(s, dt, kind === 'dash');
       // 飞出场地太远就消散，绝不让任何僵尸永远留在场上
@@ -4381,6 +5080,69 @@ class Swing {
       }
     }
     this.collide();
+    // 酸液弹更新：未反弹命中脑子，已反弹击中僵尸或引爆炸药桶
+    for (const e of this.enemyShots) {
+      if (e.dead) continue;
+      e.px = e.x; e.py = e.y;
+      e.x += e.vx * dt; e.y += e.vy * dt;
+      e.life -= dt;
+      if (e.life <= 0) { e.dead = true; continue; }
+      if (!e.deflected) {
+        const rr = e.r + SWING.guardRadius;
+        const dx = e.x - this.pivot.x, dy = e.y - this.pivot.y;
+        if (dx * dx + dy * dy < rr * rr) {
+          e.dead = true;
+          if (this.grace > 0 || this.shield > 0 || this.demo) {
+            this.events.push({ type: 'deflect', x: e.x, y: e.y });
+          } else {
+            this.breach(e);
+          }
+        }
+      } else {
+        for (const s of this.shots) {
+          if (s.dead || s.fresh > 0) continue;
+          const rr = e.r + s.r;
+          if ((s.x - e.x) * (s.x - e.x) + (s.y - e.y) * (s.y - e.y) <= rr * rr) {
+            e.dead = true;
+            if (s.shell > 0) {
+              this.stats.shells += s.shell;
+              this.events.push({ type: 'crack', x: s.x, y: s.y, left: 0, n: s.shell, byChain: true });
+              s.shell = 0;
+            }
+            const dmg = SWING.acidDeflectDmg * this.atk;
+            s.hp -= dmg; s.hitFlash = 0.14; this.stats.damage += dmg;
+            this.events.push({ type: 'deflectHit', x: s.x, y: s.y, dmg });
+            if (s.hp <= 0) this.explode(s, 0, false);
+            else this.applyKnock(s, e.vx / (Math.hypot(e.vx, e.vy) || 1), e.vy / (Math.hypot(e.vx, e.vy) || 1), 1600, true);
+            break;
+          }
+        }
+        if (!e.dead) {
+          for (const b of this.barrels) {
+            if (!b.dead && Math.hypot(b.x - e.x, b.y - e.y) <= b.r + e.r) {
+              e.dead = true;
+              this.detonateBarrel(b, 0);
+              break;
+            }
+          }
+        }
+      }
+    }
+    this.enemyShots = this.enemyShots.filter(e => !e.dead);
+    // 补给道具更新：支点或任意锤头擦过即拾取
+    for (const p of this.pickups) {
+      if (p.done) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.done = true; continue; }
+      const rp = p.r + SWING.guardRadius;
+      const rc = p.r + this.coreSize + 6;
+      const nearPivot = (p.x - this.pivot.x) ** 2 + (p.y - this.pivot.y) ** 2 <= rp * rp;
+      const nearCore = (p.x - this.core.x) ** 2 + (p.y - this.core.y) ** 2 <= rc * rc;
+      const nearCore2 = this.core2 && ((p.x - this.core2.x) ** 2 + (p.y - this.core2.y) ** 2 <= rc * rc);
+      if (nearPivot || nearCore || nearCore2) this.collectPickup(p);
+    }
+    this.pickups = this.pickups.filter(p => !p.done);
+    this.barrels = this.barrels.filter(b => !b.dead);
     // 僵尸冲到支点身边还没被打掉，就算被击中：扣一点生命
     for (const s of this.shots) {
       if (s.dead) continue;
@@ -4398,33 +5160,51 @@ class Swing {
       }
     }
     this.shots = this.shots.filter(s => !s.dead);
-    // 金币落到底部就收进袋里
-    for (const c of this.coins) {
-      c.vy += 900 * dt; c.x += c.vx * dt; c.y += c.vy * dt;
-      if (c.y >= this.floorY() - 20 && !c.done) { c.done = true; this.collect(c.value); }
+    // 金币：矩形测试模式保留重力落地；世界场地改成四散 + 磁力吸回脑子
+    if (!this.world) {
+      for (const c of this.coins) {
+        c.vy += 900 * dt; c.x += c.vx * dt; c.y += c.vy * dt;
+        if (c.y >= this.floorY() - 20 && !c.done) { c.done = true; this.collect(c.value); }
+      }
+    } else {
+      const magR = this.coinMagnetR;
+      for (const c of this.coins) {
+        if (c.done) continue;
+        c.age = (c.age || 0) + dt;
+        const dx = this.pivot.x - c.x, dy = this.pivot.y - c.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const nearCore = Math.hypot(this.core.x - c.x, this.core.y - c.y) < 95
+          || (this.core2 && Math.hypot(this.core2.x - c.x, this.core2.y - c.y) < 95);
+        if (this.magnetTimer > 0 || c.age >= SWING.coinAutoTime || d <= magR || nearCore) {
+          c.pull = true;
+        }
+        if (c.pull) {
+          const pullSp = this.magnetTimer > 0 ? 780 : 620;
+          c.vx += ((dx / d) * pullSp - c.vx) * Math.min(1, dt * 10);
+          c.vy += ((dy / d) * pullSp - c.vy) * Math.min(1, dt * 10);
+        } else {
+          const drag = Math.exp(-SWING.coinDrag * dt);
+          c.vx *= drag; c.vy *= drag;
+        }
+        c.x += c.vx * dt; c.y += c.vy * dt;
+        if (d <= 26 || c.age > 6.5) { c.done = true; this.collect(c.value); }
+      }
     }
     this.coins = this.coins.filter(c => !c.done);
     this.bolts = this.bolts.filter(b => (b.life -= dt) > 0);
     // 本波清空了
-    if (this.toSpawn <= 0 && this.shots.length === 0 && this.state === 'aim') this.endWave();
+    if (this.toSpawn <= 0 && this.swarmBonus <= 0 && this.shots.length === 0 && this.state === 'aim') this.endWave();
   }
 
   updatePivot(dt) {
-    // 摇杆：推杆超过死区时，脑子的「行走基准」沿推的方向持续前进，推得越远走得越快。
-    // 走路的是基准而不是手指目标点：手指目标点始终相对基准，所以边走边抡不会越抡越偏。
     if (this.holding && this.stick) {
       const sx = this.stick.x, sy = this.stick.y;
       const len = Math.hypot(sx, sy);
       if (len > SWING.stickDead) {
-        const k = Math.min(1, (len - SWING.stickDead) / (1 - SWING.stickDead)) / len;
         const a = this.stickAnchor;
-        // 推杆朝向推出去的平均方向走：一直往一边推，平均方向就是那一边，脑子持续前进；
-        // 在摇杆上转圈时推杆朝向一直在变，平均方向远小于推杆本身，脑子只在原地绕一个小圈。
-        // 这个平均方向是缓变的（约 0.25 秒），所以从「转圈」变成「往一边推」很快，从「往一边推」变回「转圈」会先滑行一小段。
         const m = this.stickMean;
         const ease = 1 - Math.exp(-dt / 0.25);
         m.x += (sx - m.x) * ease; m.y += (sy - m.y) * ease;
-        // 平均方向超过 stickDrift 的一半才算在走：纯转圈时平均方向只有推杆的 2~3 成，达不到
         const ml = Math.hypot(m.x, m.y);
         if (ml > SWING.stickDrift / 100) {
           const step = SWING.stickWalk * this.walkScale * dt * Math.min(1, (ml - SWING.stickDrift / 100) / (1 - SWING.stickDrift / 100));
@@ -4502,6 +5282,7 @@ class Swing {
     // 甩得越快，链锤越烫：速度决定伤害
     const sp = Math.hypot(c.vx, c.vy);
     this.coreSpeed = sp;
+    this.updateWhip(dt);
     // 高速时甩出火星
     if (sp > SWING.sparkSpeed && this.rng.chance(dt * 30)) {
       this.bolts.push({ x: c.x, y: c.y, vx: -c.vx * 0.15 + this.rng.range(-60, 60), vy: -c.vy * 0.15 + this.rng.range(-60, 60), life: 0.3, maxLife: 0.3 });
@@ -4542,7 +5323,7 @@ class Swing {
     if (this.core2) this.collideHead(this.core2, this.core2Speed || 0, SWING.twinDamage);
   }
 
-  // 一个锤头对场上僵尸的碰撞。sp 是它这一帧的速度，mul 是它的伤害系数（第二个锤头低一些）
+  // 一个锤头对场上僵尸、弹丸与炸药桶的碰撞。sp 是它这一帧的速度，mul 是它的伤害系数（第二个锤头低一些）
   collideHead(c, sp, mul) {
     // 只有甩得够快才能打爆僵尸。慢吞吞地挪动链锤不算攻击。暴走时门槛减半
     if (sp < this.hitSpeed) return;
@@ -4553,6 +5334,46 @@ class Swing {
     const bx = c.x, by = c.y;
     const abx = bx - ax, aby = by - ay;
     const ab2 = abx * abx + aby * aby;
+    // 1) 反弹酸液弹：瞄准最近的僵尸或原路反抽
+    for (const e of this.enemyShots) {
+      if (e.dead || e.deflected) continue;
+      let t = ab2 > 0 ? ((e.x - ax) * abx + (e.y - ay) * aby) / ab2 : 0;
+      t = clamp(t, 0, 1);
+      const qx = ax + abx * t, qy = ay + aby * t;
+      const rr = R + e.r + 6;
+      if ((e.x - qx) * (e.x - qx) + (e.y - qy) * (e.y - qy) > rr * rr) continue;
+      e.deflected = true;
+      e.life = 2.6;
+      let best = null, bestD = 420;
+      for (const s of this.shots) {
+        if (s.dead || s.fresh > 0 || s.kind === 'gold') continue;
+        const d = Math.hypot(s.x - e.x, s.y - e.y);
+        if (d < bestD) { bestD = d; best = s; }
+      }
+      const aimA = best ? Math.atan2(best.y - e.y, best.x - e.x) : Math.atan2(-e.vy, -e.vx);
+      e.vx = Math.cos(aimA) * SWING.acidDeflectSpeed;
+      e.vy = Math.sin(aimA) * SWING.acidDeflectSpeed;
+      this.stats.deflects++;
+      if (this.overdrive <= 0) {
+        this.charge += 6 * this.chargeMult;
+        if (this.charge >= 100) this.startOverdrive();
+      }
+      this.events.push({ type: 'deflectAcid', x: e.x, y: e.y });
+    }
+    // 2) 引爆炸药桶
+    for (const b of this.barrels) {
+      if (b.dead) continue;
+      let t = ab2 > 0 ? ((b.x - ax) * abx + (b.y - ay) * aby) / ab2 : 0;
+      t = clamp(t, 0, 1);
+      const qx = ax + abx * t, qy = ay + aby * t;
+      const rr = R + b.r;
+      if ((b.x - qx) * (b.x - qx) + (b.y - qy) * (b.y - qy) <= rr * rr) {
+        this.detonateBarrel(b, 0);
+      }
+    }
+    // 3) 打击僵尸
+    const cLen = Math.hypot(c.vx, c.vy) || 1;
+    const vxDir = c.vx / cLen, vyDir = c.vy / cLen;
     for (const s of this.shots) {
       if (s.dead) continue;
       // 刚裂出来的小僵尸和刚被召唤出来的小僵尸有一小段保护期
@@ -4564,8 +5385,8 @@ class Swing {
       const dx = s.x - qx, dy = s.y - qy;
       const rr = R + s.r;
       if (dx * dx + dy * dy > rr * rr) continue;
-      // 速度越快伤害越高
-      // 甩得越快伤害越高：最低 0.4 倍，最高 powerMax 倍
+      const isWhip = this.whipTimer > 0 && c === this.core;
+      // 速度越快伤害越高：最低 0.4 倍，最高 powerMax 倍
       const power = clamp(sp / SWING.launchRef, 0.4, SWING.powerMax);
       const crit = this.rng.next() < this.critChance;
       // 还有铁锅时，这一击全部用来击碎铁锅，不伤本体。
@@ -4573,24 +5394,34 @@ class Swing {
       if (s.shell > 0) {
         if (s.hitCd > 0) continue;
         s.hitCd = SWING.hitGap;
-        const n = Math.min(s.shell, 1 + this.lv('break') + (crit ? SWING.pierceCrit : 0));
+        const n = Math.min(s.shell, 1 + this.lv('break') + (crit ? SWING.pierceCrit : 0) + (isWhip ? 1 : 0));
         s.shell -= n;
         s.hitFlash = 0.12;
         this.stats.shells += n;
+        if (isWhip) { this.whipTimer = 0; this.stats.whips++; this.events.push({ type: 'whip', x: s.x, y: s.y }); }
         this.events.push({ type: 'crack', x: s.x, y: s.y, left: s.shell, n, crit });
+        this.applyElementalHit(s, false);
+        this.applyKnock(s, vxDir, vyDir, sp, isWhip);
         hitThisFrame++;
         continue;
       }
-      let dmg = this.atk * power * mul * (crit ? this.critMult : 1);
+      let dmg = this.atk * power * mul * (crit ? this.critMult : 1) * (isWhip ? SWING.whipMult : 1);
       s.hp -= dmg;
       s.hitFlash = 0.12;
       this.stats.damage += dmg;
-      if (crit) this.stats.crits++;
-      this.events.push({ type: 'hit', x: s.x, y: s.y, dmg, crit });
+      if (crit) {
+        this.stats.crits++;
+        if (this.effect === 'gold') this.dropCoins(s.x, s.y, 1);
+      }
+      if (isWhip) { this.whipTimer = 0; this.stats.whips++; this.events.push({ type: 'whip', x: s.x, y: s.y }); }
+      this.events.push({ type: 'hit', x: s.x, y: s.y, dmg, crit, whip: isWhip });
+      this.applyElementalHit(s, false);
       if (s.hp <= 0) this.explode(s, 0);
+      else this.applyKnock(s, vxDir, vyDir, sp, isWhip);
       hitThisFrame++;
     }
     if (hitThisFrame) {
+      if (hitThisFrame > this.bestSwing) this.bestSwing = hitThisFrame;
       this.stats.bounces += hitThisFrame;
       this.events.push({ type: 'smash', x: c.x, y: c.y, count: hitThisFrame });
     }
@@ -4616,19 +5447,52 @@ class Swing {
     if (this.pending > 0) this.openLevelUp();
     // 暴走槽：连击越高攒得越快；暴走期间不再攒
     if (this.overdrive <= 0 && kind !== 'shard') {
-      this.charge += SWING.chargeKill + Math.min(this.combo, 25) * SWING.chargeCombo;
+      this.charge += (SWING.chargeKill + Math.min(this.combo, 25) * SWING.chargeCombo) * this.chargeMult;
       if (this.charge >= 100) this.startOverdrive();
+    }
+    // 狂怒强化：攒满一定击杀数回血（满血则给金币和充能）
+    if (this.lv('leech') > 0 && kind !== 'shard') {
+      this.leechMeter += this.lv('leech');
+      if (this.leechMeter >= SWING.leechGoal) {
+        this.leechMeter -= SWING.leechGoal;
+        if (this.lives < this.maxLives) { this.lives++; this.events.push({ type: 'pickup', kind: 'heal', x: this.pivot.x, y: this.pivot.y }); }
+        else { this.coinCount += 25; this.stats.coins += 25; if (this.overdrive <= 0) this.charge = Math.min(99, this.charge + 20); }
+      }
+    }
+    // 黄金锤：累计击杀触发点金震荡波，瞬间吸光所有金币
+    if (this.effect === 'gold' && kind !== 'shard') {
+      this.goldKillCount++;
+      if (this.goldKillCount >= SWING.goldWaveKills) {
+        this.goldKillCount = 0;
+        this.goldWave();
+      }
+    }
+    // 僵尸王掉落：刷新次数 +1，并掉落补给（血不满高概率回血，满血掉充能）
+    if (s.boss) {
+      this.rerolls++;
+      this.spawnPickup(s.x, s.y, this.lives < this.maxLives && this.rng.chance(0.5) ? 'heal' : 'charge');
+    } else if (kind === 'gold') {
+      if (this.rng.chance(0.25)) this.spawnPickup(s.x, s.y);
+    } else if (kind === 'bomber') {
+      if (this.rng.chance(0.08)) this.spawnPickup(s.x, s.y);
+    } else if (kind !== 'shard' && this.world && !this.demo) {
+      if (this.rng.chance(0.014)) this.spawnPickup(s.x, s.y);
     }
     // 寄生僵尸：裂成两只小僵尸
     if (kind === 'split') this.spawnShards(s);
+    // 炸弹僵尸：触发大爆炸
+    if (kind === 'bomber') this.explodeBomber(s, depth);
     // 连锁：爆炸波及附近的僵尸
     const chainR = this.blastRadius * (s.boss ? 1.8 : 1);
+    const hasFrost = this.frostRatio > 0;
+    const burnPop = s.burnTimer > 0 && this.burnRate > 0;
     if (depth < SWING.chainDepth) {
       for (const o of this.shots) {
         if (o.dead) continue;
         if (o.fresh > 0) continue;
         const d = Math.hypot(o.x - s.x, o.y - s.y);
         if (d < chainR + o.r) {
+          if (hasFrost) { o.slowTimer = Math.max(o.slowTimer || 0, 2.0); o.slowAmt = Math.max(o.slowAmt || 0, this.frostRatio * 0.85); }
           // 爆炸会震掉铁锅僵尸的全部铁锅（打不到本体）：
           // 所以「先打爆它旁边那一颗」就是破壳的办法，砸锅不是唯一出路
           if (o.shell > 0) {
@@ -4637,8 +5501,14 @@ class Swing {
             o.shell = 0;
             continue;
           }
-          o.hp -= this.atk * SWING.chainDamage;
+          o.hp -= this.atk * (SWING.chainDamage + (burnPop ? 0.9 : 0));
           if (o.hp <= 0) this.explode(o, depth + 1, quiet);
+        }
+      }
+      // 连锁引爆附近炸药桶
+      for (const b of this.barrels) {
+        if (!b.dead && Math.hypot(b.x - s.x, b.y - s.y) < chainR + b.r) {
+          this.detonateBarrel(b, depth + 1);
         }
       }
     }
@@ -4651,9 +5521,9 @@ class Swing {
 
   dropCoins(x, y, n) {
     for (let i = 0; i < n; i++) {
-      const a = this.rng.range(-Math.PI * 0.85, -Math.PI * 0.15);
-      const sp = this.rng.range(120, 320);
-      this.coins.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, value: 1, done: false });
+      const a = this.world ? this.rng.range(0, Math.PI * 2) : this.rng.range(-Math.PI * 0.85, -Math.PI * 0.15);
+      const sp = this.world ? this.rng.range(90, 230) : this.rng.range(120, 320);
+      this.coins.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, value: 1, done: false, age: 0, pull: false });
     }
   }
 
@@ -4666,6 +5536,13 @@ class Swing {
   }
 
   breach(s) {
+    if (this.brainShield) {
+      this.brainShield = false;
+      this.shield = SWING.hitShield;
+      this.events.push({ type: 'shieldBreak', x: this.pivot.x, y: this.pivot.y });
+      return;
+    }
+    this.waveDamaged = true;
     this.lives--;
     // 被击中后短暂无敌，避免几颗僵尸同时闯进来瞬间扣光生命
     this.shield = SWING.hitShield;
@@ -4675,6 +5552,17 @@ class Swing {
 
   endWave() {
     if (this.state !== 'aim') return;
+    // 过波金币奖励 & 无伤波次奖励
+    if (!this.demo && this.wave >= 1) {
+      const base = (8 + this.wave * 2) * this.goldMult;
+      this.coinCount += base; this.stats.coins += base;
+      if (!this.waveDamaged && this.wave >= 2) {
+        const bonus = (15 + this.wave * 3) * this.goldMult;
+        this.coinCount += bonus; this.stats.coins += bonus;
+        this.stats.perfectWaves++;
+        this.events.push({ type: 'perfectWave', wave: this.wave, bonus: Math.round(bonus) });
+      }
+    }
     // 撑过 SWING.waves 波算通关，但不停：之后进入无尽模式，一直打到失败为止
     if (this.wave >= SWING.waves && !this.cleared) {
       this.cleared = true;
@@ -4749,6 +5637,7 @@ class Swing {
     this.pending--;
     this.stats.relics++;
     this.events.push({ type: 'pick', id, rarity });
+    this.checkSynergies();
     if (this.pending > 0) {
       const next = this.rollChoices();
       if (next.length) { this.choices = next; return true; }
@@ -4765,6 +5654,7 @@ class Swing {
     // 续命：生命上限 +1，并立刻回满
     if (id === 'boss_vital') { this.maxLives++; this.lives = this.maxLives; }
     this.events.push({ type: 'pickBoss', id });
+    this.checkSynergies();
     this.state = 'aim';
     this.startWave(this.wave + 1);
     return true;
@@ -4777,8 +5667,10 @@ class Swing {
     this.lives = this.maxLives;
     this.grace = SWING.openGrace;
     this.shield = 0;
+    this.brainShield = true;
     for (const s of this.shots) s.dead = true;
     this.shots.length = 0;
+    this.enemyShots.length = 0;
     this.state = 'aim';
     this.events.push({ type: 'revive' });
     return true;
@@ -4828,6 +5720,10 @@ const DAILY_MODIFIERS = [
   { id: 'shortchain', name: '短柄', desc: '链条缩短 25%，链锤伤害 +40%', mods: { reach: 0.75, atk: 0.4 } },
   { id: 'ironwall', name: '铁头', desc: '多一条命，链锤伤害 -10%', mods: { life: 1, atk: -0.1 } },
   { id: 'horde', name: '蜂拥', desc: '僵尸多 40%，金币 +80%', mods: { count: 1.4, gold: 0.8 } },
+  { id: 'berserk', name: '暴击狂', desc: '暴击率 +45%，僵尸生命 +18%', mods: { crit: 0.45, shotHp: 0.18 } },
+  { id: 'giantwave', name: '巨锤潮', desc: '锤头变大 55%，僵尸多 35%', mods: { size: 1.55, count: 1.35 } },
+  { id: 'blitz', name: '极速战', desc: '手臂发力 +80%，僵尸快 15%', mods: { hand: 0.8, shotSpeed: 0.15 } },
+  { id: 'bigboom', name: '大爆破', desc: '爆炸范围 +80%，僵尸生命 +20%', mods: { chain: 0.8, shotHp: 0.2 } },
 ];
 
 // ---- 种子与词条 ----
@@ -5009,13 +5905,18 @@ __modules[25] = function(exports) {
 const { C, font } = __require(16);
 const { roundRect, outlinedText, progressBar, glassButton, woodPanel } = __require(19);
 const { drawIcon } = __require(20);
-const { SWING } = __require(7);
+const { SWING, BALL_EFFECT_INFO } = __require(7);
 const { xpNeed } = __require(23);
 const { stageOf } = __require(26);
-const { pauseRect } = __require(27);
+const { pauseRect, playScale } = __require(27);
 
 function hue(h, s, l, a) {
   return 'hsla(' + (h | 0) + ',' + (s == null ? 85 : s) + '%,' + (l == null ? 60 : l) + '%,' + (a == null ? 1 : a) + ')';
+}
+
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [255, 176, 58];
 }
 
 // 数值兜底：测试里会手工塞只有 id/x/y/vx/vy/hp/r/boss/dead/hue/hitFlash 的弹幕，
@@ -5111,12 +6012,22 @@ function drawSwing(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
   const w = app.w, h = app.h;
-  const s = w / 375;
+  const s = playScale(app);
   const world = g.world || null;      // 世界场地（对局）或 null（主页展示对局的矩形场地）
+  const choosing = g.state === 'levelup' || g.state === 'bossChoice';
+  const hasHud = !choosing && !scene.noHud;
+  const hudTop = hasHud ? screenRect(scene).top : 0;
 
   // 背景：每关一张场地背景图，没有图时是深夜的天空渐变。
   // scene.clearBg 为 true 时不画（主页的微缩对局直接画在夜空上）
   ctx.save();
+  if (hasHud && hudTop > 0 && hudTop < h) {
+    ctx.fillStyle = '#080b20';
+    ctx.fillRect(0, 0, w, hudTop);
+    ctx.beginPath();
+    ctx.rect(0, hudTop - 1, w, h - (hudTop - 1));
+    ctx.clip();
+  }
   if (scene.shake > 0) ctx.translate((Math.random() - 0.5) * scene.shake, (Math.random() - 0.5) * scene.shake);
   // 世界场地：下面画的全是世界坐标，镜头把它们平移到屏幕上
   if (world) ctx.translate(-g.view.left, -g.view.top);
@@ -5142,14 +6053,24 @@ function drawSwing(ctx, scene) {
 
   if (!world) drawArena(ctx, scene, !!bgImg);
 
+  // 炸药桶与补给道具（画在僵尸下面或同层，清晰醒目）
+  for (const b of (g.barrels || [])) if (!b.dead) drawBarrel(ctx, scene, b, s);
+  for (const p of (g.pickups || [])) if (!p.done) drawPickup(ctx, scene, p, s);
+
   // 僵尸
   for (const sh of g.shots) if (!sh.dead) drawShot(ctx, scene, sh);
+
+  // 酸液弹（可反弹）
+  for (const e of (g.enemyShots || [])) if (!e.dead) drawAcidShot(ctx, e, s, num(scene.t, 0));
 
   // 世界场地：场地外盖一层雾，边界一圈黄铜。画在僵尸上面：僵尸是从雾里走进来的
   if (world) drawWorldEdge(ctx, g);
 
   // 脑子和它的防护圈：僵尸闯进来就会扣生命
   drawGuard(ctx, scene);
+
+  // 连锁闪电折线
+  drawLightningFx(ctx, scene.boltsFx, s);
 
   // 金币
   for (const c of g.coins) drawIcon(ctx, 'coin', c.x, c.y, 7 * s);
@@ -5172,16 +6093,19 @@ function drawSwing(ctx, scene) {
 
   ctx.restore();
 
+  // 暴走边缘暗红金光晕 & 场外目标雷达箭头（屏幕空间，裁在 HUD 下方）
+  if (hasHud && g.overdrive > 0) drawOverdriveVignette(ctx, w, h, num(scene.t, 0), g.overdrive);
+  if (hasHud && world) drawOffscreenRadar(ctx, scene, hudTop, s);
+
   // 升级或首领选择期间不画顶部状态栏：它的波次、等级是亮黄色大字，会和弹层标题叠在一起
-  const choosing = g.state === 'levelup' || g.state === 'bossChoice';
-  if (!choosing && !scene.noHud) drawSwingHud(ctx, scene);
+  if (hasHud) drawSwingHud(ctx, scene);
 }
 
 // 场地：夜里荒地上的一块空地，黄铜边框。铺着关卡背景图时只压一层很淡的暗色，地面细节透出来
 function drawArena(ctx, scene, hasBg) {
   const app = scene.app;
   const f = scene.game.field;
-  const s = app.w / 375;
+  const s = playScale(app);
   const x = f.left - 8, y = f.top - 8, w = f.right - f.left + 16, h = f.bottom - f.top + 16;
   const g = ctx.createRadialGradient(app.w / 2, (f.top + f.bottom) / 2 - 40, 20, app.w / 2, (f.top + f.bottom) / 2, h * 0.7);
   g.addColorStop(0, hasBg ? 'rgba(16,30,36,0.16)' : 'rgba(44,76,64,0.6)');
@@ -5286,7 +6210,7 @@ function drawGuard(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
   const p = g.pivot;
-  const s = app.w / 375;
+  const s = playScale(app);
   const t = num(scene.t, 0);
   const R = SWING.guardRadius;
   const pulse = 0.5 + Math.sin(t * 4) * 0.2;
@@ -5297,6 +6221,22 @@ function drawGuard(ctx, scene) {
   ctx.lineDashOffset = -t * 30;
   ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.stroke();
   ctx.setLineDash([]);
+  // 大磁铁激活：金色脉动波纹
+  if (g.magnetTimer > 0) {
+    const mr = R + 12 * s + ((t * 95) % (75 * s));
+    const ma = Math.max(0, 1 - (mr - R - 12 * s) / (75 * s)) * 0.55;
+    ctx.strokeStyle = 'rgba(255,226,122,' + ma.toFixed(2) + ')';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath(); ctx.arc(p.x, p.y, mr, 0, Math.PI * 2); ctx.stroke();
+  }
+  // 护盾道具激活：青蓝色能量泡
+  if (g.brainShield) {
+    ctx.fillStyle = 'rgba(104,212,255,0.16)';
+    ctx.beginPath(); ctx.arc(p.x, p.y, R + 7 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(130,224,255,' + (0.65 + Math.sin(t * 7) * 0.25).toFixed(2) + ')';
+    ctx.lineWidth = 2.5 * s;
+    ctx.beginPath(); ctx.arc(p.x, p.y, R + 7 * s, 0, Math.PI * 2); ctx.stroke();
+  }
   const brain = assetOf(scene, 'brain');
   if (brain) {
     const bw = 31 * s, bh = bw * brain.height / brain.width;
@@ -5363,6 +6303,8 @@ const Z_SHARD = { skin: '#b79bd8', dark: '#221334', cloth: '#3f3452', headK: 0.6
 const Z_MINION = { skin: '#a4aeb4', dark: '#1a2024', cloth: '#474e55', headK: 0.66, headX: 0.14, simple: true };
 const Z_SPLIT = { skin: '#c79cec', dark: '#24113a', cloth: '#4c2b68', headK: 0.74, headX: 0.06, cores: true };
 const Z_DASH = { skin: '#f2895b', dark: '#381206', cloth: '#6c2b1c', headK: 0.56, headX: 0.28, lean: 0.24, band: true, angry: true };
+const Z_BOMBER = { skin: '#e8c45e', dark: '#382006', cloth: '#8b2f1c', headK: 0.62, headX: 0.1, angry: true, bomber: true };
+const Z_SPITTER = { skin: '#91d85a', dark: '#142c0c', cloth: '#2c5a28', headK: 0.58, headX: 0.2, spitter: true };
 const Z_BOSS = { skin: '#93b07e', dark: '#151f10', cloth: '#3b2a52', headK: 0.52, headX: 0.2, bodyK: 1.5, cape: true, crown: true, angry: true };
 
 // 贴图：每种僵尸用哪一张图，以及整张图的高度是碰撞半径的多少倍
@@ -5385,7 +6327,7 @@ function zombieKey(sh, kind) {
 // 首领是戴王冠、披披风的僵尸王
 function drawShot(ctx, scene, sh) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const t = num(scene.t, 0);
   const kind = sh.kind || 'basic';
   const r = Math.max(1, num(sh.r, 16));
@@ -5411,6 +6353,27 @@ function drawShot(ctx, scene, sh) {
     ctx.strokeStyle = 'rgba(255,180,120,' + (0.9 - 0.5 * k).toFixed(2) + ')';
     ctx.lineWidth = 2 * s;
     ctx.beginPath(); ctx.arc(sh.x, sh.y, r * (2.6 - 1.4 * k), 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  // 酸液僵尸蓄力：毒绿虚线瞄准线提示玩家挥锤反杀
+  if (kind === 'spitter' && sh.phase === 'spitWindup') {
+    const aim = num(sh.aim, ang);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(141,255,94,0.52)';
+    ctx.lineWidth = 2 * s;
+    ctx.setLineDash([6 * s, 8 * s]);
+    ctx.lineDashOffset = -t * 60;
+    ctx.beginPath(); ctx.moveTo(sh.x, sh.y); ctx.lineTo(sh.x + Math.cos(aim) * 260 * s, sh.y + Math.sin(aim) * 260 * s); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+  // 炸弹僵尸引信点燃时：急速闪烁警示圈
+  if (kind === 'bomber' && sh.armed) {
+    const pulse = 0.5 + Math.sin(t * 36) * 0.5;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,110,48,' + (0.45 + 0.5 * pulse).toFixed(2) + ')';
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath(); ctx.arc(sh.x, sh.y, r * (1.3 + 0.65 * pulse), 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
   }
 
@@ -5439,18 +6402,54 @@ function drawShot(ctx, scene, sh) {
   }
 
   // 本体：僵尸。身体和手朝前进方向，头探在最前面
-  const st = sh.boss ? Z_BOSS : kind === 'split' ? Z_SPLIT : kind === 'dash' ? Z_DASH : kind === 'shard' ? Z_SHARD : sh.minion ? Z_MINION : Z_BASIC;
+  const st = sh.boss ? Z_BOSS : kind === 'split' ? Z_SPLIT : kind === 'dash' ? Z_DASH : kind === 'bomber' ? Z_BOMBER : kind === 'spitter' ? Z_SPITTER : kind === 'shard' ? Z_SHARD : sh.minion ? Z_MINION : Z_BASIC;
   const key = zombieKey(sh, kind);
-  const img = assetOf(scene, key);
+  // 炸弹与酸液僵尸用专属程序化造型，一眼能和普通僵尸区分开
+  const img = (kind === 'bomber' || kind === 'spitter') ? null : assetOf(scene, key);
   ctx.save();
   ctx.translate(sh.x, sh.y);
   if (img) {
     const hit = num(sh.hitFlash, 0) > 0 ? assetOf(scene, key + '_hit') : null;
     drawZombieSprite(ctx, scene, sh, hit || img, r, ang, r * SPRITE_H[key], !!hit);
-  } else drawZombie(ctx, scene, sh, s, r, st, ang);
+  } else {
+    drawZombie(ctx, scene, sh, s, r, st, ang);
+    if (kind === 'bomber') {
+      // 胸口红灯爆裂芯
+      const blink = sh.armed ? Math.sin(t * 36) > 0 : Math.sin(t * 6 + num(sh.id, 0)) > 0.2;
+      ctx.fillStyle = blink ? '#fff2a6' : '#ff4d2e';
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2); ctx.fill();
+    } else if (kind === 'spitter') {
+      // 两侧鼓起的毒绿颊囊
+      ctx.fillStyle = '#b4ff6e';
+      ctx.beginPath(); ctx.arc(-r * 0.26, r * 0.2, r * 0.16, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(r * 0.26, r * 0.2, r * 0.16, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  // 冰霜减速 / 烈焰灼烧状态圈
+  if (sh.slowTimer > 0) {
+    ctx.strokeStyle = 'rgba(104,212,255,0.8)';
+    ctx.lineWidth = 2.4 * s;
+    ctx.beginPath(); ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (sh.burnTimer > 0) {
+    for (let i = 0; i < 3; i++) {
+      const a = t * 5.2 + i * 2.1;
+      ctx.fillStyle = i % 2 ? '#ff6e42' : '#ffe27a';
+      ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.65 - r * 0.35, 3 * s, 0, Math.PI * 2); ctx.fill();
+    }
+  }
   ctx.restore();
   // 头顶的位置：血条和铁锅层数的小盾牌都画在它上面
   const top = img ? sh.y - r * SPRITE_H[key] / 2 : sh.y - r;
+  // 受伤普通/特殊僵尸：头顶小血条
+  if (!sh.boss && num(sh.maxHp, 0) > 0 && num(sh.hp, 0) < sh.maxHp * 0.99 && num(sh.hp, 0) > 0) {
+    const bw = r * 1.5;
+    const ratio = Math.max(0, Math.min(1, num(sh.hp, 0) / sh.maxHp));
+    ctx.fillStyle = 'rgba(10,8,20,0.72)';
+    roundRect(ctx, sh.x - bw / 2, top - 9 * s, bw, 3.6 * s, 2 * s); ctx.fill();
+    ctx.fillStyle = kind === 'bomber' ? '#ffb03a' : kind === 'spitter' ? '#8dff5e' : '#ff6b5e';
+    roundRect(ctx, sh.x - bw / 2, top - 9 * s, Math.max(1.5, bw * ratio), 3.6 * s, 2 * s); ctx.fill();
+  }
 
   if (sh.boss) {
     // 即将召唤小僵尸时：外面一圈收缩的粉紫光环
@@ -5853,7 +6852,7 @@ function drawChain(ctx, scene) {
   const g = scene.game;
   const c = g.core;
   const p = g.pivot;
-  const s = app.w / 375;
+  const s = playScale(app);
   const t = num(scene.t, 0);
   const sp = g.coreSpeed || 0;
   const hot = Math.min(1, sp / SWING.launchRef);
@@ -5862,26 +6861,27 @@ function drawChain(ctx, scene) {
   // 拖尾：一条经过所有记录点的平滑曲线，从链锤往回越来越细、越来越透明。
   // 用中点二次贝塞尔把折线抹圆，再叠三层颜色：外层橙红光晕、中层金黄、内层白热的芯。
   // 拖尾：先画两个锤头的，再画链条和锤头
-  drawTrail(ctx, c, scene.trail, g.coreSize, od, t);
+  const effInfo = BALL_EFFECT_INFO[g.effect || 'none'] || BALL_EFFECT_INFO.none;
+  drawTrail(ctx, c, scene.trail, g.coreSize, od, t, effInfo.color);
   const h2 = g.core2 || null;
-  if (h2) drawTrail(ctx, h2, scene.trail2, g.coreSize * 0.8, od, t);
+  if (h2) drawTrail(ctx, h2, scene.trail2, g.coreSize * 0.8, od, t, effInfo.color);
 
   // 链锤皮肤：装备了哪种链锤就用哪种外观，没有对应皮肤时用默认的那张
   const hammer = assetOf(scene, 'hammer_' + (scene.ball || 'amber')) || assetOf(scene, 'hammer');
   const flame = od ? assetOf(scene, 'fx_flame') : null;
   drawLinks(ctx, p.x, p.y, c.x, c.y, s);
-  drawHammer(ctx, c, p.x, p.y, hammer, flame, g.coreSize, s, t, od, hot);
+  drawHammer(ctx, c, p.x, p.y, hammer, flame, g.coreSize, s, t, od, hot, g.whipTimer > 0);
   // 双锤：第二个锤头拴在第一个锤头后面
   if (h2) {
     drawLinks(ctx, c.x, c.y, h2.x, h2.y, s);
-    drawHammer(ctx, h2, c.x, c.y, hammer, flame, g.coreSize, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef));
+    drawHammer(ctx, h2, c.x, c.y, hammer, flame, g.coreSize, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef), false);
   }
 }
 
 // 拖尾：一条经过所有记录点的平滑曲线，从链锤往回越来越细、越来越透明。
 // 用中点二次贝塞尔把折线抹圆，再叠三层颜色：外层橙红光晕、中层金黄、内层白热的芯。
 // head 是锤头的当前位置，trail 是它最近十几帧的位置（从旧到新）
-function drawTrail(ctx, head, trail, base, od, t) {
+function drawTrail(ctx, head, trail, base, od, t, effectColor) {
   if (!trail || trail.length <= 2) return;
   // 只保留链锤真的在动的部分：从尾部起，去掉速度太慢时堆在原地的点
   const pts = [head];
@@ -5953,9 +6953,10 @@ function drawTrail(ctx, head, trail, base, od, t) {
     ribbon(base * 2.3, k => 'rgba(255,74,20,' + (0.9 * k * k).toFixed(3) + ')', true);
     ribbon(base * 1.1, k => 'rgba(255,232,110,' + (1.0 * k * k * k).toFixed(3) + ')', true);
   } else {
-    ribbon(base * 3.4, k => 'rgba(255,92,10,' + (0.34 * k * k).toFixed(3) + ')');
-    ribbon(base * 2.1, k => 'rgba(255,164,34,' + (0.72 * k * k).toFixed(3) + ')');
-    ribbon(base * 1.0, k => 'rgba(255,244,214,' + (1.0 * k * k * k).toFixed(3) + ')');
+    const rgb = hexToRgb(effectColor);
+    ribbon(base * 3.4, k => 'rgba(' + Math.round(rgb[0] * 0.72) + ',' + Math.round(rgb[1] * 0.55) + ',' + Math.round(rgb[2] * 0.55) + ',' + (0.34 * k * k).toFixed(3) + ')');
+    ribbon(base * 2.1, k => 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (0.72 * k * k).toFixed(3) + ')');
+    ribbon(base * 1.0, k => 'rgba(255,248,226,' + (1.0 * k * k * k).toFixed(3) + ')');
   }
   ctx.restore();
 }
@@ -5980,7 +6981,7 @@ function drawLinks(ctx, ax, ay, bx, by, s) {
 }
 
 // 一个锤头。(fromX, fromY) 是这条链的另一端：贴图跟着链条的方向转。flame 是暴走时的火焰光环贴图（没有就是 null）
-function drawHammer(ctx, c, fromX, fromY, hammer, flame, r, s, t, od, hot) {
+function drawHammer(ctx, c, fromX, fromY, hammer, flame, r, s, t, od, hot, whip) {
   ctx.save();
   // 甩得快时外层发光
   if (hot > 0.15) {
@@ -6018,6 +7019,13 @@ function drawHammer(ctx, c, fromX, fromY, hammer, flame, r, s, t, od, hot) {
     ctx.strokeStyle = 'rgba(255,64,44,' + (0.55 + 0.4 * k).toFixed(2) + ')';
     ctx.lineWidth = 2.5 * s;
     ctx.beginPath(); ctx.arc(c.x, c.y, r * (1.7 + 0.35 * k), 0, Math.PI * 2); ctx.stroke();
+  }
+  // 甩鞭蓄势：锐利白金闪烁光环
+  if (whip) {
+    const wk = 0.5 + Math.sin(t * 28) * 0.5;
+    ctx.strokeStyle = 'rgba(255,248,180,' + (0.65 + 0.35 * wk).toFixed(2) + ')';
+    ctx.lineWidth = 2.6 * s;
+    ctx.beginPath(); ctx.arc(c.x, c.y, r * (1.45 + 0.25 * wk), 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
 }
@@ -6061,20 +7069,23 @@ function drawHammerBall(ctx, c, r) {
 function drawSwingHud(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
-  const s = app.w / 375;
+  const s = playScale(app);
   const w = app.w;
   const hud = screenRect(scene);
   const topH = hud.top;
   const t = num(scene.t, 0);
-  // 状态栏：一块从上往下渐隐的深色玻璃，下沿一道黄铜细线。
-  // 铺着关卡背景图时玻璃更透，背景的上面一截透出来
-  const glass = assetOf(scene, stageOf(g.wave).key) ? 0.8 : 1;
+  // 状态栏：高不透明深色玻璃，下沿一道黄铜细线与柔和投影，避免僵尸和链锤穿入状态栏文字底下
   const grad = ctx.createLinearGradient(0, 0, 0, topH);
-  grad.addColorStop(0, 'rgba(8,11,32,' + (0.96 * glass).toFixed(3) + ')');
-  grad.addColorStop(0.7, 'rgba(11,15,42,' + (0.82 * glass).toFixed(3) + ')');
-  grad.addColorStop(1, 'rgba(11,15,42,0)');
+  grad.addColorStop(0, 'rgba(8,11,32,0.97)');
+  grad.addColorStop(0.82, 'rgba(11,15,42,0.94)');
+  grad.addColorStop(1, 'rgba(11,15,42,0.90)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, topH);
+  const drop = ctx.createLinearGradient(0, topH, 0, topH + 10 * s);
+  drop.addColorStop(0, 'rgba(4,6,18,0.38)');
+  drop.addColorStop(1, 'rgba(4,6,18,0)');
+  ctx.fillStyle = drop;
+  ctx.fillRect(0, topH, w, 10 * s);
   const line = ctx.createLinearGradient(0, 0, w, 0);
   line.addColorStop(0, 'rgba(201,150,46,0)');
   line.addColorStop(0.5, 'rgba(201,150,46,0.85)');
@@ -6182,20 +7193,174 @@ function drawSwingHud(ctx, scene) {
   }
 }
 
-// 连击数字：甩出一片的时候跳出来，越大越亮
+// 连击数字：甩出一片的时候跳出来，越大越亮，附带段位徽章
 function drawCombo(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
   if (!g || g.combo < 3 || g.comboTimer <= 0) return;
-  const s = app.w / 375;
+  const s = playScale(app);
   const left = g.comboTimer / SWING.comboWindow;
   const pop = Math.min(1, (1 - left) * 6 + 0.25);
   const size = (30 + Math.min(22, g.combo * 1.4)) * s * (0.7 + pop * 0.3);
+  const rank = g.combo >= 55 ? ['SS 毁灭', '#ff6b5e'] : g.combo >= 35 ? ['S 战神', '#ffe27a'] : g.combo >= 22 ? ['A 无双', '#c47bff'] : g.combo >= 12 ? ['B 狂抡', '#68d4ff'] : g.combo >= 5 ? ['C 好手', '#a8f0a4'] : null;
   ctx.save();
   ctx.globalAlpha = Math.min(1, left * 3);
   ctx.translate(app.w / 2, screenRect(scene).top + 56 * s);
   ctx.rotate(-0.06);
   outlinedText(ctx, g.combo + ' 连击', 0, 0, size, g.combo >= 10 ? '#ffb03a' : C.cream, { line: size * 0.16 });
+  if (rank) outlinedText(ctx, rank[0], 0, size * 0.78, 13 * s, rank[1], { line: 3 * s });
+  ctx.restore();
+}
+
+// ---- 新交互元素绘制：炸药桶 / 补给道具 / 酸液弹 / 闪电 / 暴走暗角 / 场外雷达 ----
+function drawBarrel(ctx, scene, b, s) {
+  const t = num(scene.t, 0);
+  const r = num(b.r, 20);
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  // 地面阴影与警戒圈
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.beginPath(); ctx.ellipse(0, r * 0.85, r * 0.9, r * 0.26, 0, 0, Math.PI * 2); ctx.fill();
+  const pulse = 0.5 + Math.sin(t * 5) * 0.5;
+  ctx.strokeStyle = 'rgba(255,110,48,' + (0.28 + 0.32 * pulse).toFixed(2) + ')';
+  ctx.lineWidth = 1.5 * s;
+  ctx.beginPath(); ctx.arc(0, 0, r * (1.2 + 0.15 * pulse), 0, Math.PI * 2); ctx.stroke();
+  // 红色铁桶
+  roundRect(ctx, -r * 0.74, -r * 0.86, r * 1.48, r * 1.72, 5 * s);
+  ctx.fillStyle = '#c83424'; ctx.fill();
+  ctx.strokeStyle = '#1b0d0b'; ctx.lineWidth = 2 * s; ctx.stroke();
+  // 两道金属箍
+  ctx.fillStyle = '#4f5660';
+  ctx.fillRect(-r * 0.76, -r * 0.44, r * 1.52, r * 0.2);
+  ctx.fillRect(-r * 0.76, r * 0.26, r * 1.52, r * 0.2);
+  // 黄色警示三角
+  ctx.fillStyle = '#ffe27a';
+  ctx.beginPath(); ctx.moveTo(0, -r * 0.2); ctx.lineTo(r * 0.32, r * 0.24); ctx.lineTo(-r * 0.32, r * 0.24); ctx.closePath(); ctx.fill();
+  // 顶部引信火花
+  ctx.strokeStyle = '#e8d8b0'; ctx.lineWidth = 2 * s;
+  ctx.beginPath(); ctx.moveTo(0, -r * 0.86); ctx.quadraticCurveTo(4 * s, -r * 1.18, 9 * s, -r * 1.08); ctx.stroke();
+  ctx.fillStyle = Math.sin(t * 24) > 0 ? '#ffffff' : '#ffe27a';
+  ctx.beginPath(); ctx.arc(9 * s, -r * 1.08, 3.6 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawPickup(ctx, scene, p, s) {
+  const t = num(scene.t, 0);
+  if (p.life < 3 && Math.sin(t * 20) < -0.1) return;
+  const r = num(p.r, 16);
+  const bob = Math.sin(t * 4.5 + p.x * 0.05) * 4 * s;
+  const meta = {
+    heal: { col: '#ff6b7d', icon: 'heart' },
+    charge: { col: '#8fe3ff', icon: 'bolt' },
+    magnet: { col: '#ffe27a', icon: 'magnet' },
+    shield: { col: '#68d4ff', icon: 'star' },
+  }[p.kind] || { col: '#ffe27a', icon: 'star' };
+  ctx.save();
+  ctx.translate(p.x, p.y + bob);
+  ctx.strokeStyle = meta.col;
+  ctx.lineWidth = 2 * s;
+  ctx.fillStyle = 'rgba(12,16,44,0.84)';
+  ctx.beginPath(); ctx.arc(0, 0, r * 1.08, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  drawIcon(ctx, meta.icon, 0, 0, r * 0.62, meta.col);
+  ctx.restore();
+}
+
+function drawAcidShot(ctx, e, s, t) {
+  const r = num(e.r, 10);
+  const col = e.deflected ? '#ffe27a' : '#8dff5e';
+  const rim = e.deflected ? '#ff8a2a' : '#246c18';
+  ctx.save();
+  // 拖尾
+  ctx.strokeStyle = e.deflected ? 'rgba(255,226,122,0.7)' : 'rgba(141,255,94,0.45)';
+  ctx.lineWidth = r * (e.deflected ? 1.5 : 1.0);
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(e.px == null ? e.x : e.px, e.py == null ? e.y : e.py); ctx.lineTo(e.x, e.y); ctx.stroke();
+  ctx.fillStyle = col;
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 2 * s;
+  ctx.beginPath(); ctx.arc(e.x, e.y, r * (1 + Math.sin(t * 18) * 0.1), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.beginPath(); ctx.arc(e.x - r * 0.3, e.y - r * 0.3, r * 0.25, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawLightningFx(ctx, list, s) {
+  if (!list || !list.length) return;
+  ctx.save();
+  for (const fx of list) {
+    const a = Math.max(0, fx.life / Math.max(0.01, fx.maxLife));
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = '#6effb8';
+    ctx.lineWidth = 4 * s;
+    ctx.beginPath();
+    const pts = fx.points;
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      const mx = (pts[i - 1].x + pts[i].x) / 2 + (Math.sin(i * 17 + fx.life * 90) * 14 * s);
+      const my = (pts[i - 1].y + pts[i].y) / 2 + (Math.cos(i * 13 + fx.life * 90) * 14 * s);
+      ctx.lineTo(mx, my);
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6 * s;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawOverdriveVignette(ctx, w, h, t, left) {
+  const pulse = 0.22 + Math.sin(t * 14) * 0.08;
+  const alpha = pulse * Math.min(1, left / 0.8);
+  const rg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.72);
+  rg.addColorStop(0, 'rgba(255,60,30,0)');
+  rg.addColorStop(1, 'rgba(255,70,24,' + alpha.toFixed(3) + ')');
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, w, h);
+}
+
+function drawOffscreenRadar(ctx, scene, hudTop, s) {
+  const g = scene.game;
+  const v = g.view;
+  const w = scene.app.w, h = scene.app.h;
+  const pad = 18 * s;
+  const cx = w / 2, cy = (hudTop + h) / 2;
+  const targets = [];
+  for (const sh of g.shots) {
+    if (sh.dead) continue;
+    if (sh.boss) targets.push({ x: sh.x, y: sh.y, col: '#ff5a4e', sz: 9 * s });
+    else if (sh.kind === 'gold') targets.push({ x: sh.x, y: sh.y, col: '#ffe27a', sz: 7.5 * s });
+  }
+  for (const p of (g.pickups || [])) {
+    if (!p.done && p.kind === 'heal') targets.push({ x: p.x, y: p.y, col: '#ff7c8a', sz: 6.5 * s });
+  }
+  for (const b of (g.barrels || [])) {
+    if (!b.dead) targets.push({ x: b.x, y: b.y, col: '#ff8f44', sz: 6.5 * s });
+  }
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, hudTop, w, h - hudTop); ctx.clip();
+  for (const tg of targets) {
+    const sx = tg.x - v.left, sy = tg.y - v.top;
+    if (sx >= 14 && sx <= w - 14 && sy >= hudTop + 14 && sy <= h - 14) continue;
+    const dx = sx - cx, dy = sy - cy;
+    const a = Math.atan2(dy, dx);
+    const ix = Math.max(pad, Math.min(w - pad, sx));
+    const iy = Math.max(hudTop + pad, Math.min(h - pad, sy));
+    ctx.save();
+    ctx.translate(ix, iy);
+    ctx.rotate(a);
+    ctx.fillStyle = tg.col;
+    ctx.strokeStyle = '#0e1018';
+    ctx.lineWidth = 1.6 * s;
+    ctx.beginPath();
+    ctx.moveTo(tg.sz, 0);
+    ctx.lineTo(-tg.sz * 0.7, -tg.sz * 0.68);
+    ctx.lineTo(-tg.sz * 0.4, 0);
+    ctx.lineTo(-tg.sz * 0.7, tg.sz * 0.68);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
   ctx.restore();
 }
 
@@ -6204,7 +7369,7 @@ function drawResumeHint(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
   if (scene.touch || scene.overlay || g.state !== 'aim' || !(scene.resumeHint > 0)) return;
-  const s = app.w / 375;
+  const s = playScale(app);
   const alpha = Math.min(1, scene.resumeHint / 0.4) * (0.75 + Math.sin(num(scene.t, 0) * 5) * 0.25);
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -6216,7 +7381,7 @@ function drawResumeHint(ctx, scene) {
 function drawClearBanner(ctx, scene) {
   if (!(scene.clearBanner > 0)) return;
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const total = 4;
   const t = scene.clearBanner;
   // 前 0.3 秒从上滑入，最后 0.6 秒淡出
@@ -6261,7 +7426,7 @@ const stickColor = c => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + c[3] + 
 function drawStick(ctx, scene) {
   const st = scene.stick;
   if (!st || scene.overlay) return;
-  const s = scene.app.w / 375;
+  const s = playScale(scene.app);
   const R = SWING.stickRadius * s;
   const kx = st.x + st.dx, ky = st.y + st.dy;
   const appear = Math.min(1, num(st.t, 0) / STICK_LOOK.fade);     // 刚按下时淡入
@@ -6300,7 +7465,7 @@ function drawStick(ctx, scene) {
 function drawSwingGuide(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
-  const s = app.w / 375;
+  const s = playScale(app);
   const bw = app.w * 0.8, bh = 96 * s;
   // 放在场地上方：那里是空的，不会挡住链锤、链条和脑子
   const bx = (app.w - bw) / 2, by = screenRect(scene).top + 26 * s;
@@ -6319,15 +7484,14 @@ function drawSwingGuide(ctx, scene) {
   ctx.fillText(stick ? '甩得越快越痛，别让僵尸碰到脑子' : '一只被打爆会炸飞旁边的，连得越多金币越多', app.w / 2, by + 79 * s);
 }
 
-// 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出。
-// 摇杆操作时画在屏幕下方（拇指常放的位置），示意「按在这里转圈」；真的按下去之后摇杆自己出现，这个示意就不画了
+// 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出
 function drawFingerHint(ctx, scene) {
   const g = scene.game;
   if (!scene.finger || scene.overlay || g.state !== 'aim') return;
   const fade = Math.max(0, 1 - g.stats.kills / 3);
   if (fade <= 0) return;
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const stick = scene.control === 'stick';
   if (stick && scene.stick) return;
   const cx = stick ? app.w / 2 : g.pivot.x - (g.world ? g.view.left : 0);
@@ -6335,6 +7499,12 @@ function drawFingerHint(ctx, scene) {
   const r = (stick ? SWING.stickRadius : 54) * s;
   const a = num(scene.t, 0) * 3.4;
   ctx.save();
+  const hudTop = screenRect(scene).top;
+  if (hudTop > 0 && hudTop < scene.app.h) {
+    ctx.beginPath();
+    ctx.rect(0, hudTop, scene.app.w, scene.app.h - hudTop);
+    ctx.clip();
+  }
   ctx.globalAlpha = fade;
   // 要画的圆
   ctx.strokeStyle = 'rgba(255,243,214,0.22)';
@@ -6362,7 +7532,7 @@ function drawPlayToast(ctx, scene) {
   const app = scene.app;
   const t = scene.toast;
   if (!t) return;
-  const s = app.w / 375;
+  const s = playScale(app);
   const a = t.t < 0.2 ? t.t / 0.2 : t.t > 1.5 ? Math.max(0, (2 - t.t) / 0.5) : 1;
   const rise = Math.min(1, t.t / 0.3);
   ctx.save();
@@ -6426,6 +7596,13 @@ __modules[27] = function(exports) {
 // 单独放在一个文件里，是因为 swing.js、swingDraw.js、playOverlays.js 都要用到这些位置，
 // 而它们之间不应该互相引用。
 
+// 屏幕缩放系数：竖屏手机按屏宽比例，宽屏或矮屏同时受限于屏高，避免弹层和 HUD 溢出
+function playScale(app) {
+  const sw = app.w / 375;
+  const sh = app.h > 0 ? app.h / 660 : sw;
+  return Math.min(sw, sh, 1.35);
+}
+
 // 点是否落在矩形范围内
 function inside(r, x, y) {
   return !!r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
@@ -6434,7 +7611,7 @@ function inside(r, x, y) {
 // 暂停按钮的位置：避开右上角的胶囊按钮
 function pauseRect(scene) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const size = 40 * s;
   return { x: app.w - app.capsuleRight - size - 12 * s, y: app.safeTop + 10 * s, w: size, h: size };
 }
@@ -6447,7 +7624,7 @@ const ATTR_CARD_H = 190;
 
 function attrRects(scene, ids) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const top = app.safeTop + 58 * s;
   const bottom = app.h - app.safeBottom - 46 * s;
   const n = Math.max(1, ids.length);
@@ -6469,7 +7646,7 @@ function attrRects(scene, ids) {
 // 升级界面里卡片可以占用的区域：标题下方到底部提示上方
 function attrBand(scene) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   return { top: app.safeTop + 58 * s, bottom: app.h - app.safeBottom - 46 * s };
 }
 
@@ -6497,7 +7674,7 @@ function attrLayout(scene) {
 // 三选一与僵尸王二选一里，每个选项的位置
 function choiceRects(scene) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const b = scene.battle;
   if (b.state === 'bossChoice') {
     const gap = 12 * s;
@@ -6529,41 +7706,57 @@ function hitChoice(scene, x, y) {
 }
 
 // 结算面板上「分享战绩」按钮的位置：做成标题右侧的一枚圆形小按钮，不占内容区
-function shareRect(scene, panelTop) {
+function shareRect(scene, panelTop, sOpt) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = sOpt || playScale(app);
   const w = Math.min(app.w * 0.86, 340 * s);
   const size = 38 * s;
   return { x: (app.w - w) / 2 + w - 16 * s - size, y: panelTop + 21 * s, w: size, h: size };
 }
 
+// 升级界面底部「刷新强化」按钮的位置：坐在卡片区下沿与安全区之间，不压住任何卡片
+function rerollRect(scene) {
+  const app = scene.app;
+  const s = playScale(app);
+  const w = Math.min(app.w * 0.48, 168 * s);
+  const h = 34 * s;
+  const clipBottom = app.h - app.safeBottom - 46 * s;
+  return { x: (app.w - w) / 2, y: clipBottom + 7 * s, w, h };
+}
+
 // 弹层上的按钮位置
 function overlayRects(scene) {
   const app = scene.app;
-  const s = app.w / 375;
-  const w = Math.min(app.w * 0.86, 340 * s);
-  const bw = w - 48 * s, bh = 52 * s;
-  const bx = (app.w - bw) / 2;
   const canDouble = scene.overlay === 'result' && !scene.doubled && app.platform.hasRewardedAd();
   const rows = scene.overlay === 'result' ? 2 + (canDouble ? 1 : 0) : 2;
-  let ph;
+  let baseH;
   if (scene.overlay === 'result') {
     // 面板高度按内容撑开：金币行下面可能有成就、每日挑战、好友挑战几行，按钮数量也随广告入口变化。
     // 这样在没有广告入口的小屏手机上不会留下一大块空白，有广告入口时也不会把金币行压住。
     const res = scene.result;
     const nLines = res && res.lines ? res.lines.length : 0;
-    const contentEnd = (nLines ? 268 + nLines * 32 : 258) * s;
-    ph = contentEnd + 20 * s + rows * bh + (rows - 1) * 12 * s + 24 * s;
+    const baseEnd = nLines ? 268 + nLines * 32 : 258;
+    baseH = baseEnd + 20 + rows * 52 + (rows - 1) * 12 + 24;
+  } else if (scene.overlay === 'pause') {
+    baseH = scene.game && scene.game.stats ? 356 : 230;
   } else {
-    ph = (scene.overlay === 'revive' ? 360 : 230) * s;
+    baseH = scene.overlay === 'revive' ? 360 : 230;
   }
-  const py = (app.h - ph) / 2;
+  const availH = Math.max(180, app.h - app.safeTop - app.safeBottom - 16);
+  const s = Math.min(playScale(app), availH / baseH);
+  const w = Math.min(app.w * 0.86, 340 * s);
+  const bw = w - 48 * s, bh = 52 * s;
+  const bx = (app.w - bw) / 2;
+  const ph = baseH * s;
+  const minY = app.safeTop + 8;
+  const maxY = Math.max(minY, app.h - app.safeBottom - ph - 8);
+  const py = Math.max(minY, Math.min(maxY, (app.h - ph) / 2));
   // 按钮从面板底部往上排
   const y0 = py + ph - 24 * s - rows * bh - (rows - 1) * 12 * s;
   const row = i => ({ x: bx, y: y0 + i * (bh + 12 * s), w: bw, h: bh });
-  if (scene.overlay === 'pause') return { panel: { x: (app.w - w) / 2, y: py, w, h: ph }, resume: row(0), home: row(1) };
-  if (scene.overlay === 'revive') return { panel: { x: (app.w - w) / 2, y: py, w, h: ph }, revive: row(0), giveup: row(1) };
-  return { panel: { x: (app.w - w) / 2, y: py, w, h: ph }, again: row(0), double: canDouble ? row(1) : null, home: row(rows - 1), share: shareRect(scene, py) };
+  if (scene.overlay === 'pause') return { s, panel: { x: (app.w - w) / 2, y: py, w, h: ph }, resume: row(0), home: row(1) };
+  if (scene.overlay === 'revive') return { s, panel: { x: (app.w - w) / 2, y: py, w, h: ph }, revive: row(0), giveup: row(1) };
+  return { s, panel: { x: (app.w - w) / 2, y: py, w, h: ph }, again: row(0), double: canDouble ? row(1) : null, home: row(rows - 1), share: shareRect(scene, py, s) };
 }
 
 // 点中了弹层上的哪个按钮
@@ -6573,6 +7766,7 @@ function hitOverlay(scene, x, y) {
   return null;
 }
 
+exports.playScale = playScale;
 exports.inside = inside;
 exports.pauseRect = pauseRect;
 exports.attrRects = attrRects;
@@ -6582,6 +7776,7 @@ exports.attrLayout = attrLayout;
 exports.choiceRects = choiceRects;
 exports.hitChoice = hitChoice;
 exports.shareRect = shareRect;
+exports.rerollRect = rerollRect;
 exports.overlayRects = overlayRects;
 exports.hitOverlay = hitOverlay;
 exports.ATTR_CARD_H = ATTR_CARD_H;
@@ -6593,7 +7788,7 @@ __modules[28] = function(exports) {
 // 一次对局从 enter() 开始，到结算弹层里的「再来一局」或「回到主页」结束。
 
 const { Swing } = __require(23);
-const { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand } = __require(27);
+const { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand, playScale, rerollRect } = __require(27);
 const { Particles } = __require(22);
 const { Save } = __require(6);
 const { SWING } = __require(7);
@@ -6639,15 +7834,16 @@ class SwingScene {
     this.trail = [];         // 链锤最近十几帧的位置，用来画拖尾
     this.trail2 = [];        // 第二个锤头（双锤）的拖尾
     this.fx = [];            // 正在播放的特效贴图：撞击火花、爆炸、爪痕
+    this.boltsFx = [];       // 连锁闪电折线特效
     // 装备的链锤决定锤头用哪张皮肤；每日挑战和好友挑战不用链锤，一律用最初的那把
     this.ball = this.mode === 'normal' ? d.ball : 'amber';
     this.touch = null;       // 手指按住时的位置；没按住时为 null
-    // 操作方式：摇杆（按住处出现摇杆，手指不挡画面）或直接按住（手指在哪，脑子就在哪）
-    this.control = d.settings.control === 'direct' ? 'direct' : 'stick';
-    this.stick = null;       // 摇杆：底座中心（屏幕坐标）、推杆偏移（屏幕像素）、按住多久
+    this.control = d.settings && d.settings.control === 'direct' ? 'direct' : 'stick';
+    this.stick = null;
+    this.started = false;    // 玩家首次按下屏幕后再开始刷怪，避免看新手引导时被贴脸
     this.guide = d.tutorialDone ? 2 : 1;
     this.finger = !d.tutorialDone;   // 第一次玩：画一只手指示范「按住画圈」，打爆 3 颗后淡出
-    const s = app.w / 375;
+    const s = playScale(app);
     // 对局用世界场地：比屏幕大的不规则椭圆，镜头跟着脑子走。规则层只需要知道屏幕有多大
     this.game = new Swing({
       seed: this.seed,
@@ -6656,8 +7852,8 @@ class SwingScene {
       // 每日挑战和好友挑战不用天赋、不用链锤：所有人面对的是同一局僵尸
       talents: this.mode === 'normal' ? d.talents : {},
       mods: this.mode === 'normal' ? app.meta.ballMods() : (p.mods || {}),
+      effect: this.mode === 'normal' && app.meta.ballEffect ? app.meta.ballEffect() : 'none',
     });
-    // 摇杆的半径与行走速度按屏幕宽度换算（数值表里按 375 宽的手机给）
     this.game.walkScale = s;
     this.game.events.length = 0;
   }
@@ -6666,24 +7862,25 @@ class SwingScene {
 
   // 网页版里窗口大小会变（手机地址栏收起、浏览器窗口缩放）：告诉规则层屏幕现在多大
   onResize(w, h) {
-    if (this.game) { this.game.resize({ left: 0, right: w, top: 0, bottom: h }); this.game.walkScale = w / 375; }
+    if (this.game) { this.game.resize({ left: 0, right: w, top: 0, bottom: h }); this.game.walkScale = playScale(this.app); }
   }
 
-  // 摇杆推满的距离（屏幕像素）
-  stickRadius() { return SWING.stickRadius * this.app.w / 375; }
+  stickRadius() { return SWING.stickRadius * playScale(this.app); }
 
-  // 把摇杆的推杆偏移交给规则层：推多远，脑子就在握住时的位置上挪多远；一直朝一个方向推，脑子会沿着走
-  drive() {
-    this.game.setStick(this.stick.dx, this.stick.dy);
-  }
+  drive() { this.game.setStick(this.stick.dx, this.stick.dy); }
 
   // 状态栏、提示文字这些贴在屏幕上的东西，按这个矩形排：对局里场地是世界坐标，这一段仍然是屏幕坐标
   field() {
     const app = this.app;
     const w = app.w, h = app.h;
-    const s = w / 375;
+    const s = playScale(app);
     const side = Math.max(12, w * 0.04);
     return { left: side + 8, right: w - side - 8, top: app.safeTop + 84 * s, bottom: h - app.safeBottom - 36 * s };
+  }
+
+  // 限制手指支点不进入顶部状态栏，避免脑子走到 HUD 后方
+  clampTouchY(y) {
+    return Math.max(this.field().top + SWING.guardRadius + 6, y);
   }
 
   // 弹层与布局代码通过 scene.battle 读取对局状态；这里指向同一份规则实例
@@ -6705,10 +7902,23 @@ class SwingScene {
     // 升级界面打开时战场暂停，手指不再发力
     if (this.touch && g.state === 'aim') {
       if (this.stick) this.drive();
-      else g.setPointer(this.touch.x, this.touch.y);
+      else g.setPointer(this.touch.x, this.clampTouchY(this.touch.y));
     }
     if (this.stick) this.stick.t += dt;
+    // 玩家第一次触碰屏幕前暂缓刷怪并保持开局保护，避免还没看清引导就先掉血
+    if (!this.started && g.wave === 1 && g.shots.length === 0 && !(g.coreSpeed > 100)) {
+      g.spawnTimer = Math.max(g.spawnTimer, 0.35);
+      g.grace = SWING.openGrace;
+      if (app.save.data.tutorialDone) this.resumeHint = Math.max(this.resumeHint, 0.8);
+    }
     g.update(gdt);
+    // 动态配乐强度 & 高速破风声
+    if (app.music && app.music.setIntensity) {
+      app.music.setIntensity(g.overdrive > 0 ? 'overdrive' : g.shots.some(x => x.boss && !x.dead) ? 'boss' : 'normal');
+    }
+    if (g.state === 'aim' && g.holding && g.coreSpeed > 1800 && app.sound.whoosh) {
+      app.sound.whoosh(g.coreSpeed);
+    }
     // 击杀触发了升级：链锤松开手，等玩家选完再继续
     if (g.state === 'levelup' && this.touch) { this.touch = null; this.press = null; this.stick = null; g.release(); }
     // 从升级或僵尸王选择回到战斗、而手指没有按着：提醒玩家重新按住（最多提示 4 秒）
@@ -6745,12 +7955,12 @@ class SwingScene {
     for (const e of g.events) {
       switch (e.type) {
         case 'hit': {
-          const big = e.crit;
-          P.burst(e.x, e.y, { count: big ? 10 : 5, colors: big ? ['#ffd27a', '#ff5a4e', '#ffffff'] : ['#ffe9b0', '#ffffff'], speed: big ? 260 : 150, size: big ? 4 : 3, life: 0.3 });
-          P.text(e.x, e.y - 14, String(Math.round(e.dmg)), { size: big ? 24 : 15, color: big ? '#ff6b5e' : '#ffffff' });
-          this.addFx('fx_hit', e.x, e.y, (big ? 64 : 40) * (app.w / 375), big ? 0.22 : 0.16);
-          if (big) { app.sound.crit(); this.shake = Math.max(this.shake, 4); this.hitStop = 0.03; app.vibrate('light'); }
-          else app.sound.hit();
+          const big = e.crit || e.whip;
+          P.burst(e.x, e.y, { count: big ? 10 : 5, colors: e.whip ? ['#fff9d6', '#ffe27a', '#8fe3ff'] : big ? ['#ffd27a', '#ff5a4e', '#ffffff'] : ['#ffe9b0', '#ffffff'], speed: big ? 260 : 150, size: big ? 4 : 3, life: 0.3 });
+          P.text(e.x, e.y - 14, String(Math.round(e.dmg)), { size: big ? 24 : 15, color: e.whip ? '#ffe27a' : e.crit ? '#ff6b5e' : '#ffffff' });
+          this.addFx('fx_hit', e.x, e.y, (big ? 64 : 40) * playScale(app), big ? 0.22 : 0.16);
+          if (e.crit) { app.sound.crit(); this.shake = Math.max(this.shake, 4); this.hitStop = 0.03; app.vibrate('light'); }
+          else if (!e.whip) app.sound.hit();
           break;
         }
         case 'boom': {
@@ -6760,7 +7970,7 @@ class SwingScene {
           P.burst(e.x, e.y, { count: n, colors: [col, '#ffffff', '#ffd27a'], speed: e.boss ? 360 : 230, size: e.boss ? 6 : 5, life: e.boss ? 0.9 : 0.5, gravity: 160, shape: 3 });
           P.ring(e.x, e.y, col, e.boss ? 150 : 70, e.boss ? 0.5 : 0.3);
           P.ring(e.x, e.y, '#ffffff', e.boss ? 90 : 44, 0.22);
-          this.addFx('fx_boom', e.x, e.y, (e.boss ? 210 : 84) * (app.w / 375), e.boss ? 0.5 : 0.28);
+          this.addFx('fx_boom', e.x, e.y, (e.boss ? 210 : 84) * playScale(app), e.boss ? 0.5 : 0.28);
           if (e.boss) { this.shake = 12; this.slowmo = 0.6; app.sound.explode(); app.vibrate('heavy'); }
           else { this.shake = Math.max(this.shake, 3 + Math.min(6, e.combo * 0.5)); app.sound.boom(e.combo); }
           // 钱袋僵尸被打爆：一场更大的金币雨
@@ -6775,7 +7985,7 @@ class SwingScene {
         }
         case 'breach':
           P.burst(e.x, e.y, { count: 14, colors: ['#ff5a4e', '#ff9a8a'], speed: 220, size: 4, life: 0.5, gravity: 300 });
-          this.addFx('fx_bite', e.x, e.y, 72 * (app.w / 375), 0.4);
+          this.addFx('fx_bite', e.x, e.y, 72 * playScale(app), 0.4);
           this.shake = Math.max(this.shake, 8);
           app.sound.lose(); app.vibrate('heavy');
           break;
@@ -6802,8 +8012,10 @@ class SwingScene {
         case 'wave': {
           // 每 5 波换一关：关卡的第一波报一次关卡名，其余只报波次
           const st = stageOf(e.wave);
-          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name, '#f3cf6d', true);
-          else this.showToast('第 ' + e.wave + ' 波');
+          const evMap = { barrels: ' · 油桶补给', doubleGold: ' · 双倍钱袋', swarm: ' · 尸潮狂欢' };
+          const evTxt = evMap[e.waveEvent] || '';
+          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name + evTxt, '#f3cf6d', true);
+          else this.showToast('第 ' + e.wave + ' 波' + evTxt, e.waveEvent === 'doubleGold' ? '#ffe27a' : e.waveEvent === 'swarm' ? '#ff9a8a' : '#fff3d6');
           break;
         }
         case 'bossWave': this.showToast('僵尸王出现了', '#ff6b5e'); app.sound.bossWarn(); app.sound.groan(); this.shake = 6; break;
@@ -6859,6 +8071,110 @@ class SwingScene {
         case 'bossEscaped':
           this.showToast('僵尸王摸到了脑子，这一波没有强化', '#ff9a8a');
           break;
+        // ---- 新战斗反馈 ----
+        case 'whipPrime':
+          if (app.sound.whip) app.sound.whip(true);
+          break;
+        case 'whip':
+          P.text(e.x, e.y - 34, '甩鞭!', { size: 19, color: '#fff2a6', life: 0.7 });
+          P.ring(e.x, e.y, '#fff2a6', 54, 0.22);
+          this.hitStop = Math.max(this.hitStop, 0.032);
+          this.shake = Math.max(this.shake, 5.5);
+          if (app.sound.whip) app.sound.whip(false);
+          app.vibrate('light');
+          break;
+        case 'knock':
+          P.text(e.x, e.y - 18, '保龄撞!', { size: 14, color: '#ffd996', life: 0.55 });
+          P.burst(e.x, e.y, { count: 5, colors: ['#ffe2a8', '#ffffff'], speed: 150, size: 3, life: 0.25 });
+          if (app.sound.knock) app.sound.knock();
+          break;
+        case 'wallSlam':
+          P.text(e.x, e.y - 20, '撞墙!', { size: 17, color: '#ffae70', life: 0.65 });
+          P.ring(e.x, e.y, '#ffae70', 60, 0.26);
+          P.burst(e.x, e.y, { count: 10, colors: ['#ffae70', '#ffffff', '#dcd3c0'], speed: 240, size: 4, life: 0.35 });
+          this.shake = Math.max(this.shake, 6);
+          if (app.sound.wallSlam) app.sound.wallSlam();
+          app.vibrate('light');
+          break;
+        case 'bomberArm':
+          P.text(e.x, e.y - 22, '点燃!', { size: 14, color: '#ffb03a', life: 0.55 });
+          if (app.sound.burn) app.sound.burn();
+          break;
+        case 'bomberBoom':
+        case 'barrelBoom':
+          P.ring(e.x, e.y, e.type === 'barrelBoom' ? '#ff6e3a' : '#ffb03a', e.radius || 175, 0.42);
+          P.ring(e.x, e.y, '#fff2b0', (e.radius || 175) * 0.65, 0.28);
+          P.burst(e.x, e.y, { count: 32, colors: ['#ff5a36', '#ffb03a', '#fff2b0', '#555555'], speed: 340, size: 5.5, life: 0.65, gravity: 180, shape: 3 });
+          P.text(e.x, e.y - 28, e.type === 'barrelBoom' ? '爆桶!' : '连环爆!', { size: 22, color: '#ffe27a', life: 0.85 });
+          this.addFx('fx_boom', e.x, e.y, (e.radius || 175) * 1.4, 0.42);
+          this.shake = Math.max(this.shake, 11);
+          this.hitStop = Math.max(this.hitStop, 0.038);
+          if (app.sound.barrelBoom) app.sound.barrelBoom();
+          app.vibrate('medium');
+          break;
+        case 'spitWarn':
+          P.ring(e.x, e.y, '#8dff5e', 30, 0.35);
+          break;
+        case 'deflectAcid':
+          P.text(e.x, e.y - 22, '反杀!', { size: 20, color: '#8dff5e', life: 0.75 });
+          P.ring(e.x, e.y, '#8dff5e', 56, 0.28);
+          P.burst(e.x, e.y, { count: 12, colors: ['#8dff5e', '#ffe27a', '#ffffff'], speed: 240, size: 3.5, life: 0.35 });
+          this.shake = Math.max(this.shake, 5);
+          this.hitStop = Math.max(this.hitStop, 0.03);
+          if (app.sound.deflectShot) app.sound.deflectShot();
+          app.vibrate('light');
+          break;
+        case 'deflectHit':
+          P.burst(e.x, e.y, { count: 14, colors: ['#8dff5e', '#fff2a6'], speed: 260, size: 4, life: 0.4 });
+          P.text(e.x, e.y - 16, '-' + Math.round(e.dmg), { size: 19, color: '#8dff5e', life: 0.65 });
+          break;
+        case 'pickup': {
+          const map = { heal: ['+1 生命', '#ff7c8a'], charge: ['暴走 +28', '#8fe3ff'], magnet: ['全图磁铁!', '#ffe27a'], shield: ['护盾已就绪', '#68d4ff'] };
+          const info = map[e.kind] || ['补给!', '#ffe27a'];
+          P.text(e.x, e.y - 20, info[0], { size: 18, color: info[1], life: 0.9 });
+          P.ring(e.x, e.y, info[1], 56, 0.35);
+          if (e.kind === 'heal' && app.sound.heal) app.sound.heal();
+          else if (app.sound.pickup) app.sound.pickup();
+          app.vibrate('light');
+          break;
+        }
+        case 'shieldBreak':
+          P.text(e.x, e.y - 26, '护盾挡伤!', { size: 20, color: '#68d4ff', life: 0.9 });
+          P.ring(e.x, e.y, '#68d4ff', 100, 0.4);
+          P.burst(e.x, e.y, { count: 20, colors: ['#68d4ff', '#ffffff', '#bceeff'], speed: 260, size: 4, life: 0.45 });
+          this.shake = Math.max(this.shake, 7);
+          if (app.sound.shieldBreak) app.sound.shieldBreak();
+          app.vibrate('medium');
+          break;
+        case 'arc':
+          if (e.points && e.points.length > 1) {
+            this.boltsFx.push({ points: e.points, life: 0.22, maxLife: 0.22 });
+            if (app.sound.zap) app.sound.zap();
+          }
+          break;
+        case 'melt':
+          P.text(e.x, e.y - 28, '融化!', { size: 18, color: '#ff8a5a', life: 0.7 });
+          P.burst(e.x, e.y, { count: 10, colors: ['#68d4ff', '#ff6e42', '#ffffff'], speed: 220, size: 3.5, life: 0.35 });
+          if (app.sound.burn) app.sound.burn();
+          break;
+        case 'goldWave':
+          P.ring(e.x, e.y, '#ffe27a', 320, 0.55);
+          P.text(e.x, e.y - 28, '点金震荡!', { size: 22, color: '#ffe27a', life: 0.95 });
+          if (app.sound.goldWave) app.sound.goldWave();
+          break;
+        case 'synergy':
+          this.showToast('共鸣觉醒 · ' + e.name, e.color || '#ffe27a', true);
+          P.ring(g.pivot.x, g.pivot.y, e.color || '#ffe27a', 260, 0.55);
+          if (app.sound.synergy) app.sound.synergy();
+          app.vibrate('medium');
+          break;
+        case 'perfectWave':
+          this.showToast('无伤通关！+' + e.bonus + ' 金币', '#6fd66b');
+          if (app.sound.perfectWave) app.sound.perfectWave();
+          break;
+        case 'reroll':
+          if (app.sound.reroll) app.sound.reroll();
+          break;
       }
     }
     g.events.length = 0;
@@ -6878,6 +8194,12 @@ class SwingScene {
     for (let i = list.length - 1; i >= 0; i--) {
       list[i].t += dt;
       if (list[i].t >= list[i].life) list.splice(i, 1);
+    }
+    if (this.boltsFx) {
+      for (let i = this.boltsFx.length - 1; i >= 0; i--) {
+        this.boltsFx[i].life -= dt;
+        if (this.boltsFx[i].life <= 0) this.boltsFx.splice(i, 1);
+      }
     }
   }
 
@@ -6900,6 +8222,7 @@ class SwingScene {
   settle() {
     const app = this.app;
     const g = this.game;
+    const prevBest = app.save.data.bestWave || 0;
     const res = app.meta.finishRun({
       wave: g.wave, kills: g.stats.kills, crits: g.stats.crits, bounces: g.stats.bounces,
       bosses: g.stats.bosses, maxCombo: g.maxCombo, coins: g.coinCount, won: g.cleared,
@@ -6907,9 +8230,21 @@ class SwingScene {
       seed: this.seed, fair: this.mode !== 'normal',
     });
     this.particles.clear();
-    this.result = { won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level, coins: res.coins, maxCombo: g.maxCombo, achievements: res.achievements, mode: this.mode, seed: this.seed };
-    // 结算面板上、 金币下面要显示的几行：成就、每日挑战成绩、好友挑战结果
+    const isNewBest = this.mode === 'normal' && g.wave > prevBest && g.wave >= 2;
+    this.result = { won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level, coins: res.coins, maxCombo: g.maxCombo, achievements: res.achievements, mode: this.mode, seed: this.seed, isNewBest };
+    // 结算面板上、 金币下面要显示的几行：新纪录、本局高光、成就、每日挑战成绩、好友挑战结果
     const lines = [];
+    if (isNewBest) {
+      lines.push({ icon: 'star', color: '#ffe27a', text: '历史新纪录！第 ' + g.wave + ' 波' });
+    }
+    const hl = [];
+    if (g.stats.whips > 0) hl.push('甩鞭' + g.stats.whips);
+    if (g.stats.deflects > 0) hl.push('反杀' + g.stats.deflects);
+    if (g.stats.barrels > 0) hl.push('爆桶' + g.stats.barrels);
+    if (g.stats.perfectWaves > 0) hl.push('无伤' + g.stats.perfectWaves + '波');
+    if (hl.length) {
+      lines.push({ icon: 'bolt', color: '#ffe27a', text: hl.join(' · ') });
+    }
     if (res.achievements && res.achievements.length) {
       const a = res.achievements[0];
       lines.push({ icon: 'trophy', color: '#6fd66b', text: '新成就：' + a.name + (res.achievements.length > 1 ? ' 等 ' + res.achievements.length + ' 项' : '') });
@@ -7007,6 +8342,10 @@ class SwingScene {
     this.drag = null;
     if (this.overlay) { this.press = hitOverlay(this, x, y); return; }
     if (g.state === 'levelup' || g.state === 'bossChoice') {
+      if (g.state === 'levelup' && g.rerolls > 0 && inside(rerollRect(this), x, y)) {
+        this.press = 'reroll';
+        return;
+      }
       this.press = hitChoice(this, x, y);
       // 只有没点在卡片上时才可能是滑动列表；点在卡片上时按下即选中项，小幅抖动不算滑动
       this.drag = { x, y, scroll: this.attrScroll || 0, moved: false };
@@ -7015,14 +8354,14 @@ class SwingScene {
     const pause = pauseRect(this);
     if (inside(pause, x, y)) { this.press = 'pause'; return; }
     // 其余任何位置：按住就是握住支点
+    this.started = true;
     this.touch = { x, y };
     if (this.control === 'stick') {
-      // 摇杆的底座出现在手指按下的位置；按下的瞬间先记下位置，update 里再把偏移交给规则层
       this.stick = { x, y, dx: 0, dy: 0, t: 0 };
       g.setStick(0, 0);
     } else {
       this.stick = null;
-      g.setPointer(x, y);
+      g.setPointer(x, this.clampTouchY(y));
     }
     if (this.guide === 1) this.guide = 2;
   }
@@ -7044,7 +8383,6 @@ class SwingScene {
     this.touch.x = x; this.touch.y = y;
     if (this.stick) {
       const st = this.stick;
-      // 推杆夹在底座的圆里
       const R = this.stickRadius();
       let dx = x - st.x, dy = y - st.y;
       const len = Math.hypot(dx, dy);
@@ -7087,6 +8425,13 @@ class SwingScene {
     if (p === 'pause') { if (inside(pauseRect(this), x, y)) { app.sound.uiTap(); this.overlay = 'pause'; } return; }
     // 升级界面是在击杀时突然弹出的，这时手指往往还按在屏幕上。
     // 这一下松手只是因为弹出了界面，不算点击，更不能当成选中了手指底下那张卡片
+    if (p === 'reroll' && g.state === 'levelup') {
+      if (inside(rerollRect(this), x, y) && g.rerollChoices()) {
+        app.vibrate('light');
+        this.handleEvents();
+      }
+      return;
+    }
     if (p && (g.state === 'levelup' || g.state === 'bossChoice')) {
       if (hitChoice(this, x, y) === p) {
         app.sound.uiTap();
@@ -7111,7 +8456,6 @@ SwingScene.prototype.draw = function (ctx) {
     drawFingerHint(ctx, this);
     drawClearBanner(ctx, this);
     drawResumeHint(ctx, this);
-    // 摇杆画在最上面一层：它在手指底下，但不该被提示文字盖住
     drawStick(ctx, this);
   }
   if (g.state === 'levelup') drawChoices(ctx, this);
@@ -7135,8 +8479,8 @@ const { TAU } = __require(3);
 const { C, font } = __require(16);
 const { woodPanel, brassButton, woodButton, roundRect, clipRound, outlinedText, fitText, wrapText, drawLines, medallion, titleText, shade } = __require(19);
 const { drawIcon, drawRelicIcon } = __require(20);
-const { SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY } = __require(7);
-const { choiceRects, overlayRects, attrMaxScroll } = __require(27);
+const { SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, SYNERGIES, BALL_EFFECT_INFO } = __require(7);
+const { choiceRects, overlayRects, attrMaxScroll, playScale, rerollRect } = __require(27);
 // 把面板后面的对局压暗
 function dim(ctx, scene, alpha) {
   const app = scene.app;
@@ -7194,7 +8538,7 @@ const CARD_LOOK = {
 // 链锤对局的升级界面：每次最多四项强化，排成两列两行，每项带一个稀有度，由玩家自己挑
 function drawAttrs(ctx, scene) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const b = scene.battle;
   // 压暗得比别的弹层更狠一些，让底下的对局状态栏（波次、生命）不再和标题抢注意力
   dim(ctx, scene, 0.9);
@@ -7214,13 +8558,16 @@ function drawAttrs(ctx, scene) {
   b.choices.forEach((c, i) => { if (rects[i]) drawChoiceHalo(ctx, scene, rects[i], c, s); });
   b.choices.forEach((c, i) => { if (rects[i]) drawChoiceCard(ctx, scene, rects[i], c, s, i); });
   ctx.restore();
-  // 内容比一屏长时，在底部提示可以滑动
+  // 内容比一屏长时，在底部提示可以滑动；否则若还有刷新次数，显示刷新强化按钮
   if (attrMaxScroll(scene) > 0) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = C.creamDim;
     ctx.font = font(12 * s, 400);
     ctx.fillText('上下滑动查看更多', app.w / 2, clipBottom + 24 * s);
+  } else if (b.rerolls > 0) {
+    const rr = rerollRect(scene);
+    woodButton(ctx, rr.x, rr.y, rr.w, rr.h, '刷新强化 (' + b.rerolls + ')', scene.press === 'reroll' ? 1 : 0, { size: 13 * s });
   }
 }
 
@@ -7405,6 +8752,22 @@ function drawChoiceCard(ctx, scene, r, c, s, i) {
   else if (c.rarity === 'epic') drawStars(ctx, cx, iconY, discR, s, t);
   medallion(ctx, cx, iconY, discR, shade(col, -0.2), c.rarity === 'rare' ? 'rgba(88,183,255,0.32)' : c.rarity === 'epic' ? 'rgba(196,123,255,0.36)' : null);
   drawRelicIcon(ctx, c.id, cx, iconY, 19 * s, col);
+  // 流派标签（左上角一枚小圆标：臂 / 锤 / 力 / 尸 / 元 / 双）
+  const lineTag = twin ? '双' : (def.line || '');
+  if (lineTag) {
+    const tagCol = { 臂: '#8fe3ff', 锤: '#ffd27a', 力: '#ff8a6b', 尸: '#b4ff6e', 元: '#c49bff', 双: '#ffe27a' }[lineTag] || C.creamDim;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = shade(tagCol, -0.62);
+    roundRect(ctx, r.x + 10 * s, r.y + 14 * s, 20 * s, 16 * s, 8 * s);
+    ctx.fill();
+    ctx.strokeStyle = tagCol;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = tagCol;
+    ctx.font = font(10 * s, 800);
+    ctx.fillText(lineTag, r.x + 20 * s, r.y + 22.5 * s);
+  }
   // 等级：这次选择会到达的等级。高稀有度可能一次就把它点满，这时明确写出「已满级」；双锤没有等级
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
@@ -7431,7 +8794,7 @@ function drawChoiceCard(ctx, scene, r, c, s, i) {
 // ---- 僵尸王被打倒后的二选一 ----
 function drawBossChoice(ctx, scene) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   dim(ctx, scene, 0.8);
   const rects = choiceRects(scene);
   titleText(ctx, '僵尸王被打倒了', app.w / 2, rects[0].y - 46 * s, 26 * s);
@@ -7466,11 +8829,66 @@ function drawBossChoice(ctx, scene) {
 
 // ---- 暂停 ----
 function drawPause(ctx, scene) {
-  const app = scene.app;
-  const s = app.w / 375;
   dim(ctx, scene, 0.62);
   const R = overlayRects(scene);
+  const s = R.s;
   panel(ctx, scene, '暂停', R.panel, s);
+  const g = scene.game;
+  if (g && g.stats) {
+    const cx = scene.app.w / 2;
+    const x0 = R.panel.x + 20 * s;
+    const boxW = R.panel.w - 40 * s;
+    const y0 = R.panel.y + 62 * s;
+    const eff = BALL_EFFECT_INFO[g.effect || 'none'] || BALL_EFFECT_INFO.none;
+    ctx.fillStyle = 'rgba(8,10,32,0.55)';
+    roundRect(ctx, x0, y0, boxW, 130 * s, 12 * s);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(201,150,46,0.3)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = C.brassLight;
+    ctx.font = font(12 * s, 800);
+    ctx.fillText('本局构筑', x0 + 10 * s, y0 + 17 * s);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = eff.color;
+    ctx.font = font(11 * s, 800);
+    ctx.fillText('链锤：' + eff.tag + (g.twin ? ' · 双锤' : ''), x0 + boxW - 10 * s, y0 + 17 * s);
+
+    // 已激活共鸣 & 强化清单
+    const synNames = SYNERGIES.filter(sy => g.synergies && g.synergies[sy.id]).map(sy => sy.name);
+    const relics = [];
+    for (const id of Object.keys(g.relics || {})) {
+      const def = SWING_RELIC_BY_ID[id];
+      if (def && g.relics[id] > 0) relics.push(def.name + 'Lv.' + g.relics[id]);
+    }
+    for (const b of SWING_BOSS_RELICS) {
+      const cnt = g.bossCount ? g.bossCount(b.id) : 0;
+      if (cnt > 0) relics.push('★' + b.name + (cnt > 1 ? '×' + cnt : ''));
+    }
+    ctx.textAlign = 'left';
+    ctx.font = font(11 * s, 400);
+    ctx.fillStyle = synNames.length ? '#ffe27a' : C.creamDim;
+    const synTxt = synNames.length ? '共鸣：' + synNames.join(' · ') : '共鸣：双锤+雷弧 / 冰环+爆燃 / 炸飞+砸锅';
+    ctx.font = font(fitText(ctx, synTxt, boxW - 20 * s, 11, 600, s), 600, s);
+    ctx.fillText(synTxt, x0 + 10 * s, y0 + 40 * s);
+
+    ctx.fillStyle = C.cream;
+    ctx.font = font(11 * s, 400);
+    const rTxt = relics.length ? relics.join('  ') : '暂未获得强化';
+    const rLines = wrapText(ctx, rTxt, boxW - 20 * s, 2);
+    drawLines(ctx, rLines, x0 + 10 * s, y0 + 62 * s, 16 * s, 'left');
+
+    // 实战统计
+    const st = g.stats;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = C.creamDim;
+    const statTxt = '击杀 ' + (st.kills || 0) + ' · 甩鞭 ' + (st.whips || 0) + ' · 反杀 ' + (st.deflects || 0) + ' · 爆桶 ' + (st.barrels || 0);
+    ctx.font = font(fitText(ctx, statTxt, boxW - 16 * s, 11, 700, s), 700, s);
+    ctx.fillText(statTxt, cx, y0 + 112 * s);
+  }
   button(ctx, scene, R.resume, '继续游戏', 'brass', scene.press === 'resume', s);
   button(ctx, scene, R.home, '回到主页', 'wood', scene.press === 'home', s);
 }
@@ -7478,10 +8896,10 @@ function drawPause(ctx, scene) {
 // ---- 结算 ----
 function drawResult(ctx, scene) {
   const app = scene.app;
-  const s = app.w / 375;
   const res = scene.result;
   dim(ctx, scene, 0.74);
   const R = overlayRects(scene);
+  const s = R.s;
   woodPanel(ctx, R.panel.x, R.panel.y, R.panel.w, R.panel.h, { radius: 20, rivets: true });
   const cx = app.w / 2;
   const top = R.panel.y;
@@ -7545,9 +8963,9 @@ function drawResult(ctx, scene) {
 // ---- 复活 ----
 function drawRevive(ctx, scene) {
   const app = scene.app;
-  const s = app.w / 375;
   dim(ctx, scene, 0.74);
   const R = overlayRects(scene);
+  const s = R.s;
   woodPanel(ctx, R.panel.x, R.panel.y, R.panel.w, R.panel.h, { radius: 20, rivets: true });
   const cx = app.w / 2;
   const top = R.panel.y;
@@ -7590,9 +9008,9 @@ const SKILL_ICONS = { sharp: 'sharp', balls: 'giant', life: 'boss_vital', gold: 
 const SLOT = 'rgba(6,8,26,0.6)';           // 深色底槽
 const DISABLED = 'rgba(6,8,26,0.55)';      // 不可点的小按钮底色
 
-// 黄铜按钮上的价格：深色圆底 + 金币，避免铜色金币和黄铜按钮混在一起
-function coinOnBrass(ctx, cx, cy, r) {
-  medallion(ctx, cx, cy, r, 'rgba(201,150,46,0.85)');
+// 黄铜按钮上的价格：深色圆底 + 金币，避免铜色金币和黄铜按钮混在一起；金币不够时压暗描边
+function coinOnBrass(ctx, cx, cy, r, dim) {
+  medallion(ctx, cx, cy, r, dim ? 'rgba(150,158,205,0.45)' : 'rgba(201,150,46,0.85)');
   drawIcon(ctx, 'coin', cx, cy, r * 0.62);
 }
 
@@ -7610,7 +9028,7 @@ class Talents {
   // 每一项天赋的位置
   rows(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const h = 118 * s, gap = 12 * s;
     return TALENTS.map((t, i) => ({ t, x: b.x, y: b.y + i * (h + gap) - this.frame.scroll, w: b.w, h }));
   }
@@ -7627,7 +9045,7 @@ class Talents {
     this.press = null;
     for (const r of this.rows(app)) {
       // 升级按钮在每一行的最右侧
-      const s = scaleOf(app.w);
+      const s = scaleOf(app.w, app.h);
       const btn = { x: r.x + r.w - 108 * s, y: r.y + r.h - 54 * s, w: 96 * s, h: 42 * s };
       if (x >= btn.x && x <= btn.x + btn.w && y >= btn.y && y <= btn.y + btn.h) { this.press = r.t.id; return; }
     }
@@ -7643,7 +9061,7 @@ class Talents {
     if (!p || this.frame.moved) return;
     const r = this.rows(app).find(row => row.t.id === p);
     if (!r) return;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const btn = { x: r.x + r.w - 108 * s, y: r.y + r.h - 54 * s, w: 96 * s, h: 42 * s };
     if (x < btn.x || x > btn.x + btn.w || y < btn.y || y > btn.y + btn.h) return;
     const res = app.meta.buyTalent(p);
@@ -7654,7 +9072,7 @@ class Talents {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const rows = this.rows(app);
     const total = rows.length * (118 * s + 12 * s);
@@ -7699,17 +9117,18 @@ class Talents {
     ctx.font = font(13 * s, 700);
     ctx.textAlign = 'right';
     ctx.fillText(maxed ? '已满级' : '等级 ' + lv + ' / ' + t.max, x + w - 16 * s, y + 22 * s);
-    // 效果说明：占满图标右侧到按钮左侧的宽度，最多一行
+    // 效果说明：占满图标右侧到按钮左侧的宽度，避免贴到按钮
     const text = this.describe(t, lv, s);
     ctx.fillStyle = C.creamDim;
     ctx.font = font(13 * s, 400);
-    const lines = wrapText(ctx, text, w - 82 * s - 24 * s, 2);
+    const lines = wrapText(ctx, text, w - 82 * s - 116 * s, 2);
     drawLines(ctx, lines, x + 82 * s, y + 36 * s, 17 * s);
     // 等级条：在说明文字下方，宽度到按钮左侧为止
     progressBar(ctx, x + 20 * s, y + h - 30 * s, w - 150 * s, 8 * s, lv / t.max, C.xpTeal, { frame: true });
     // 升级按钮
     const bx = x + w - 108 * s, by = y + h - 54 * s, bw = 96 * s, bh = 42 * s;
     const pressed = this.press === t.id;
+    const afford = app.save.data.coins >= cost;
     if (maxed) {
       ctx.fillStyle = DISABLED;
       roundRect(ctx, bx, by, bw, bh, 10 * s); ctx.fill();
@@ -7719,9 +9138,11 @@ class Talents {
       ctx.fillText('已满', bx + bw / 2, by + bh / 2 + 1);
     } else {
       const oy = pressed ? 3 : 0;
-      brassButton(ctx, bx, by, bw, bh, null, pressed ? 1 : 0, { textColor: C.ink });
-      coinOnBrass(ctx, bx + 21 * s, by + bh / 2 - oy, 9 * s);
-      ctx.fillStyle = C.ink; ctx.font = font(13 * s, 900); ctx.textAlign = 'left';
+      const btnOpts = afford ? { textColor: C.ink } : { top: '#3c4370', bottom: '#222748', side: '#13162e' };
+      brassButton(ctx, bx, by, bw, bh, null, pressed ? 1 : 0, btnOpts);
+      coinOnBrass(ctx, bx + 21 * s, by + bh / 2 - oy, 9 * s, !afford);
+      ctx.fillStyle = afford ? C.ink : 'rgba(217,195,155,0.62)';
+      ctx.font = font(13 * s, 900); ctx.textAlign = 'left';
       ctx.fillText(String(cost), bx + 33 * s, by + bh / 2 + 1 - oy);
     }
   }
@@ -7739,18 +9160,19 @@ class Talents {
     const need = every - lv % every;
     const curText = label + ' +' + cur + unit;
     if (lv >= max) return curText + '，已满级';
-    if (cur === 0) return '再升 ' + need + ' 级：' + label + ' +' + gain + unit;
-    return curText + '，再升 ' + need + ' 级 +' + gain + unit;
+    const prog = lv % every > 0 ? '（进度 ' + (lv % every) + '/' + every + '）' : '';
+    if (cur === 0) return '再升 ' + need + ' 级：' + label + ' +' + gain + unit + prog;
+    return curText + '，再升 ' + need + ' 级 +' + gain + unit + prog;
   }
 
   // 数值与 game/swing.js 里的实际规则一致；上限从 TALENTS 取
   describe(t, lv) {
     switch (t.id) {
       case 'sharp': return Talents.lineText('链锤伤害', 8, lv, t.max);
-      case 'balls': return Talents.tierText('锤头变大', 3, 6, '%', lv, t.max);
-      case 'life': return Talents.tierText('起始生命', 4, 1, ' 点', lv, t.max);
+      case 'balls': return Talents.lineText('锤头变大', 2, lv, t.max);
+      case 'life': return Talents.tierText('起始生命', 5, 1, ' 点', lv, t.max);
       case 'gold': return Talents.lineText('金币获取', 10, lv, t.max);
-      case 'bounce': return Talents.tierText('手臂发力', 3, 12, '%', lv, t.max);
+      case 'bounce': return Talents.lineText('手臂发力', 4, lv, t.max);
       case 'luck': return Talents.lineText('高稀有度概率', 2, lv, t.max);
       default: return t.desc;
     }
@@ -7763,7 +9185,7 @@ class Talents {
     ctx.globalAlpha = a;
     ctx.font = font(14 * s, 700);
     const tw = ctx.measureText(this.toast.text).width + 32 * s;
-    const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 90 * s;
+    const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 54 * s;
     ctx.fillStyle = 'rgba(8,10,32,0.92)';
     roundRect(ctx, x, y, tw, 36 * s, 18 * s); ctx.fill();
     ctx.fillStyle = C.cream; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -7780,7 +9202,7 @@ __modules[31] = function(exports) {
 // 列表页的公共框架：背景、顶栏（返回按钮、标题、货币）、可滚动的内容区。
 // 天赋、链锤、任务、成就、签到这些页面都用它，避免每个页面各写一遍。
 
-const { C, font, scaleOf } = __require(16);
+const { C, font, scaleOf, contentBox } = __require(16);
 const { chip, titleText, glassButton, roundRect } = __require(19);
 const { nightSky } = __require(17);
 const { drawIcon } = __require(20);
@@ -7796,17 +9218,19 @@ class PageFrame {
   }
 
   // 顶栏高度
-  topH(app) { return app.safeTop + 96 * scaleOf(app.w); }
+  topH(app) { return app.safeTop + 96 * scaleOf(app.w, app.h); }
 
   backRect(app) {
-    const s = scaleOf(app.w);
-    return { x: Math.max(12, app.w * 0.04), y: app.safeTop + 52 * s, w: 40 * s, h: 40 * s };
+    const s = scaleOf(app.w, app.h);
+    const { side } = contentBox(app.w, s);
+    return { x: side, y: app.safeTop + 52 * s, w: 40 * s, h: 40 * s };
   }
 
   // 内容区的范围
   body(app) {
-    const side = Math.max(12, app.w * 0.04);
-    return { x: side, y: this.topH(app) + 8 * scaleOf(app.w), w: app.w - side * 2, h: app.h - app.safeBottom - this.topH(app) - 16 * scaleOf(app.w) };
+    const s = scaleOf(app.w, app.h);
+    const { side, cw } = contentBox(app.w, s);
+    return { x: side, y: this.topH(app) + 8 * s, w: cw, h: app.h - app.safeBottom - this.topH(app) - 16 * s };
   }
 
   // 由页面设置内容总高度，用来限制滚动范围
@@ -7859,13 +9283,13 @@ class PageFrame {
 
   drawTop(ctx, app) {
     const w = app.w;
-    const s = scaleOf(w);
+    const s = scaleOf(w, app.h);
     const top = app.safeTop;
     // 背景：主页背景图（压暗一层，界面才看得清）；没有图时和对局是同一片夜空
     if (!drawBackdrop(ctx, app.assets, 'bg_menu', w, app.h, 'rgba(8,10,30,0.55)')) nightSky(ctx, w, app.h, app.time);
     // 货币
     const d = app.save.data;
-    const side = Math.max(12, w * 0.04);
+    const { side } = contentBox(w, s);
     this.chip(ctx, side, top + 10 * s, 34 * s, 'coin', d.coins, s);
     this.chip(ctx, side + 118 * s, top + 10 * s, 34 * s, 'gem', d.gems, s);
     // 返回按钮：深蓝玻璃的圆角方块，按住时下压并变亮
@@ -7898,14 +9322,14 @@ function updateToast(scene, dt) {
 
 function drawToast(ctx, app, scene) {
   if (!scene.toast) return;
-  const s = scaleOf(app.w);
+  const s = scaleOf(app.w, app.h);
   const t = scene.toast.t;
   const a = t < 0.15 ? t / 0.15 : t > 1.2 ? Math.max(0, (1.6 - t) / 0.4) : 1;
   ctx.save();
   ctx.globalAlpha = a;
   ctx.font = font(14 * s, 700);
   const tw = ctx.measureText(scene.toast.text).width + 32 * s;
-  const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 90 * s;
+  const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 54 * s;
   const bg = ctx.createLinearGradient(0, y, 0, y + 36 * s);
   bg.addColorStop(0, '#36408c');
   bg.addColorStop(1, '#161c4c');
@@ -7933,20 +9357,20 @@ __modules[32] = function(exports) {
 // 链锤页：解锁并装备链锤。每种链锤有一个被动效果。
 
 const { C, font, scaleOf } = __require(16);
-const { woodPanel, brassButton, woodButton, roundRect, shade, wrapText, drawLines, medallion } = __require(19);
+const { woodPanel, brassButton, woodButton, roundRect, shade, fitText, medallion } = __require(19);
 const { drawIcon } = __require(20);
 const { drawSprite } = __require(21);
 const { PageFrame } = __require(31);
-const { BALLS } = __require(7);
+const { BALLS, BALL_EFFECT_INFO } = __require(7);
 
 const ROW_H = 124;
 const GAP = 12;
 const SLOT = 'rgba(6,8,26,0.6)';           // 深色底槽
 const DISABLED = 'rgba(6,8,26,0.55)';      // 不可点的小按钮底色
 
-// 黄铜按钮上的价格：深色圆底 + 金币，避免铜色金币和黄铜按钮混在一起
-function coinOnBrass(ctx, cx, cy, r) {
-  medallion(ctx, cx, cy, r, 'rgba(201,150,46,0.85)');
+// 黄铜按钮上的价格：深色圆底 + 金币，避免铜色金币和黄铜按钮混在一起；金币不够时压暗描边
+function coinOnBrass(ctx, cx, cy, r, dim) {
+  medallion(ctx, cx, cy, r, dim ? 'rgba(150,158,205,0.45)' : 'rgba(201,150,46,0.85)');
   drawIcon(ctx, 'coin', cx, cy, r * 0.62);
 }
 
@@ -7963,7 +9387,7 @@ class Balls {
   // 每种链锤的行与按钮位置（未滚动的坐标）
   rows(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const h = ROW_H * s;
     return BALLS.map((ball, i) => {
       const y = b.y + i * (h + GAP * s);
@@ -8012,7 +9436,7 @@ class Balls {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const rows = this.rows(app);
     this.frame.setContentHeight(rows.length * (ROW_H * s + GAP * s), app);
@@ -8054,10 +9478,25 @@ class Balls {
     ctx.fillStyle = owned ? C.cream : C.creamDim;
     ctx.font = font(20 * s, 900);
     ctx.fillText(ball.name, x + 92 * s, y + 34 * s);
-    // 被动：只在按钮上方的宽度内显示
+    // 元素特性标签
+    const eff = BALL_EFFECT_INFO[ball.effect || 'none'];
+    if (eff) {
+      const tx = x + 92 * s + ctx.measureText(ball.name).width + 8 * s;
+      ctx.font = font(10 * s, 800);
+      const tw = ctx.measureText(eff.tag).width + 12 * s;
+      if (tx + tw < x + w - 10 * s) {
+        ctx.fillStyle = 'rgba(8,10,32,0.75)';
+        roundRect(ctx, tx, y + 25 * s, tw, 18 * s, 9 * s); ctx.fill();
+        ctx.strokeStyle = eff.color; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = eff.color; ctx.textAlign = 'center';
+        ctx.fillText(eff.tag, tx + tw / 2, y + 34.5 * s);
+        ctx.textAlign = 'left';
+      }
+    }
+    // 被动：单行自适应字号，保持在右下角按钮上方
     ctx.fillStyle = owned ? C.creamDim : '#8f8ab0';
-    ctx.font = font(14 * s, 400);
-    ctx.fillText(ball.passive, x + 92 * s, y + 60 * s);
+    ctx.font = font(fitText(ctx, ball.passive, w - 108 * s, 13, 400, s), 400, s);
+    ctx.fillText(ball.passive, x + 92 * s, y + 58 * s);
     // 按钮
     const pressed = this.press === ball.id ? 1 : 0;
     if (equipped) {
@@ -8071,9 +9510,12 @@ class Balls {
       woodButton(ctx, btn.x, btn.y, btn.w, btn.h, '装备', pressed, { size: 15 * s });
     } else {
       const oy = pressed ? 3 : 0;
-      brassButton(ctx, btn.x, btn.y, btn.w, btn.h, null, pressed, { textColor: C.ink });
-      coinOnBrass(ctx, btn.x + 23 * s, btn.y + btn.h / 2 - oy, 10 * s);
-      ctx.fillStyle = C.ink; ctx.font = font(14 * s, 900); ctx.textAlign = 'left';
+      const afford = app.save.data.coins >= ball.cost;
+      const btnOpts = afford ? { textColor: C.ink } : { top: '#3c4370', bottom: '#222748', side: '#13162e' };
+      brassButton(ctx, btn.x, btn.y, btn.w, btn.h, null, pressed, btnOpts);
+      coinOnBrass(ctx, btn.x + 23 * s, btn.y + btn.h / 2 - oy, 10 * s, !afford);
+      ctx.fillStyle = afford ? C.ink : 'rgba(217,195,155,0.62)';
+      ctx.font = font(14 * s, 900); ctx.textAlign = 'left';
       ctx.fillText(String(ball.cost), btn.x + 36 * s, btn.y + btn.h / 2 + 1 - oy);
     }
   }
@@ -8085,7 +9527,7 @@ class Balls {
     ctx.globalAlpha = a;
     ctx.font = font(14 * s, 700);
     const tw = ctx.measureText(this.toast.text).width + 32 * s;
-    const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 90 * s;
+    const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 54 * s;
     ctx.fillStyle = 'rgba(8,10,32,0.92)';
     roundRect(ctx, x, y, tw, 36 * s, 18 * s); ctx.fill();
     ctx.fillStyle = C.cream; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -8125,7 +9567,7 @@ class Quests {
   // 把任务进度填成不同状态，方便截图检查
   rows(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const h = ROW_H * s;
     return app.meta.todayQuests().map((q, i) => {
       const y = b.y + i * (h + GAP * s);
@@ -8168,7 +9610,7 @@ class Quests {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const rows = this.rows(app);
     this.frame.setContentHeight(rows.length * (ROW_H * s + GAP * s), app);
@@ -8311,7 +9753,7 @@ class Achievements {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const b = this.frame.body(app);
     const list = this.list(app);
@@ -8392,7 +9834,7 @@ class Checkin {
     this.burst = 0;       // 签到成功时的放大动效
   }
 
-  enter() { this.press = null; this.toast = null; this.t = 0; this.burst = 0; }
+  enter() { this.press = null; this.toast = null; this.t = 0; this.burst = 0; this.frame.scroll = 0; }
 
   update(dt) {
     this.t += dt;
@@ -8403,7 +9845,7 @@ class Checkin {
   // 7 个日子的格子，排成两行：前 4 个一行，后 3 个一行
   cells(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const st = app.meta.checkinState();
     const gap = 10 * s;
     const cw = (b.w - gap * 3) / 4;
@@ -8421,14 +9863,14 @@ class Checkin {
 
   mainBtn(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const w = b.w - 40 * s, h = 54 * s;
     return { x: b.x + 20 * s, y: b.y + 22 * s + 2 * (110 * s + 10 * s) + 30 * s, w, h };
   }
 
   makeupBtn(app) {
     const m = this.mainBtn(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     return { x: m.x, y: m.y + m.h + 12 * s, w: m.w, h: 44 * s };
   }
 
@@ -8437,11 +9879,12 @@ class Checkin {
     if (this.frame.onDown(app, x, y)) { this.press = 'back'; return; }
     this.press = null;
     const st = app.meta.checkinState();
+    const dy = this.frame.scroll;
     const m = this.mainBtn(app);
-    if (x >= m.x && x <= m.x + m.w && y >= m.y && y <= m.y + m.h) { this.press = 'main'; return; }
-    if (st.todayDone) {
+    if (x >= m.x && x <= m.x + m.w && y >= m.y - dy && y <= m.y - dy + m.h) { this.press = 'main'; return; }
+    if (st.todayDone && st.missed > 0) {
       const mk = this.makeupBtn(app);
-      if (x >= mk.x && x <= mk.x + mk.w && y >= mk.y && y <= mk.y + mk.h) this.press = 'makeup';
+      if (x >= mk.x && x <= mk.x + mk.w && y >= mk.y - dy && y <= mk.y - dy + mk.h) this.press = 'makeup';
     }
   }
 
@@ -8454,7 +9897,8 @@ class Checkin {
     const back = this.frame.onUp();
     if (back && p === 'back') { app.sound.uiBack(); app.go('home'); return; }
     if (!p || this.frame.moved) return;
-    const inside = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    const dy = this.frame.scroll;
+    const inside = (r) => x >= r.x && x <= r.x + r.w && y >= r.y - dy && y <= r.y - dy + r.h;
     if (p === 'main' && inside(this.mainBtn(app))) {
       const res = app.meta.checkin();
       if (res.ok) { app.sound.win(); app.vibrate('medium'); this.burst = 1; showToast(this, '签到成功！获得 ' + res.reward.coins + ' 金币' + (res.reward.gems ? ' 和 ' + res.reward.gems + ' 钻石' : '')); }
@@ -8469,10 +9913,18 @@ class Checkin {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const st = app.meta.checkinState();
     const b = this.frame.body(app);
+    const showMakeup = st.todayDone && st.missed > 0;
+    const m = this.mainBtn(app);
+    const lastBtn = showMakeup ? this.makeupBtn(app) : m;
+    const tipY = lastBtn.y + lastBtn.h + 28 * s;
+    this.frame.setContentHeight((tipY + 64 * s) - b.y, app);
+    this.frame.beginClip(ctx, app);
+    ctx.save();
+    ctx.translate(0, -this.frame.scroll);
     // 标题下的说明
     ctx.fillStyle = C.creamDim;
     ctx.font = font(13 * s, 400);
@@ -8481,7 +9933,6 @@ class Checkin {
     ctx.fillText('每 7 天一轮，第 7 天有大奖', app.w / 2, b.y + 6 * s);
     for (const c of this.cells(app)) this.cell(ctx, c, s);
     // 主按钮
-    const m = this.mainBtn(app);
     const pressed = this.press === 'main' ? 1 : 0;
     const k = 1 + 0.05 * Math.sin(this.burst * Math.PI);
     ctx.save();
@@ -8491,8 +9942,8 @@ class Checkin {
     if (st.todayDone) woodButton(ctx, m.x, m.y, m.w, m.h, '今天已签到', pressed, { size: 17 * s });
     else brassButton(ctx, m.x, m.y, m.w, m.h, '签到', pressed, { size: 20 * s });
     ctx.restore();
-    // 补签按钮：只在今天已签并且有漏签时出现
-    if (st.todayDone) {
+    // 补签按钮：只在今天已签并且真正有漏签时出现
+    if (showMakeup) {
       const mk = this.makeupBtn(app);
       const mkPressed = this.press === 'makeup' ? 1 : 0;
       woodButton(ctx, mk.x, mk.y, mk.w, mk.h, null, mkPressed, {});
@@ -8505,7 +9956,6 @@ class Checkin {
       ctx.fillText('补签漏掉的日子（10 钻石）', mk.x + mk.w / 2 - 40 * s, mk.y + mk.h / 2 + 1 - oy);
     }
     // 底部：规则说明与鼓励
-    const tipY = this.makeupBtn(app).y + this.makeupBtn(app).h + 36 * s;
     const tip = st.claimed >= 6 ? '下一次签到就能领到 800 金币和 20 钻石' : '已经签到 ' + st.claimed + ' 天，再签 ' + (7 - st.claimed) + ' 天可以领到大奖';
     ctx.fillStyle = C.brassLight;
     ctx.font = font(15 * s, 700);
@@ -8516,6 +9966,8 @@ class Checkin {
     ctx.font = font(13 * s, 400);
     ctx.fillText('漏签的日子可以用钻石补上', app.w / 2, tipY + 26 * s);
     ctx.fillText('签满 7 天后，从第 1 天重新开始一轮', app.w / 2, tipY + 48 * s);
+    ctx.restore();
+    this.frame.endClip(ctx);
     drawToast(ctx, app, this);
   }
 
@@ -8596,14 +10048,14 @@ class Settings {
   // 因为说明文字要占满整行宽度，两段式选择只能放在标题那一行的右侧
   rows(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     return ROW_KEYS.map((key, i) => ({ key, x: b.x, y: b.y + i * 84 * s, w: b.w, h: (key === 'control' ? 84 : 72) * s }));
   }
 
   // 「操作方式」那一行里两段的位置：右对齐，离右边缘和开关一样是 18
   segments(app) {
     const r = this.rows(app)[TOGGLES.length];
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const total = SEGMENTS.reduce((n, g) => n + g.w, 0) * s;
     let x = r.x + r.w - 18 * s - total;
     return SEGMENTS.map(g => {
@@ -8616,7 +10068,7 @@ class Settings {
   // 「重新开始」按钮：排在第四行下面，比原来整体下移一行
   resetBtn(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     return { x: b.x + 20 * s, y: b.y + ROW_KEYS.length * 84 * s + 30 * s, w: b.w - 40 * s, h: 50 * s };
   }
 
@@ -8683,7 +10135,7 @@ class Settings {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const st = app.save.data.settings;
     const labels = { music: '背景音乐', sfx: '游戏音效', vibrate: '震动反馈' };
@@ -8795,23 +10247,29 @@ __modules[37] = function(exports) {
 // 排行榜：好友的最高波数排行。
 // 微信只允许在开放数据域里读取好友数据，并且只能画到共享画布上，主域拿不到好友名单。
 // 所以这里的做法是：通知开放数据域绘制排行榜，再把共享画布贴到页面上。
-// 不在微信环境里、或者读取失败时，显示本机的最高纪录。
+// 不在微信环境里（网页版）时，展示本机最高纪录、战绩统计与好友挑战链接复制入口。
 
 const { C, font, scaleOf } = __require(16);
-const { woodPanel, medallion, fitText } = __require(19);
+const { woodPanel, woodButton, medallion, fitText, roundRect } = __require(19);
 const { drawIcon } = __require(20);
-const { PageFrame } = __require(31);
-const { BALL_BY_ID } = __require(7);
+const { PageFrame, showToast, updateToast, drawToast } = __require(31);
+const { BALL_BY_ID, ACHIEVEMENTS } = __require(7);
+const { challengeTitle, buildChallengeQuery } = __require(14);
 
 class Board {
   constructor() {
     this.frame = new PageFrame('排行榜');
     this.shared = null;
+    this.press = null;
+    this.toast = null;
   }
 
   enter() {
     const app = this.app;
     this.shared = null;
+    this.press = null;
+    this.toast = null;
+    this.frame.scroll = 0;
     // 先把自己的最高波数上报，再请开放数据域绘制
     app.platform.setLeaderboardScore('best_wave', app.save.data.bestWave);
     app.platform.getFriendScores('best_wave', app.save.data.bestWave, canvas => { this.shared = canvas; });
@@ -8819,20 +10277,67 @@ class Board {
 
   exit() { this.shared = null; }
 
-  onPress(x, y) { this.frame.onDown(this.app, x, y); }
+  update(dt) { updateToast(this, dt); }
+
+  shareBtn(app) {
+    const b = this.frame.body(app);
+    const s = scaleOf(app.w, app.h);
+    const myH = 92 * s;
+    return { x: b.x + b.w - 102 * s, y: b.y + (myH - 36 * s) / 2, w: 88 * s, h: 36 * s };
+  }
+
+  onPress(x, y) {
+    const app = this.app;
+    if (this.frame.onDown(app, x, y)) { this.press = 'back'; return; }
+    this.press = null;
+    if (!app.platform.hasLeaderboard() && app.save.data.bestWave > 0) {
+      const r = this.shareBtn(app);
+      const sy = r.y - this.frame.scroll;
+      if (x >= r.x && x <= r.x + r.w && y >= sy && y <= sy + r.h) this.press = 'share';
+    }
+  }
+
   onMove(x, y) { this.frame.onMove(this.app, x, y); }
-  onRelease() {
-    if (this.frame.onUp()) { this.app.sound.uiBack(); this.app.go('home'); }
+
+  onRelease(x, y) {
+    const app = this.app;
+    const p = this.press;
+    this.press = null;
+    const back = this.frame.onUp();
+    if (back && p === 'back') { app.sound.uiBack(); app.go('home'); return; }
+    if (p === 'share' && !this.frame.moved && !app.platform.hasLeaderboard() && app.save.data.bestWave > 0) {
+      const r = this.shareBtn(app);
+      const sy = r.y - this.frame.scroll;
+      if (x >= r.x && x <= r.x + r.w && y >= sy && y <= sy + r.h) {
+        app.sound.uiTap();
+        const d = app.save.data;
+        app.platform.share({
+          title: challengeTitle(d.bestWave),
+          query: buildChallengeQuery(d.bestWave, d.bestSeed || 1),
+        }).then(() => {
+          if (this.app.currentName === 'board') showToast(this, '已复制挑战链接，发给好友比拼同一局');
+        });
+      }
+    }
   }
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const b = this.frame.body(app);
-    // 自己的纪录
     const d = app.save.data;
     const myH = 92 * s;
+    const hasBoard = app.platform.hasLeaderboard();
+    const statH = 224 * s;
+    if (!hasBoard) this.frame.setContentHeight(myH + 16 * s + statH + 40 * s, app);
+    else this.frame.setContentHeight(0, app);
+
+    this.frame.beginClip(ctx, app);
+    ctx.save();
+    ctx.translate(0, -this.frame.scroll);
+
+    // 自己的纪录
     woodPanel(ctx, b.x, b.y, b.w, myH, { radius: 14, shadow: false, top: '#3a4590', bottom: '#1c2258' });
     medallion(ctx, b.x + 44 * s, b.y + myH / 2, 24 * s, C.brassLight, 'rgba(243,207,109,0.35)');
     drawIcon(ctx, 'ball', b.x + 44 * s, b.y + myH / 2, 20 * s, (BALL_BY_ID[d.ball] || BALL_BY_ID.amber).core);
@@ -8844,34 +10349,86 @@ class Board {
     ctx.fillStyle = C.brassLight;
     ctx.font = font(24 * s, 900);
     ctx.fillText(d.bestWave > 0 ? '第 ' + d.bestWave + ' 波' : '还没有纪录', b.x + 78 * s, b.y + 62 * s);
-    // 好友排行榜
+    if (!hasBoard && d.bestWave > 0) {
+      const sb = this.shareBtn(app);
+      woodButton(ctx, sb.x, sb.y, sb.w, sb.h, '复制挑战', this.press === 'share' ? 1 : 0, { size: 13 * s });
+    }
+
+    // 好友排行榜（微信）或本机战绩统计（网页版）
     const fy = b.y + myH + 16 * s;
     const fh = b.y + b.h - fy;
-    ctx.fillStyle = C.creamDim;
-    ctx.font = font(14 * s, 700);
-    ctx.textAlign = 'center';
-    // 不在微信里：没有好友数据可读
-    if (!app.platform.hasLeaderboard()) {
-      woodPanel(ctx, b.x, fy, b.w, 150 * s, { radius: 14, shadow: false, top: '#1a2050', bottom: '#0d1130', rim: 'rgba(120,128,190,0.5)', rimBottom: 'rgba(120,128,190,0.3)' });
-      medallion(ctx, app.w / 2, fy + 52 * s, 28 * s, C.brass);
-      drawIcon(ctx, 'trophy', app.w / 2, fy + 52 * s, 14 * s);
+    if (!hasBoard) {
+      this.drawLocalStats(ctx, app, d, b.x, fy, b.w, statH, s);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = C.creamDim;
+      const tip = '在微信小游戏内打开，可查看微信好友排行';
+      ctx.font = font(fitText(ctx, tip, b.w - 16 * s, 12, 400, s), 400, s);
+      ctx.fillText(tip, app.w / 2, fy + statH + 22 * s);
+    } else {
+      ctx.fillStyle = C.creamDim;
+      ctx.font = font(14 * s, 700);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const sh = this.shared;
+      // 共享画布要等开放数据域异步读取、绘制完成之后才有尺寸
+      if (!sh || !sh.width || !sh.height) {
+        ctx.fillText('正在读取好友排行…', app.w / 2, fy + 60 * s);
+      } else {
+        // 共享画布是整块窗口大小、按像素比放大的位图，这里等比贴到页面里并裁掉超出部分
+        const scale = app.w / sh.width;
+        const srcH = Math.min(sh.height, fh / scale);
+        ctx.drawImage(sh, 0, 0, sh.width, srcH, b.x, fy, b.w, srcH * scale);
+      }
+    }
+
+    ctx.restore();
+    this.frame.endClip(ctx);
+    drawToast(ctx, app, this);
+  }
+
+  drawLocalStats(ctx, app, d, x, y, w, h, s) {
+    woodPanel(ctx, x, y, w, h, { radius: 14, shadow: false });
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = C.brassLight;
+    ctx.font = font(15 * s, 900);
+    ctx.fillText('本机战绩统计', x + 16 * s, y + 24 * s);
+    ctx.fillStyle = 'rgba(243,207,109,0.22)';
+    ctx.fillRect(x + 16 * s, y + 42 * s, w - 32 * s, 1);
+
+    const st = d.stats || {};
+    const items = [
+      ['累计打爆', String(d.totalKills || 0)],
+      ['最高连击', String(st.maxCombo || 0)],
+      ['击败僵尸王', String(st.bosses || 0)],
+      ['砸碎铁锅', String(st.shells || 0)],
+      ['完成对局', String(d.totalRuns || 0)],
+      ['已获成就', (d.achievements ? d.achievements.length : 0) + ' / ' + ACHIEVEMENTS.length],
+    ];
+    const pad = 14 * s;
+    const gap = 8 * s;
+    const cw = (w - pad * 2 - gap * 2) / 3;
+    const ch = 74 * s;
+    const y0 = y + 54 * s;
+    items.forEach(([label, val], idx) => {
+      const col = idx % 3, row = Math.floor(idx / 3);
+      const cx = x + pad + col * (cw + gap);
+      const cy = y0 + row * (ch + gap);
+      ctx.fillStyle = 'rgba(6,8,26,0.55)';
+      roundRect(ctx, cx, cy, cw, ch, 10 * s); ctx.fill();
+      ctx.strokeStyle = 'rgba(201,150,46,0.28)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       ctx.fillStyle = C.cream;
-      const tipW = b.w - 30 * s;
-      const tip = '在微信里打开，可以查看好友排行';
-      ctx.font = font(fitText(ctx, tip, tipW, 15 * s, 700, s), 700, s);
-      ctx.fillText(tip, app.w / 2, fy + 96 * s);
-      return;
-    }
-    const sh = this.shared;
-    // 共享画布要等开放数据域异步读取、绘制完成之后才有尺寸
-    if (!sh || !sh.width || !sh.height) {
-      ctx.fillText('正在读取好友排行…', app.w / 2, fy + 60 * s);
-      return;
-    }
-    // 共享画布是整块窗口大小、按像素比放大的位图，这里等比贴到页面里并裁掉超出部分
-    const scale = app.w / sh.width;
-    const srcH = Math.min(sh.height, fh / scale);
-    ctx.drawImage(sh, 0, 0, sh.width, srcH, b.x, fy, b.w, srcH * scale);
+      ctx.font = font(fitText(ctx, val, cw - 12 * s, 20, 900, s), 900, s);
+      ctx.fillText(val, cx + cw / 2, cy + 28 * s);
+      ctx.fillStyle = C.creamDim;
+      ctx.font = font(fitText(ctx, label, cw - 10 * s, 11, 400, s), 400, s);
+      ctx.fillText(label, cx + cw / 2, cy + 54 * s);
+    });
   }
 }
 
@@ -8923,7 +10480,7 @@ class Daily {
   // 页面各部分的矩形（还没滚动时的位置）。绘制和点击都从这里取，两边对得上。
   layout(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const gap = 12 * s;
     const head = { y: b.y, h: 46 * s };                                        // 顶部说明
     const mod = { x: b.x, y: head.y + head.h, w: b.w, h: 104 * s };            // 今日词条

@@ -976,6 +976,7 @@ test('摇杆：边走边抡时链锤照样高速，位置始终是有限数', ()
   assert.ok(top > 2500, '边走边抡时链锤应当到过高速，实际 ' + top.toFixed(0));
   for (const v of [g.pivot.x, g.pivot.y, g.core.x, g.core.y, g.core.vx, g.core.vy, g.stickAnchor.x, g.stickAnchor.y, g.cam.x, g.cam.y]) assert.ok(Number.isFinite(v));
 });
+
 test('世界场地：完整打一局，位置和速度始终是有限数', () => {
   const g = new Swing({ seed: 77, field: SCREEN, world: { seed: 2 } });
   let i = 0;
@@ -989,4 +990,142 @@ test('世界场地：完整打一局，位置和速度始终是有限数', () =>
   assert.ok(g.stats.kills > 20, '应当打爆了不少僵尸，实际 ' + g.stats.kills);
   assert.ok(g.wave >= 3, '应当打到了第 3 波以后，实际第 ' + g.wave + ' 波');
   for (const v of [g.pivot.x, g.pivot.y, g.core.x, g.core.y, g.core.vx, g.core.vy, g.cam.x, g.cam.y]) assert.ok(Number.isFinite(v));
+});
+
+// ---- 深度玩法优化测试 ----
+
+test('甩鞭蓄势与暴击：急转提速后命中触发额外伤害与 whip 事件', () => {
+  const g = makeWorld(101);
+  g.holding = true;
+  g.coreSpeed = 1600;
+  g.core.vx = 1600; g.core.vy = 0;
+  g.prevCoreDir = { x: 0, y: 1 };
+  g.prevCoreSpeed = 1200;
+  g.updateWhip(1 / 60);
+  assert.ok(g.whipTimer > 0, '高速急转应当触发甩鞭蓄势');
+  assert.ok(g.events.some(e => e.type === 'whipPrime'));
+  const target = putShot(g, g.core.x + 8, g.core.y, 1000);
+  target.shell = 0;
+  g.collideHead(g.core, 1800, 1);
+  assert.equal(g.whipTimer, 0, '甩鞭命中后应当消耗蓄势');
+  assert.equal(g.stats.whips, 1);
+  assert.ok(g.events.some(e => e.type === 'whip'));
+});
+
+test('保龄球击飞与撞墙：非致死命中击飞僵尸，撞上其他僵尸造成伤害，撞墙额外受伤', () => {
+  const g = makeWorld(102);
+  const a = putShot(g, 0, 0, 10000);
+  const b = putShot(g, 28, 0, 10000);
+  g.applyKnock(a, 1, 0, 2400, true);
+  assert.ok(a.knockTimer > 0 && a.knockVx > 300);
+  run(g, 6);
+  assert.ok(b.hp < 10000 || b.knockTimer > 0, '击飞的僵尸应当撞伤并击飞前方同伴');
+  assert.ok(g.stats.damage > 0);
+  // 贴近右边界高速撞墙
+  const wR = g.worldR(0);
+  const c = putShot(g, wR - 20, 0, 10000);
+  g.applyKnock(c, 1, 0, 2400, true);
+  run(g, 3);
+  assert.ok(g.stats.wallSlams >= 1, '击飞撞到世界边界应当触发撞墙判定');
+  assert.ok(c.hp < 10000);
+});
+
+test('炸弹僵尸与炸药桶：打飞炸弹尸点燃引信，连环引爆附近炸药桶并震碎铁锅', () => {
+  const g = makeWorld(103);
+  const bomber = putShot(g, 0, 0, 5000);
+  bomber.kind = 'bomber';
+  bomber.armed = false;
+  g.applyKnock(bomber, 1, 0, 1800, false);
+  assert.equal(bomber.armed, true, '命中炸弹尸应当点燃引信');
+  const near = putShot(g, 50, 0, 5000);
+  near.shell = 2; near.maxShell = 2;
+  g.barrels.push({ x: 80, y: 0, r: SWING.barrelSize, dead: false, born: 0 });
+  g.explodeBomber(bomber, 0);
+  assert.equal(near.shell, 0, '炸弹尸爆炸应当震碎铁锅');
+  assert.ok(near.hp < 5000);
+  assert.equal(g.stats.barrels, 1, '炸弹尸爆炸应当连锁引爆附近炸药桶');
+  assert.ok(g.events.some(e => e.type === 'barrelBoom'));
+});
+
+test('酸液僵尸与弹丸反杀：高速链锤可将酸液弹抽飞击中僵尸并清壳', () => {
+  const g = makeWorld(104);
+  g.grace = 0;
+  const z = putShot(g, g.core.x + 120, g.core.y, 10000);
+  z.shell = 1; z.maxShell = 1;
+  g.enemyShots.push({ x: g.core.x + 4, y: g.core.y, vx: -180, vy: 0, px: g.core.x + 4, py: g.core.y, r: SWING.acidSize, deflected: false, life: 3, dead: false });
+  g.core.px = g.core.x - 10; g.core.py = g.core.y;
+  g.collideHead(g.core, 1800, 1);
+  assert.equal(g.stats.deflects, 1, '链锤扫中酸液弹应当反弹');
+  assert.equal(g.enemyShots[0].deflected, true);
+  assert.ok(g.events.some(e => e.type === 'deflectAcid'));
+  run(g, 30);
+  assert.equal(z.shell, 0, '反弹的酸液弹命中应当震碎铁锅');
+  assert.ok(z.hp < 10000);
+});
+
+test('战术补给道具：回血 / 充能 / 磁铁 / 护盾均按预期生效', () => {
+  const g = makeWorld(105);
+  g.lives = 1; g.maxLives = 3;
+  g.collectPickup({ kind: 'heal', x: 0, y: 0, done: false });
+  assert.equal(g.lives, 2);
+  g.collectPickup({ kind: 'charge', x: 0, y: 0, done: false });
+  assert.ok(g.charge >= 28 || g.overdrive > 0);
+  g.collectPickup({ kind: 'magnet', x: 0, y: 0, done: false });
+  assert.ok(g.magnetTimer > 0);
+  g.collectPickup({ kind: 'shield', x: 0, y: 0, done: false });
+  assert.equal(g.brainShield, true);
+  const livesBefore = g.lives;
+  g.breach({ x: 0, y: 0 });
+  assert.equal(g.brainShield, false, '护盾应当抵挡一次伤害');
+  assert.equal(g.lives, livesBefore);
+  assert.ok(g.events.some(e => e.type === 'shieldBreak'));
+});
+
+test('元素链锤特效、新强化与组合共鸣觉醒、刷新强化与确定性复现', () => {
+  const g = new Swing({ seed: 202, field: SCREEN, world: { seed: 2 }, effect: 'shock' });
+  g.relics.arc = 2;
+  const a = putShot(g, 0, 0, 1000);
+  const b = putShot(g, 80, 0, 1000);
+  const c = putShot(g, 150, 0, 1000);
+  g.applyElementalHit(a, false);
+  assert.ok(b.hp < 1000 && c.hp < 1000, '雷霆链锤+雷弧应当连续跳电多名目标');
+  assert.ok(g.events.some(e => e.type === 'arc'));
+
+  g.addTwin();
+  assert.equal(g.hasSynergy('thunder_twin'), true, '双锤+雷弧2应当觉醒雷霆双锤共鸣');
+  g.relics.frost = 2; g.relics.fire = 2;
+  g.checkSynergies();
+  assert.equal(g.hasSynergy('melt'), true, '冰环2+爆燃2应当觉醒冰火两重天共鸣');
+  g.relics.chain = 2; g.relics.break = 1;
+  g.checkSynergies();
+  assert.equal(g.hasSynergy('blast_master'), true, '炸飞2+砸锅1应当觉醒爆破狂徒共鸣');
+
+  // 冰霜减速与灼烧融合
+  b.slowTimer = 1; b.burnTimer = 1;
+  const hpBefore = b.hp;
+  g.applyElementalHit(b, false);
+  assert.ok(b.hp < hpBefore, '冰火融化共鸣应当造成额外伤害');
+
+  // 刷新强化
+  g.openLevelUp();
+  assert.equal(g.state, 'levelup');
+  const r0 = g.rerolls;
+  assert.equal(g.rerollChoices(), true);
+  assert.equal(g.rerolls, r0 - 1);
+  assert.ok(g.events.some(e => e.type === 'reroll'));
+
+  // 确定性复现（含所有新系统）
+  const sim = seed => {
+    const s = new Swing({ seed, field: SCREEN, world: { seed: 3 }, effect: 'gold' });
+    for (let i = 0; i < 900 && s.state !== 'over'; i++) {
+      if (s.state === 'levelup') {
+        if (i === 400 && s.rerolls > 0) s.rerollChoices();
+        s.pickRelic(s.choices[0].id);
+      } else if (s.state === 'bossChoice') s.pickBossRelic(s.choices[0]);
+      else s.setPointer(195 + Math.cos(i * 0.34) * 54, 422 + Math.sin(i * 0.34) * 54);
+      s.update(1 / 60);
+    }
+    return [s.wave, s.stats.kills, Math.round(s.coinCount), Math.round(s.core.x), Math.round(s.core.y), s.stats.whips, s.stats.barrels];
+  };
+  assert.deepEqual(sim(31415), sim(31415));
 });

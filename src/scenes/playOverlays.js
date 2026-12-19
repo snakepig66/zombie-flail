@@ -5,8 +5,8 @@ import { TAU } from '../core/math.js';
 import { C, font } from '../ui/theme.js';
 import { woodPanel, brassButton, woodButton, roundRect, clipRound, outlinedText, fitText, wrapText, drawLines, medallion, titleText, shade } from '../ui/widgets.js';
 import { drawIcon, drawRelicIcon } from '../ui/icons.js';
-import { SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY } from '../game/data.js';
-import { choiceRects, overlayRects, attrMaxScroll } from './playLayout.js';
+import { SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, SYNERGIES, BALL_EFFECT_INFO } from '../game/data.js';
+import { choiceRects, overlayRects, attrMaxScroll, playScale, rerollRect } from './playLayout.js';
 // 把面板后面的对局压暗
 function dim(ctx, scene, alpha) {
   const app = scene.app;
@@ -64,7 +64,7 @@ const CARD_LOOK = {
 // 链锤对局的升级界面：每次最多四项强化，排成两列两行，每项带一个稀有度，由玩家自己挑
 function drawAttrs(ctx, scene) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const b = scene.battle;
   // 压暗得比别的弹层更狠一些，让底下的对局状态栏（波次、生命）不再和标题抢注意力
   dim(ctx, scene, 0.9);
@@ -84,13 +84,16 @@ function drawAttrs(ctx, scene) {
   b.choices.forEach((c, i) => { if (rects[i]) drawChoiceHalo(ctx, scene, rects[i], c, s); });
   b.choices.forEach((c, i) => { if (rects[i]) drawChoiceCard(ctx, scene, rects[i], c, s, i); });
   ctx.restore();
-  // 内容比一屏长时，在底部提示可以滑动
+  // 内容比一屏长时，在底部提示可以滑动；否则若还有刷新次数，显示刷新强化按钮
   if (attrMaxScroll(scene) > 0) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = C.creamDim;
     ctx.font = font(12 * s, 400);
     ctx.fillText('上下滑动查看更多', app.w / 2, clipBottom + 24 * s);
+  } else if (b.rerolls > 0) {
+    const rr = rerollRect(scene);
+    woodButton(ctx, rr.x, rr.y, rr.w, rr.h, '刷新强化 (' + b.rerolls + ')', scene.press === 'reroll' ? 1 : 0, { size: 13 * s });
   }
 }
 
@@ -275,6 +278,22 @@ function drawChoiceCard(ctx, scene, r, c, s, i) {
   else if (c.rarity === 'epic') drawStars(ctx, cx, iconY, discR, s, t);
   medallion(ctx, cx, iconY, discR, shade(col, -0.2), c.rarity === 'rare' ? 'rgba(88,183,255,0.32)' : c.rarity === 'epic' ? 'rgba(196,123,255,0.36)' : null);
   drawRelicIcon(ctx, c.id, cx, iconY, 19 * s, col);
+  // 流派标签（左上角一枚小圆标：臂 / 锤 / 力 / 尸 / 元 / 双）
+  const lineTag = twin ? '双' : (def.line || '');
+  if (lineTag) {
+    const tagCol = { 臂: '#8fe3ff', 锤: '#ffd27a', 力: '#ff8a6b', 尸: '#b4ff6e', 元: '#c49bff', 双: '#ffe27a' }[lineTag] || C.creamDim;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = shade(tagCol, -0.62);
+    roundRect(ctx, r.x + 10 * s, r.y + 14 * s, 20 * s, 16 * s, 8 * s);
+    ctx.fill();
+    ctx.strokeStyle = tagCol;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = tagCol;
+    ctx.font = font(10 * s, 800);
+    ctx.fillText(lineTag, r.x + 20 * s, r.y + 22.5 * s);
+  }
   // 等级：这次选择会到达的等级。高稀有度可能一次就把它点满，这时明确写出「已满级」；双锤没有等级
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
@@ -301,7 +320,7 @@ function drawChoiceCard(ctx, scene, r, c, s, i) {
 // ---- 僵尸王被打倒后的二选一 ----
 export function drawBossChoice(ctx, scene) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   dim(ctx, scene, 0.8);
   const rects = choiceRects(scene);
   titleText(ctx, '僵尸王被打倒了', app.w / 2, rects[0].y - 46 * s, 26 * s);
@@ -336,11 +355,66 @@ export function drawBossChoice(ctx, scene) {
 
 // ---- 暂停 ----
 export function drawPause(ctx, scene) {
-  const app = scene.app;
-  const s = app.w / 375;
   dim(ctx, scene, 0.62);
   const R = overlayRects(scene);
+  const s = R.s;
   panel(ctx, scene, '暂停', R.panel, s);
+  const g = scene.game;
+  if (g && g.stats) {
+    const cx = scene.app.w / 2;
+    const x0 = R.panel.x + 20 * s;
+    const boxW = R.panel.w - 40 * s;
+    const y0 = R.panel.y + 62 * s;
+    const eff = BALL_EFFECT_INFO[g.effect || 'none'] || BALL_EFFECT_INFO.none;
+    ctx.fillStyle = 'rgba(8,10,32,0.55)';
+    roundRect(ctx, x0, y0, boxW, 130 * s, 12 * s);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(201,150,46,0.3)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = C.brassLight;
+    ctx.font = font(12 * s, 800);
+    ctx.fillText('本局构筑', x0 + 10 * s, y0 + 17 * s);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = eff.color;
+    ctx.font = font(11 * s, 800);
+    ctx.fillText('链锤：' + eff.tag + (g.twin ? ' · 双锤' : ''), x0 + boxW - 10 * s, y0 + 17 * s);
+
+    // 已激活共鸣 & 强化清单
+    const synNames = SYNERGIES.filter(sy => g.synergies && g.synergies[sy.id]).map(sy => sy.name);
+    const relics = [];
+    for (const id of Object.keys(g.relics || {})) {
+      const def = SWING_RELIC_BY_ID[id];
+      if (def && g.relics[id] > 0) relics.push(def.name + 'Lv.' + g.relics[id]);
+    }
+    for (const b of SWING_BOSS_RELICS) {
+      const cnt = g.bossCount ? g.bossCount(b.id) : 0;
+      if (cnt > 0) relics.push('★' + b.name + (cnt > 1 ? '×' + cnt : ''));
+    }
+    ctx.textAlign = 'left';
+    ctx.font = font(11 * s, 400);
+    ctx.fillStyle = synNames.length ? '#ffe27a' : C.creamDim;
+    const synTxt = synNames.length ? '共鸣：' + synNames.join(' · ') : '共鸣：双锤+雷弧 / 冰环+爆燃 / 炸飞+砸锅';
+    ctx.font = font(fitText(ctx, synTxt, boxW - 20 * s, 11, 600, s), 600, s);
+    ctx.fillText(synTxt, x0 + 10 * s, y0 + 40 * s);
+
+    ctx.fillStyle = C.cream;
+    ctx.font = font(11 * s, 400);
+    const rTxt = relics.length ? relics.join('  ') : '暂未获得强化';
+    const rLines = wrapText(ctx, rTxt, boxW - 20 * s, 2);
+    drawLines(ctx, rLines, x0 + 10 * s, y0 + 62 * s, 16 * s, 'left');
+
+    // 实战统计
+    const st = g.stats;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = C.creamDim;
+    const statTxt = '击杀 ' + (st.kills || 0) + ' · 甩鞭 ' + (st.whips || 0) + ' · 反杀 ' + (st.deflects || 0) + ' · 爆桶 ' + (st.barrels || 0);
+    ctx.font = font(fitText(ctx, statTxt, boxW - 16 * s, 11, 700, s), 700, s);
+    ctx.fillText(statTxt, cx, y0 + 112 * s);
+  }
   button(ctx, scene, R.resume, '继续游戏', 'brass', scene.press === 'resume', s);
   button(ctx, scene, R.home, '回到主页', 'wood', scene.press === 'home', s);
 }
@@ -348,10 +422,10 @@ export function drawPause(ctx, scene) {
 // ---- 结算 ----
 export function drawResult(ctx, scene) {
   const app = scene.app;
-  const s = app.w / 375;
   const res = scene.result;
   dim(ctx, scene, 0.74);
   const R = overlayRects(scene);
+  const s = R.s;
   woodPanel(ctx, R.panel.x, R.panel.y, R.panel.w, R.panel.h, { radius: 20, rivets: true });
   const cx = app.w / 2;
   const top = R.panel.y;
@@ -415,9 +489,9 @@ export function drawResult(ctx, scene) {
 // ---- 复活 ----
 export function drawRevive(ctx, scene) {
   const app = scene.app;
-  const s = app.w / 375;
   dim(ctx, scene, 0.74);
   const R = overlayRects(scene);
+  const s = R.s;
   woodPanel(ctx, R.panel.x, R.panel.y, R.panel.w, R.panel.h, { radius: 20, rivets: true });
   const cx = app.w / 2;
   const top = R.panel.y;

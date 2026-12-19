@@ -1,7 +1,7 @@
 // 列表页的公共框架：背景、顶栏（返回按钮、标题、货币）、可滚动的内容区。
 // 天赋、链锤、任务、成就、签到这些页面都用它，避免每个页面各写一遍。
 
-import { C, font, scaleOf } from '../ui/theme.js';
+import { C, font, scaleOf, contentBox } from '../ui/theme.js';
 import { chip, titleText, glassButton, roundRect } from '../ui/widgets.js';
 import { nightSky } from '../ui/backdrop.js';
 import { drawIcon } from '../ui/icons.js';
@@ -17,17 +17,19 @@ export class PageFrame {
   }
 
   // 顶栏高度
-  topH(app) { return app.safeTop + 96 * scaleOf(app.w); }
+  topH(app) { return app.safeTop + 96 * scaleOf(app.w, app.h); }
 
   backRect(app) {
-    const s = scaleOf(app.w);
-    return { x: Math.max(12, app.w * 0.04), y: app.safeTop + 52 * s, w: 40 * s, h: 40 * s };
+    const s = scaleOf(app.w, app.h);
+    const { side } = contentBox(app.w, s);
+    return { x: side, y: app.safeTop + 52 * s, w: 40 * s, h: 40 * s };
   }
 
   // 内容区的范围
   body(app) {
-    const side = Math.max(12, app.w * 0.04);
-    return { x: side, y: this.topH(app) + 8 * scaleOf(app.w), w: app.w - side * 2, h: app.h - app.safeBottom - this.topH(app) - 16 * scaleOf(app.w) };
+    const s = scaleOf(app.w, app.h);
+    const { side, cw } = contentBox(app.w, s);
+    return { x: side, y: this.topH(app) + 8 * s, w: cw, h: app.h - app.safeBottom - this.topH(app) - 16 * s };
   }
 
   // 由页面设置内容总高度，用来限制滚动范围
@@ -80,13 +82,13 @@ export class PageFrame {
 
   drawTop(ctx, app) {
     const w = app.w;
-    const s = scaleOf(w);
+    const s = scaleOf(w, app.h);
     const top = app.safeTop;
     // 背景：主页背景图（压暗一层，界面才看得清）；没有图时和对局是同一片夜空
     if (!drawBackdrop(ctx, app.assets, 'bg_menu', w, app.h, 'rgba(8,10,30,0.55)')) nightSky(ctx, w, app.h, app.time);
     // 货币
     const d = app.save.data;
-    const side = Math.max(12, w * 0.04);
+    const { side } = contentBox(w, s);
     this.chip(ctx, side, top + 10 * s, 34 * s, 'coin', d.coins, s);
     this.chip(ctx, side + 118 * s, top + 10 * s, 34 * s, 'gem', d.gems, s);
     // 返回按钮：深蓝玻璃的圆角方块，按住时下压并变亮
@@ -119,14 +121,14 @@ export function updateToast(scene, dt) {
 
 export function drawToast(ctx, app, scene) {
   if (!scene.toast) return;
-  const s = scaleOf(app.w);
+  const s = scaleOf(app.w, app.h);
   const t = scene.toast.t;
   const a = t < 0.15 ? t / 0.15 : t > 1.2 ? Math.max(0, (1.6 - t) / 0.4) : 1;
   ctx.save();
   ctx.globalAlpha = a;
   ctx.font = font(14 * s, 700);
   const tw = ctx.measureText(scene.toast.text).width + 32 * s;
-  const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 90 * s;
+  const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 54 * s;
   const bg = ctx.createLinearGradient(0, y, 0, y + 36 * s);
   bg.addColorStop(0, '#36408c');
   bg.addColorStop(1, '#161c4c');

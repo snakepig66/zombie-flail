@@ -4,13 +4,18 @@
 import { C, font } from '../ui/theme.js';
 import { roundRect, outlinedText, progressBar, glassButton, woodPanel } from '../ui/widgets.js';
 import { drawIcon } from '../ui/icons.js';
-import { SWING } from '../game/data.js';
+import { SWING, BALL_EFFECT_INFO } from '../game/data.js';
 import { xpNeed } from '../game/swing.js';
 import { stageOf } from '../game/stages.js';
-import { pauseRect } from './playLayout.js';
+import { pauseRect, playScale } from './playLayout.js';
 
 function hue(h, s, l, a) {
   return 'hsla(' + (h | 0) + ',' + (s == null ? 85 : s) + '%,' + (l == null ? 60 : l) + '%,' + (a == null ? 1 : a) + ')';
+}
+
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [255, 176, 58];
 }
 
 // 数值兜底：测试里会手工塞只有 id/x/y/vx/vy/hp/r/boss/dead/hue/hitFlash 的弹幕，
@@ -106,12 +111,22 @@ export function drawSwing(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
   const w = app.w, h = app.h;
-  const s = w / 375;
+  const s = playScale(app);
   const world = g.world || null;      // 世界场地（对局）或 null（主页展示对局的矩形场地）
+  const choosing = g.state === 'levelup' || g.state === 'bossChoice';
+  const hasHud = !choosing && !scene.noHud;
+  const hudTop = hasHud ? screenRect(scene).top : 0;
 
   // 背景：每关一张场地背景图，没有图时是深夜的天空渐变。
   // scene.clearBg 为 true 时不画（主页的微缩对局直接画在夜空上）
   ctx.save();
+  if (hasHud && hudTop > 0 && hudTop < h) {
+    ctx.fillStyle = '#080b20';
+    ctx.fillRect(0, 0, w, hudTop);
+    ctx.beginPath();
+    ctx.rect(0, hudTop - 1, w, h - (hudTop - 1));
+    ctx.clip();
+  }
   if (scene.shake > 0) ctx.translate((Math.random() - 0.5) * scene.shake, (Math.random() - 0.5) * scene.shake);
   // 世界场地：下面画的全是世界坐标，镜头把它们平移到屏幕上
   if (world) ctx.translate(-g.view.left, -g.view.top);
@@ -137,14 +152,24 @@ export function drawSwing(ctx, scene) {
 
   if (!world) drawArena(ctx, scene, !!bgImg);
 
+  // 炸药桶与补给道具（画在僵尸下面或同层，清晰醒目）
+  for (const b of (g.barrels || [])) if (!b.dead) drawBarrel(ctx, scene, b, s);
+  for (const p of (g.pickups || [])) if (!p.done) drawPickup(ctx, scene, p, s);
+
   // 僵尸
   for (const sh of g.shots) if (!sh.dead) drawShot(ctx, scene, sh);
+
+  // 酸液弹（可反弹）
+  for (const e of (g.enemyShots || [])) if (!e.dead) drawAcidShot(ctx, e, s, num(scene.t, 0));
 
   // 世界场地：场地外盖一层雾，边界一圈黄铜。画在僵尸上面：僵尸是从雾里走进来的
   if (world) drawWorldEdge(ctx, g);
 
   // 脑子和它的防护圈：僵尸闯进来就会扣生命
   drawGuard(ctx, scene);
+
+  // 连锁闪电折线
+  drawLightningFx(ctx, scene.boltsFx, s);
 
   // 金币
   for (const c of g.coins) drawIcon(ctx, 'coin', c.x, c.y, 7 * s);
@@ -167,16 +192,19 @@ export function drawSwing(ctx, scene) {
 
   ctx.restore();
 
+  // 暴走边缘暗红金光晕 & 场外目标雷达箭头（屏幕空间，裁在 HUD 下方）
+  if (hasHud && g.overdrive > 0) drawOverdriveVignette(ctx, w, h, num(scene.t, 0), g.overdrive);
+  if (hasHud && world) drawOffscreenRadar(ctx, scene, hudTop, s);
+
   // 升级或首领选择期间不画顶部状态栏：它的波次、等级是亮黄色大字，会和弹层标题叠在一起
-  const choosing = g.state === 'levelup' || g.state === 'bossChoice';
-  if (!choosing && !scene.noHud) drawSwingHud(ctx, scene);
+  if (hasHud) drawSwingHud(ctx, scene);
 }
 
 // 场地：夜里荒地上的一块空地，黄铜边框。铺着关卡背景图时只压一层很淡的暗色，地面细节透出来
 function drawArena(ctx, scene, hasBg) {
   const app = scene.app;
   const f = scene.game.field;
-  const s = app.w / 375;
+  const s = playScale(app);
   const x = f.left - 8, y = f.top - 8, w = f.right - f.left + 16, h = f.bottom - f.top + 16;
   const g = ctx.createRadialGradient(app.w / 2, (f.top + f.bottom) / 2 - 40, 20, app.w / 2, (f.top + f.bottom) / 2, h * 0.7);
   g.addColorStop(0, hasBg ? 'rgba(16,30,36,0.16)' : 'rgba(44,76,64,0.6)');
@@ -281,7 +309,7 @@ function drawGuard(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
   const p = g.pivot;
-  const s = app.w / 375;
+  const s = playScale(app);
   const t = num(scene.t, 0);
   const R = SWING.guardRadius;
   const pulse = 0.5 + Math.sin(t * 4) * 0.2;
@@ -292,6 +320,22 @@ function drawGuard(ctx, scene) {
   ctx.lineDashOffset = -t * 30;
   ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.stroke();
   ctx.setLineDash([]);
+  // 大磁铁激活：金色脉动波纹
+  if (g.magnetTimer > 0) {
+    const mr = R + 12 * s + ((t * 95) % (75 * s));
+    const ma = Math.max(0, 1 - (mr - R - 12 * s) / (75 * s)) * 0.55;
+    ctx.strokeStyle = 'rgba(255,226,122,' + ma.toFixed(2) + ')';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath(); ctx.arc(p.x, p.y, mr, 0, Math.PI * 2); ctx.stroke();
+  }
+  // 护盾道具激活：青蓝色能量泡
+  if (g.brainShield) {
+    ctx.fillStyle = 'rgba(104,212,255,0.16)';
+    ctx.beginPath(); ctx.arc(p.x, p.y, R + 7 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(130,224,255,' + (0.65 + Math.sin(t * 7) * 0.25).toFixed(2) + ')';
+    ctx.lineWidth = 2.5 * s;
+    ctx.beginPath(); ctx.arc(p.x, p.y, R + 7 * s, 0, Math.PI * 2); ctx.stroke();
+  }
   const brain = assetOf(scene, 'brain');
   if (brain) {
     const bw = 31 * s, bh = bw * brain.height / brain.width;
@@ -358,6 +402,8 @@ const Z_SHARD = { skin: '#b79bd8', dark: '#221334', cloth: '#3f3452', headK: 0.6
 const Z_MINION = { skin: '#a4aeb4', dark: '#1a2024', cloth: '#474e55', headK: 0.66, headX: 0.14, simple: true };
 const Z_SPLIT = { skin: '#c79cec', dark: '#24113a', cloth: '#4c2b68', headK: 0.74, headX: 0.06, cores: true };
 const Z_DASH = { skin: '#f2895b', dark: '#381206', cloth: '#6c2b1c', headK: 0.56, headX: 0.28, lean: 0.24, band: true, angry: true };
+const Z_BOMBER = { skin: '#e8c45e', dark: '#382006', cloth: '#8b2f1c', headK: 0.62, headX: 0.1, angry: true, bomber: true };
+const Z_SPITTER = { skin: '#91d85a', dark: '#142c0c', cloth: '#2c5a28', headK: 0.58, headX: 0.2, spitter: true };
 const Z_BOSS = { skin: '#93b07e', dark: '#151f10', cloth: '#3b2a52', headK: 0.52, headX: 0.2, bodyK: 1.5, cape: true, crown: true, angry: true };
 
 // 贴图：每种僵尸用哪一张图，以及整张图的高度是碰撞半径的多少倍
@@ -380,7 +426,7 @@ function zombieKey(sh, kind) {
 // 首领是戴王冠、披披风的僵尸王
 function drawShot(ctx, scene, sh) {
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const t = num(scene.t, 0);
   const kind = sh.kind || 'basic';
   const r = Math.max(1, num(sh.r, 16));
@@ -406,6 +452,27 @@ function drawShot(ctx, scene, sh) {
     ctx.strokeStyle = 'rgba(255,180,120,' + (0.9 - 0.5 * k).toFixed(2) + ')';
     ctx.lineWidth = 2 * s;
     ctx.beginPath(); ctx.arc(sh.x, sh.y, r * (2.6 - 1.4 * k), 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  // 酸液僵尸蓄力：毒绿虚线瞄准线提示玩家挥锤反杀
+  if (kind === 'spitter' && sh.phase === 'spitWindup') {
+    const aim = num(sh.aim, ang);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(141,255,94,0.52)';
+    ctx.lineWidth = 2 * s;
+    ctx.setLineDash([6 * s, 8 * s]);
+    ctx.lineDashOffset = -t * 60;
+    ctx.beginPath(); ctx.moveTo(sh.x, sh.y); ctx.lineTo(sh.x + Math.cos(aim) * 260 * s, sh.y + Math.sin(aim) * 260 * s); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+  // 炸弹僵尸引信点燃时：急速闪烁警示圈
+  if (kind === 'bomber' && sh.armed) {
+    const pulse = 0.5 + Math.sin(t * 36) * 0.5;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,110,48,' + (0.45 + 0.5 * pulse).toFixed(2) + ')';
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath(); ctx.arc(sh.x, sh.y, r * (1.3 + 0.65 * pulse), 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
   }
 
@@ -434,18 +501,54 @@ function drawShot(ctx, scene, sh) {
   }
 
   // 本体：僵尸。身体和手朝前进方向，头探在最前面
-  const st = sh.boss ? Z_BOSS : kind === 'split' ? Z_SPLIT : kind === 'dash' ? Z_DASH : kind === 'shard' ? Z_SHARD : sh.minion ? Z_MINION : Z_BASIC;
+  const st = sh.boss ? Z_BOSS : kind === 'split' ? Z_SPLIT : kind === 'dash' ? Z_DASH : kind === 'bomber' ? Z_BOMBER : kind === 'spitter' ? Z_SPITTER : kind === 'shard' ? Z_SHARD : sh.minion ? Z_MINION : Z_BASIC;
   const key = zombieKey(sh, kind);
-  const img = assetOf(scene, key);
+  // 炸弹与酸液僵尸用专属程序化造型，一眼能和普通僵尸区分开
+  const img = (kind === 'bomber' || kind === 'spitter') ? null : assetOf(scene, key);
   ctx.save();
   ctx.translate(sh.x, sh.y);
   if (img) {
     const hit = num(sh.hitFlash, 0) > 0 ? assetOf(scene, key + '_hit') : null;
     drawZombieSprite(ctx, scene, sh, hit || img, r, ang, r * SPRITE_H[key], !!hit);
-  } else drawZombie(ctx, scene, sh, s, r, st, ang);
+  } else {
+    drawZombie(ctx, scene, sh, s, r, st, ang);
+    if (kind === 'bomber') {
+      // 胸口红灯爆裂芯
+      const blink = sh.armed ? Math.sin(t * 36) > 0 : Math.sin(t * 6 + num(sh.id, 0)) > 0.2;
+      ctx.fillStyle = blink ? '#fff2a6' : '#ff4d2e';
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2); ctx.fill();
+    } else if (kind === 'spitter') {
+      // 两侧鼓起的毒绿颊囊
+      ctx.fillStyle = '#b4ff6e';
+      ctx.beginPath(); ctx.arc(-r * 0.26, r * 0.2, r * 0.16, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(r * 0.26, r * 0.2, r * 0.16, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  // 冰霜减速 / 烈焰灼烧状态圈
+  if (sh.slowTimer > 0) {
+    ctx.strokeStyle = 'rgba(104,212,255,0.8)';
+    ctx.lineWidth = 2.4 * s;
+    ctx.beginPath(); ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (sh.burnTimer > 0) {
+    for (let i = 0; i < 3; i++) {
+      const a = t * 5.2 + i * 2.1;
+      ctx.fillStyle = i % 2 ? '#ff6e42' : '#ffe27a';
+      ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.65 - r * 0.35, 3 * s, 0, Math.PI * 2); ctx.fill();
+    }
+  }
   ctx.restore();
   // 头顶的位置：血条和铁锅层数的小盾牌都画在它上面
   const top = img ? sh.y - r * SPRITE_H[key] / 2 : sh.y - r;
+  // 受伤普通/特殊僵尸：头顶小血条
+  if (!sh.boss && num(sh.maxHp, 0) > 0 && num(sh.hp, 0) < sh.maxHp * 0.99 && num(sh.hp, 0) > 0) {
+    const bw = r * 1.5;
+    const ratio = Math.max(0, Math.min(1, num(sh.hp, 0) / sh.maxHp));
+    ctx.fillStyle = 'rgba(10,8,20,0.72)';
+    roundRect(ctx, sh.x - bw / 2, top - 9 * s, bw, 3.6 * s, 2 * s); ctx.fill();
+    ctx.fillStyle = kind === 'bomber' ? '#ffb03a' : kind === 'spitter' ? '#8dff5e' : '#ff6b5e';
+    roundRect(ctx, sh.x - bw / 2, top - 9 * s, Math.max(1.5, bw * ratio), 3.6 * s, 2 * s); ctx.fill();
+  }
 
   if (sh.boss) {
     // 即将召唤小僵尸时：外面一圈收缩的粉紫光环
@@ -848,7 +951,7 @@ function drawChain(ctx, scene) {
   const g = scene.game;
   const c = g.core;
   const p = g.pivot;
-  const s = app.w / 375;
+  const s = playScale(app);
   const t = num(scene.t, 0);
   const sp = g.coreSpeed || 0;
   const hot = Math.min(1, sp / SWING.launchRef);
@@ -857,26 +960,27 @@ function drawChain(ctx, scene) {
   // 拖尾：一条经过所有记录点的平滑曲线，从链锤往回越来越细、越来越透明。
   // 用中点二次贝塞尔把折线抹圆，再叠三层颜色：外层橙红光晕、中层金黄、内层白热的芯。
   // 拖尾：先画两个锤头的，再画链条和锤头
-  drawTrail(ctx, c, scene.trail, g.coreSize, od, t);
+  const effInfo = BALL_EFFECT_INFO[g.effect || 'none'] || BALL_EFFECT_INFO.none;
+  drawTrail(ctx, c, scene.trail, g.coreSize, od, t, effInfo.color);
   const h2 = g.core2 || null;
-  if (h2) drawTrail(ctx, h2, scene.trail2, g.coreSize * 0.8, od, t);
+  if (h2) drawTrail(ctx, h2, scene.trail2, g.coreSize * 0.8, od, t, effInfo.color);
 
   // 链锤皮肤：装备了哪种链锤就用哪种外观，没有对应皮肤时用默认的那张
   const hammer = assetOf(scene, 'hammer_' + (scene.ball || 'amber')) || assetOf(scene, 'hammer');
   const flame = od ? assetOf(scene, 'fx_flame') : null;
   drawLinks(ctx, p.x, p.y, c.x, c.y, s);
-  drawHammer(ctx, c, p.x, p.y, hammer, flame, g.coreSize, s, t, od, hot);
+  drawHammer(ctx, c, p.x, p.y, hammer, flame, g.coreSize, s, t, od, hot, g.whipTimer > 0);
   // 双锤：第二个锤头拴在第一个锤头后面
   if (h2) {
     drawLinks(ctx, c.x, c.y, h2.x, h2.y, s);
-    drawHammer(ctx, h2, c.x, c.y, hammer, flame, g.coreSize, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef));
+    drawHammer(ctx, h2, c.x, c.y, hammer, flame, g.coreSize, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef), false);
   }
 }
 
 // 拖尾：一条经过所有记录点的平滑曲线，从链锤往回越来越细、越来越透明。
 // 用中点二次贝塞尔把折线抹圆，再叠三层颜色：外层橙红光晕、中层金黄、内层白热的芯。
 // head 是锤头的当前位置，trail 是它最近十几帧的位置（从旧到新）
-function drawTrail(ctx, head, trail, base, od, t) {
+function drawTrail(ctx, head, trail, base, od, t, effectColor) {
   if (!trail || trail.length <= 2) return;
   // 只保留链锤真的在动的部分：从尾部起，去掉速度太慢时堆在原地的点
   const pts = [head];
@@ -948,9 +1052,10 @@ function drawTrail(ctx, head, trail, base, od, t) {
     ribbon(base * 2.3, k => 'rgba(255,74,20,' + (0.9 * k * k).toFixed(3) + ')', true);
     ribbon(base * 1.1, k => 'rgba(255,232,110,' + (1.0 * k * k * k).toFixed(3) + ')', true);
   } else {
-    ribbon(base * 3.4, k => 'rgba(255,92,10,' + (0.34 * k * k).toFixed(3) + ')');
-    ribbon(base * 2.1, k => 'rgba(255,164,34,' + (0.72 * k * k).toFixed(3) + ')');
-    ribbon(base * 1.0, k => 'rgba(255,244,214,' + (1.0 * k * k * k).toFixed(3) + ')');
+    const rgb = hexToRgb(effectColor);
+    ribbon(base * 3.4, k => 'rgba(' + Math.round(rgb[0] * 0.72) + ',' + Math.round(rgb[1] * 0.55) + ',' + Math.round(rgb[2] * 0.55) + ',' + (0.34 * k * k).toFixed(3) + ')');
+    ribbon(base * 2.1, k => 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (0.72 * k * k).toFixed(3) + ')');
+    ribbon(base * 1.0, k => 'rgba(255,248,226,' + (1.0 * k * k * k).toFixed(3) + ')');
   }
   ctx.restore();
 }
@@ -975,7 +1080,7 @@ function drawLinks(ctx, ax, ay, bx, by, s) {
 }
 
 // 一个锤头。(fromX, fromY) 是这条链的另一端：贴图跟着链条的方向转。flame 是暴走时的火焰光环贴图（没有就是 null）
-function drawHammer(ctx, c, fromX, fromY, hammer, flame, r, s, t, od, hot) {
+function drawHammer(ctx, c, fromX, fromY, hammer, flame, r, s, t, od, hot, whip) {
   ctx.save();
   // 甩得快时外层发光
   if (hot > 0.15) {
@@ -1013,6 +1118,13 @@ function drawHammer(ctx, c, fromX, fromY, hammer, flame, r, s, t, od, hot) {
     ctx.strokeStyle = 'rgba(255,64,44,' + (0.55 + 0.4 * k).toFixed(2) + ')';
     ctx.lineWidth = 2.5 * s;
     ctx.beginPath(); ctx.arc(c.x, c.y, r * (1.7 + 0.35 * k), 0, Math.PI * 2); ctx.stroke();
+  }
+  // 甩鞭蓄势：锐利白金闪烁光环
+  if (whip) {
+    const wk = 0.5 + Math.sin(t * 28) * 0.5;
+    ctx.strokeStyle = 'rgba(255,248,180,' + (0.65 + 0.35 * wk).toFixed(2) + ')';
+    ctx.lineWidth = 2.6 * s;
+    ctx.beginPath(); ctx.arc(c.x, c.y, r * (1.45 + 0.25 * wk), 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
 }
@@ -1056,20 +1168,23 @@ function drawHammerBall(ctx, c, r) {
 function drawSwingHud(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
-  const s = app.w / 375;
+  const s = playScale(app);
   const w = app.w;
   const hud = screenRect(scene);
   const topH = hud.top;
   const t = num(scene.t, 0);
-  // 状态栏：一块从上往下渐隐的深色玻璃，下沿一道黄铜细线。
-  // 铺着关卡背景图时玻璃更透，背景的上面一截透出来
-  const glass = assetOf(scene, stageOf(g.wave).key) ? 0.8 : 1;
+  // 状态栏：高不透明深色玻璃，下沿一道黄铜细线与柔和投影，避免僵尸和链锤穿入状态栏文字底下
   const grad = ctx.createLinearGradient(0, 0, 0, topH);
-  grad.addColorStop(0, 'rgba(8,11,32,' + (0.96 * glass).toFixed(3) + ')');
-  grad.addColorStop(0.7, 'rgba(11,15,42,' + (0.82 * glass).toFixed(3) + ')');
-  grad.addColorStop(1, 'rgba(11,15,42,0)');
+  grad.addColorStop(0, 'rgba(8,11,32,0.97)');
+  grad.addColorStop(0.82, 'rgba(11,15,42,0.94)');
+  grad.addColorStop(1, 'rgba(11,15,42,0.90)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, topH);
+  const drop = ctx.createLinearGradient(0, topH, 0, topH + 10 * s);
+  drop.addColorStop(0, 'rgba(4,6,18,0.38)');
+  drop.addColorStop(1, 'rgba(4,6,18,0)');
+  ctx.fillStyle = drop;
+  ctx.fillRect(0, topH, w, 10 * s);
   const line = ctx.createLinearGradient(0, 0, w, 0);
   line.addColorStop(0, 'rgba(201,150,46,0)');
   line.addColorStop(0.5, 'rgba(201,150,46,0.85)');
@@ -1177,20 +1292,174 @@ function drawSwingHud(ctx, scene) {
   }
 }
 
-// 连击数字：甩出一片的时候跳出来，越大越亮
+// 连击数字：甩出一片的时候跳出来，越大越亮，附带段位徽章
 export function drawCombo(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
   if (!g || g.combo < 3 || g.comboTimer <= 0) return;
-  const s = app.w / 375;
+  const s = playScale(app);
   const left = g.comboTimer / SWING.comboWindow;
   const pop = Math.min(1, (1 - left) * 6 + 0.25);
   const size = (30 + Math.min(22, g.combo * 1.4)) * s * (0.7 + pop * 0.3);
+  const rank = g.combo >= 55 ? ['SS 毁灭', '#ff6b5e'] : g.combo >= 35 ? ['S 战神', '#ffe27a'] : g.combo >= 22 ? ['A 无双', '#c47bff'] : g.combo >= 12 ? ['B 狂抡', '#68d4ff'] : g.combo >= 5 ? ['C 好手', '#a8f0a4'] : null;
   ctx.save();
   ctx.globalAlpha = Math.min(1, left * 3);
   ctx.translate(app.w / 2, screenRect(scene).top + 56 * s);
   ctx.rotate(-0.06);
   outlinedText(ctx, g.combo + ' 连击', 0, 0, size, g.combo >= 10 ? '#ffb03a' : C.cream, { line: size * 0.16 });
+  if (rank) outlinedText(ctx, rank[0], 0, size * 0.78, 13 * s, rank[1], { line: 3 * s });
+  ctx.restore();
+}
+
+// ---- 新交互元素绘制：炸药桶 / 补给道具 / 酸液弹 / 闪电 / 暴走暗角 / 场外雷达 ----
+function drawBarrel(ctx, scene, b, s) {
+  const t = num(scene.t, 0);
+  const r = num(b.r, 20);
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  // 地面阴影与警戒圈
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.beginPath(); ctx.ellipse(0, r * 0.85, r * 0.9, r * 0.26, 0, 0, Math.PI * 2); ctx.fill();
+  const pulse = 0.5 + Math.sin(t * 5) * 0.5;
+  ctx.strokeStyle = 'rgba(255,110,48,' + (0.28 + 0.32 * pulse).toFixed(2) + ')';
+  ctx.lineWidth = 1.5 * s;
+  ctx.beginPath(); ctx.arc(0, 0, r * (1.2 + 0.15 * pulse), 0, Math.PI * 2); ctx.stroke();
+  // 红色铁桶
+  roundRect(ctx, -r * 0.74, -r * 0.86, r * 1.48, r * 1.72, 5 * s);
+  ctx.fillStyle = '#c83424'; ctx.fill();
+  ctx.strokeStyle = '#1b0d0b'; ctx.lineWidth = 2 * s; ctx.stroke();
+  // 两道金属箍
+  ctx.fillStyle = '#4f5660';
+  ctx.fillRect(-r * 0.76, -r * 0.44, r * 1.52, r * 0.2);
+  ctx.fillRect(-r * 0.76, r * 0.26, r * 1.52, r * 0.2);
+  // 黄色警示三角
+  ctx.fillStyle = '#ffe27a';
+  ctx.beginPath(); ctx.moveTo(0, -r * 0.2); ctx.lineTo(r * 0.32, r * 0.24); ctx.lineTo(-r * 0.32, r * 0.24); ctx.closePath(); ctx.fill();
+  // 顶部引信火花
+  ctx.strokeStyle = '#e8d8b0'; ctx.lineWidth = 2 * s;
+  ctx.beginPath(); ctx.moveTo(0, -r * 0.86); ctx.quadraticCurveTo(4 * s, -r * 1.18, 9 * s, -r * 1.08); ctx.stroke();
+  ctx.fillStyle = Math.sin(t * 24) > 0 ? '#ffffff' : '#ffe27a';
+  ctx.beginPath(); ctx.arc(9 * s, -r * 1.08, 3.6 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawPickup(ctx, scene, p, s) {
+  const t = num(scene.t, 0);
+  if (p.life < 3 && Math.sin(t * 20) < -0.1) return;
+  const r = num(p.r, 16);
+  const bob = Math.sin(t * 4.5 + p.x * 0.05) * 4 * s;
+  const meta = {
+    heal: { col: '#ff6b7d', icon: 'heart' },
+    charge: { col: '#8fe3ff', icon: 'bolt' },
+    magnet: { col: '#ffe27a', icon: 'magnet' },
+    shield: { col: '#68d4ff', icon: 'star' },
+  }[p.kind] || { col: '#ffe27a', icon: 'star' };
+  ctx.save();
+  ctx.translate(p.x, p.y + bob);
+  ctx.strokeStyle = meta.col;
+  ctx.lineWidth = 2 * s;
+  ctx.fillStyle = 'rgba(12,16,44,0.84)';
+  ctx.beginPath(); ctx.arc(0, 0, r * 1.08, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  drawIcon(ctx, meta.icon, 0, 0, r * 0.62, meta.col);
+  ctx.restore();
+}
+
+function drawAcidShot(ctx, e, s, t) {
+  const r = num(e.r, 10);
+  const col = e.deflected ? '#ffe27a' : '#8dff5e';
+  const rim = e.deflected ? '#ff8a2a' : '#246c18';
+  ctx.save();
+  // 拖尾
+  ctx.strokeStyle = e.deflected ? 'rgba(255,226,122,0.7)' : 'rgba(141,255,94,0.45)';
+  ctx.lineWidth = r * (e.deflected ? 1.5 : 1.0);
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(e.px == null ? e.x : e.px, e.py == null ? e.y : e.py); ctx.lineTo(e.x, e.y); ctx.stroke();
+  ctx.fillStyle = col;
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 2 * s;
+  ctx.beginPath(); ctx.arc(e.x, e.y, r * (1 + Math.sin(t * 18) * 0.1), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.beginPath(); ctx.arc(e.x - r * 0.3, e.y - r * 0.3, r * 0.25, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawLightningFx(ctx, list, s) {
+  if (!list || !list.length) return;
+  ctx.save();
+  for (const fx of list) {
+    const a = Math.max(0, fx.life / Math.max(0.01, fx.maxLife));
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = '#6effb8';
+    ctx.lineWidth = 4 * s;
+    ctx.beginPath();
+    const pts = fx.points;
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      const mx = (pts[i - 1].x + pts[i].x) / 2 + (Math.sin(i * 17 + fx.life * 90) * 14 * s);
+      const my = (pts[i - 1].y + pts[i].y) / 2 + (Math.cos(i * 13 + fx.life * 90) * 14 * s);
+      ctx.lineTo(mx, my);
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6 * s;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawOverdriveVignette(ctx, w, h, t, left) {
+  const pulse = 0.22 + Math.sin(t * 14) * 0.08;
+  const alpha = pulse * Math.min(1, left / 0.8);
+  const rg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.72);
+  rg.addColorStop(0, 'rgba(255,60,30,0)');
+  rg.addColorStop(1, 'rgba(255,70,24,' + alpha.toFixed(3) + ')');
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, w, h);
+}
+
+function drawOffscreenRadar(ctx, scene, hudTop, s) {
+  const g = scene.game;
+  const v = g.view;
+  const w = scene.app.w, h = scene.app.h;
+  const pad = 18 * s;
+  const cx = w / 2, cy = (hudTop + h) / 2;
+  const targets = [];
+  for (const sh of g.shots) {
+    if (sh.dead) continue;
+    if (sh.boss) targets.push({ x: sh.x, y: sh.y, col: '#ff5a4e', sz: 9 * s });
+    else if (sh.kind === 'gold') targets.push({ x: sh.x, y: sh.y, col: '#ffe27a', sz: 7.5 * s });
+  }
+  for (const p of (g.pickups || [])) {
+    if (!p.done && p.kind === 'heal') targets.push({ x: p.x, y: p.y, col: '#ff7c8a', sz: 6.5 * s });
+  }
+  for (const b of (g.barrels || [])) {
+    if (!b.dead) targets.push({ x: b.x, y: b.y, col: '#ff8f44', sz: 6.5 * s });
+  }
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, hudTop, w, h - hudTop); ctx.clip();
+  for (const tg of targets) {
+    const sx = tg.x - v.left, sy = tg.y - v.top;
+    if (sx >= 14 && sx <= w - 14 && sy >= hudTop + 14 && sy <= h - 14) continue;
+    const dx = sx - cx, dy = sy - cy;
+    const a = Math.atan2(dy, dx);
+    const ix = Math.max(pad, Math.min(w - pad, sx));
+    const iy = Math.max(hudTop + pad, Math.min(h - pad, sy));
+    ctx.save();
+    ctx.translate(ix, iy);
+    ctx.rotate(a);
+    ctx.fillStyle = tg.col;
+    ctx.strokeStyle = '#0e1018';
+    ctx.lineWidth = 1.6 * s;
+    ctx.beginPath();
+    ctx.moveTo(tg.sz, 0);
+    ctx.lineTo(-tg.sz * 0.7, -tg.sz * 0.68);
+    ctx.lineTo(-tg.sz * 0.4, 0);
+    ctx.lineTo(-tg.sz * 0.7, tg.sz * 0.68);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
   ctx.restore();
 }
 
@@ -1199,7 +1468,7 @@ export function drawResumeHint(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
   if (scene.touch || scene.overlay || g.state !== 'aim' || !(scene.resumeHint > 0)) return;
-  const s = app.w / 375;
+  const s = playScale(app);
   const alpha = Math.min(1, scene.resumeHint / 0.4) * (0.75 + Math.sin(num(scene.t, 0) * 5) * 0.25);
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -1211,7 +1480,7 @@ export function drawResumeHint(ctx, scene) {
 export function drawClearBanner(ctx, scene) {
   if (!(scene.clearBanner > 0)) return;
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const total = 4;
   const t = scene.clearBanner;
   // 前 0.3 秒从上滑入，最后 0.6 秒淡出
@@ -1256,7 +1525,7 @@ const stickColor = c => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + c[3] + 
 export function drawStick(ctx, scene) {
   const st = scene.stick;
   if (!st || scene.overlay) return;
-  const s = scene.app.w / 375;
+  const s = playScale(scene.app);
   const R = SWING.stickRadius * s;
   const kx = st.x + st.dx, ky = st.y + st.dy;
   const appear = Math.min(1, num(st.t, 0) / STICK_LOOK.fade);     // 刚按下时淡入
@@ -1295,7 +1564,7 @@ export function drawStick(ctx, scene) {
 export function drawSwingGuide(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
-  const s = app.w / 375;
+  const s = playScale(app);
   const bw = app.w * 0.8, bh = 96 * s;
   // 放在场地上方：那里是空的，不会挡住链锤、链条和脑子
   const bx = (app.w - bw) / 2, by = screenRect(scene).top + 26 * s;
@@ -1314,15 +1583,14 @@ export function drawSwingGuide(ctx, scene) {
   ctx.fillText(stick ? '甩得越快越痛，别让僵尸碰到脑子' : '一只被打爆会炸飞旁边的，连得越多金币越多', app.w / 2, by + 79 * s);
 }
 
-// 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出。
-// 摇杆操作时画在屏幕下方（拇指常放的位置），示意「按在这里转圈」；真的按下去之后摇杆自己出现，这个示意就不画了
+// 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出
 export function drawFingerHint(ctx, scene) {
   const g = scene.game;
   if (!scene.finger || scene.overlay || g.state !== 'aim') return;
   const fade = Math.max(0, 1 - g.stats.kills / 3);
   if (fade <= 0) return;
   const app = scene.app;
-  const s = app.w / 375;
+  const s = playScale(app);
   const stick = scene.control === 'stick';
   if (stick && scene.stick) return;
   const cx = stick ? app.w / 2 : g.pivot.x - (g.world ? g.view.left : 0);
@@ -1330,6 +1598,12 @@ export function drawFingerHint(ctx, scene) {
   const r = (stick ? SWING.stickRadius : 54) * s;
   const a = num(scene.t, 0) * 3.4;
   ctx.save();
+  const hudTop = screenRect(scene).top;
+  if (hudTop > 0 && hudTop < scene.app.h) {
+    ctx.beginPath();
+    ctx.rect(0, hudTop, scene.app.w, scene.app.h - hudTop);
+    ctx.clip();
+  }
   ctx.globalAlpha = fade;
   // 要画的圆
   ctx.strokeStyle = 'rgba(255,243,214,0.22)';
@@ -1357,7 +1631,7 @@ export function drawPlayToast(ctx, scene) {
   const app = scene.app;
   const t = scene.toast;
   if (!t) return;
-  const s = app.w / 375;
+  const s = playScale(app);
   const a = t.t < 0.2 ? t.t / 0.2 : t.t > 1.5 ? Math.max(0, (2 - t.t) / 0.5) : 1;
   const rise = Math.min(1, t.t / 0.3);
   ctx.save();

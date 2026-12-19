@@ -14,9 +14,9 @@ const SKILL_ICONS = { sharp: 'sharp', balls: 'giant', life: 'boss_vital', gold: 
 const SLOT = 'rgba(6,8,26,0.6)';           // 深色底槽
 const DISABLED = 'rgba(6,8,26,0.55)';      // 不可点的小按钮底色
 
-// 黄铜按钮上的价格：深色圆底 + 金币，避免铜色金币和黄铜按钮混在一起
-function coinOnBrass(ctx, cx, cy, r) {
-  medallion(ctx, cx, cy, r, 'rgba(201,150,46,0.85)');
+// 黄铜按钮上的价格：深色圆底 + 金币，避免铜色金币和黄铜按钮混在一起；金币不够时压暗描边
+function coinOnBrass(ctx, cx, cy, r, dim) {
+  medallion(ctx, cx, cy, r, dim ? 'rgba(150,158,205,0.45)' : 'rgba(201,150,46,0.85)');
   drawIcon(ctx, 'coin', cx, cy, r * 0.62);
 }
 
@@ -34,7 +34,7 @@ export class Talents {
   // 每一项天赋的位置
   rows(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const h = 118 * s, gap = 12 * s;
     return TALENTS.map((t, i) => ({ t, x: b.x, y: b.y + i * (h + gap) - this.frame.scroll, w: b.w, h }));
   }
@@ -51,7 +51,7 @@ export class Talents {
     this.press = null;
     for (const r of this.rows(app)) {
       // 升级按钮在每一行的最右侧
-      const s = scaleOf(app.w);
+      const s = scaleOf(app.w, app.h);
       const btn = { x: r.x + r.w - 108 * s, y: r.y + r.h - 54 * s, w: 96 * s, h: 42 * s };
       if (x >= btn.x && x <= btn.x + btn.w && y >= btn.y && y <= btn.y + btn.h) { this.press = r.t.id; return; }
     }
@@ -67,7 +67,7 @@ export class Talents {
     if (!p || this.frame.moved) return;
     const r = this.rows(app).find(row => row.t.id === p);
     if (!r) return;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const btn = { x: r.x + r.w - 108 * s, y: r.y + r.h - 54 * s, w: 96 * s, h: 42 * s };
     if (x < btn.x || x > btn.x + btn.w || y < btn.y || y > btn.y + btn.h) return;
     const res = app.meta.buyTalent(p);
@@ -78,7 +78,7 @@ export class Talents {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const rows = this.rows(app);
     const total = rows.length * (118 * s + 12 * s);
@@ -123,17 +123,18 @@ export class Talents {
     ctx.font = font(13 * s, 700);
     ctx.textAlign = 'right';
     ctx.fillText(maxed ? '已满级' : '等级 ' + lv + ' / ' + t.max, x + w - 16 * s, y + 22 * s);
-    // 效果说明：占满图标右侧到按钮左侧的宽度，最多一行
+    // 效果说明：占满图标右侧到按钮左侧的宽度，避免贴到按钮
     const text = this.describe(t, lv, s);
     ctx.fillStyle = C.creamDim;
     ctx.font = font(13 * s, 400);
-    const lines = wrapText(ctx, text, w - 82 * s - 24 * s, 2);
+    const lines = wrapText(ctx, text, w - 82 * s - 116 * s, 2);
     drawLines(ctx, lines, x + 82 * s, y + 36 * s, 17 * s);
     // 等级条：在说明文字下方，宽度到按钮左侧为止
     progressBar(ctx, x + 20 * s, y + h - 30 * s, w - 150 * s, 8 * s, lv / t.max, C.xpTeal, { frame: true });
     // 升级按钮
     const bx = x + w - 108 * s, by = y + h - 54 * s, bw = 96 * s, bh = 42 * s;
     const pressed = this.press === t.id;
+    const afford = app.save.data.coins >= cost;
     if (maxed) {
       ctx.fillStyle = DISABLED;
       roundRect(ctx, bx, by, bw, bh, 10 * s); ctx.fill();
@@ -143,9 +144,11 @@ export class Talents {
       ctx.fillText('已满', bx + bw / 2, by + bh / 2 + 1);
     } else {
       const oy = pressed ? 3 : 0;
-      brassButton(ctx, bx, by, bw, bh, null, pressed ? 1 : 0, { textColor: C.ink });
-      coinOnBrass(ctx, bx + 21 * s, by + bh / 2 - oy, 9 * s);
-      ctx.fillStyle = C.ink; ctx.font = font(13 * s, 900); ctx.textAlign = 'left';
+      const btnOpts = afford ? { textColor: C.ink } : { top: '#3c4370', bottom: '#222748', side: '#13162e' };
+      brassButton(ctx, bx, by, bw, bh, null, pressed ? 1 : 0, btnOpts);
+      coinOnBrass(ctx, bx + 21 * s, by + bh / 2 - oy, 9 * s, !afford);
+      ctx.fillStyle = afford ? C.ink : 'rgba(217,195,155,0.62)';
+      ctx.font = font(13 * s, 900); ctx.textAlign = 'left';
       ctx.fillText(String(cost), bx + 33 * s, by + bh / 2 + 1 - oy);
     }
   }
@@ -163,18 +166,19 @@ export class Talents {
     const need = every - lv % every;
     const curText = label + ' +' + cur + unit;
     if (lv >= max) return curText + '，已满级';
-    if (cur === 0) return '再升 ' + need + ' 级：' + label + ' +' + gain + unit;
-    return curText + '，再升 ' + need + ' 级 +' + gain + unit;
+    const prog = lv % every > 0 ? '（进度 ' + (lv % every) + '/' + every + '）' : '';
+    if (cur === 0) return '再升 ' + need + ' 级：' + label + ' +' + gain + unit + prog;
+    return curText + '，再升 ' + need + ' 级 +' + gain + unit + prog;
   }
 
   // 数值与 game/swing.js 里的实际规则一致；上限从 TALENTS 取
   describe(t, lv) {
     switch (t.id) {
       case 'sharp': return Talents.lineText('链锤伤害', 8, lv, t.max);
-      case 'balls': return Talents.tierText('锤头变大', 3, 6, '%', lv, t.max);
-      case 'life': return Talents.tierText('起始生命', 4, 1, ' 点', lv, t.max);
+      case 'balls': return Talents.lineText('锤头变大', 2, lv, t.max);
+      case 'life': return Talents.tierText('起始生命', 5, 1, ' 点', lv, t.max);
       case 'gold': return Talents.lineText('金币获取', 10, lv, t.max);
-      case 'bounce': return Talents.tierText('手臂发力', 3, 12, '%', lv, t.max);
+      case 'bounce': return Talents.lineText('手臂发力', 4, lv, t.max);
       case 'luck': return Talents.lineText('高稀有度概率', 2, lv, t.max);
       default: return t.desc;
     }
@@ -187,7 +191,7 @@ export class Talents {
     ctx.globalAlpha = a;
     ctx.font = font(14 * s, 700);
     const tw = ctx.measureText(this.toast.text).width + 32 * s;
-    const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 90 * s;
+    const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 54 * s;
     ctx.fillStyle = 'rgba(8,10,32,0.92)';
     roundRect(ctx, x, y, tw, 36 * s, 18 * s); ctx.fill();
     ctx.fillStyle = C.cream; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';

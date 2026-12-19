@@ -14,7 +14,7 @@ export class Checkin {
     this.burst = 0;       // 签到成功时的放大动效
   }
 
-  enter() { this.press = null; this.toast = null; this.t = 0; this.burst = 0; }
+  enter() { this.press = null; this.toast = null; this.t = 0; this.burst = 0; this.frame.scroll = 0; }
 
   update(dt) {
     this.t += dt;
@@ -25,7 +25,7 @@ export class Checkin {
   // 7 个日子的格子，排成两行：前 4 个一行，后 3 个一行
   cells(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const st = app.meta.checkinState();
     const gap = 10 * s;
     const cw = (b.w - gap * 3) / 4;
@@ -43,14 +43,14 @@ export class Checkin {
 
   mainBtn(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const w = b.w - 40 * s, h = 54 * s;
     return { x: b.x + 20 * s, y: b.y + 22 * s + 2 * (110 * s + 10 * s) + 30 * s, w, h };
   }
 
   makeupBtn(app) {
     const m = this.mainBtn(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     return { x: m.x, y: m.y + m.h + 12 * s, w: m.w, h: 44 * s };
   }
 
@@ -59,11 +59,12 @@ export class Checkin {
     if (this.frame.onDown(app, x, y)) { this.press = 'back'; return; }
     this.press = null;
     const st = app.meta.checkinState();
+    const dy = this.frame.scroll;
     const m = this.mainBtn(app);
-    if (x >= m.x && x <= m.x + m.w && y >= m.y && y <= m.y + m.h) { this.press = 'main'; return; }
-    if (st.todayDone) {
+    if (x >= m.x && x <= m.x + m.w && y >= m.y - dy && y <= m.y - dy + m.h) { this.press = 'main'; return; }
+    if (st.todayDone && st.missed > 0) {
       const mk = this.makeupBtn(app);
-      if (x >= mk.x && x <= mk.x + mk.w && y >= mk.y && y <= mk.y + mk.h) this.press = 'makeup';
+      if (x >= mk.x && x <= mk.x + mk.w && y >= mk.y - dy && y <= mk.y - dy + mk.h) this.press = 'makeup';
     }
   }
 
@@ -76,7 +77,8 @@ export class Checkin {
     const back = this.frame.onUp();
     if (back && p === 'back') { app.sound.uiBack(); app.go('home'); return; }
     if (!p || this.frame.moved) return;
-    const inside = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    const dy = this.frame.scroll;
+    const inside = (r) => x >= r.x && x <= r.x + r.w && y >= r.y - dy && y <= r.y - dy + r.h;
     if (p === 'main' && inside(this.mainBtn(app))) {
       const res = app.meta.checkin();
       if (res.ok) { app.sound.win(); app.vibrate('medium'); this.burst = 1; showToast(this, '签到成功！获得 ' + res.reward.coins + ' 金币' + (res.reward.gems ? ' 和 ' + res.reward.gems + ' 钻石' : '')); }
@@ -91,10 +93,18 @@ export class Checkin {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const st = app.meta.checkinState();
     const b = this.frame.body(app);
+    const showMakeup = st.todayDone && st.missed > 0;
+    const m = this.mainBtn(app);
+    const lastBtn = showMakeup ? this.makeupBtn(app) : m;
+    const tipY = lastBtn.y + lastBtn.h + 28 * s;
+    this.frame.setContentHeight((tipY + 64 * s) - b.y, app);
+    this.frame.beginClip(ctx, app);
+    ctx.save();
+    ctx.translate(0, -this.frame.scroll);
     // 标题下的说明
     ctx.fillStyle = C.creamDim;
     ctx.font = font(13 * s, 400);
@@ -103,7 +113,6 @@ export class Checkin {
     ctx.fillText('每 7 天一轮，第 7 天有大奖', app.w / 2, b.y + 6 * s);
     for (const c of this.cells(app)) this.cell(ctx, c, s);
     // 主按钮
-    const m = this.mainBtn(app);
     const pressed = this.press === 'main' ? 1 : 0;
     const k = 1 + 0.05 * Math.sin(this.burst * Math.PI);
     ctx.save();
@@ -113,8 +122,8 @@ export class Checkin {
     if (st.todayDone) woodButton(ctx, m.x, m.y, m.w, m.h, '今天已签到', pressed, { size: 17 * s });
     else brassButton(ctx, m.x, m.y, m.w, m.h, '签到', pressed, { size: 20 * s });
     ctx.restore();
-    // 补签按钮：只在今天已签并且有漏签时出现
-    if (st.todayDone) {
+    // 补签按钮：只在今天已签并且真正有漏签时出现
+    if (showMakeup) {
       const mk = this.makeupBtn(app);
       const mkPressed = this.press === 'makeup' ? 1 : 0;
       woodButton(ctx, mk.x, mk.y, mk.w, mk.h, null, mkPressed, {});
@@ -127,7 +136,6 @@ export class Checkin {
       ctx.fillText('补签漏掉的日子（10 钻石）', mk.x + mk.w / 2 - 40 * s, mk.y + mk.h / 2 + 1 - oy);
     }
     // 底部：规则说明与鼓励
-    const tipY = this.makeupBtn(app).y + this.makeupBtn(app).h + 36 * s;
     const tip = st.claimed >= 6 ? '下一次签到就能领到 800 金币和 20 钻石' : '已经签到 ' + st.claimed + ' 天，再签 ' + (7 - st.claimed) + ' 天可以领到大奖';
     ctx.fillStyle = C.brassLight;
     ctx.font = font(15 * s, 700);
@@ -138,6 +146,8 @@ export class Checkin {
     ctx.font = font(13 * s, 400);
     ctx.fillText('漏签的日子可以用钻石补上', app.w / 2, tipY + 26 * s);
     ctx.fillText('签满 7 天后，从第 1 天重新开始一轮', app.w / 2, tipY + 48 * s);
+    ctx.restore();
+    this.frame.endClip(ctx);
     drawToast(ctx, app, this);
   }
 

@@ -78,14 +78,30 @@ Meta.prototype.claimAchievements = function () {
 // 本轮签到的进度。每 7 天为一轮。
 Meta.prototype.checkinState = function (now) {
   const d = this.data;
-  const month = Save.monthKey(now);
+  const ts = now == null ? Date.now() : now;
+  const month = Save.monthKey(ts);
+  const today = Save.dayKey(ts);
   let days = d.checkinDays;
-  // 换月后重新开始一轮
-  if (d.checkinMonth !== month) { d.checkinMonth = month; d.checkinDays = []; days = d.checkinDays; this.save.mark(); }
+  // 换月或签满 7 天后新的一天重新开始一轮
+  if (d.checkinMonth !== month || (days.length >= 7 && days.indexOf(today) < 0)) {
+    d.checkinMonth = month;
+    d.checkinDays = [];
+    days = d.checkinDays;
+    this.save.mark();
+  }
   const claimed = days.length;
-  const todayDone = days.indexOf(Save.dayKey(now)) >= 0;
+  const todayDone = days.indexOf(today) >= 0;
   const nextIndex = Math.min(6, claimed);
-  return { claimed, todayDone, nextIndex, rewards: CHECKIN };
+  // 计算本轮漏签天数：从本轮第一次签到到今天经过的天数 - 已签天数
+  const dated = days.filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort();
+  let missed = 0;
+  if (dated.length) {
+    const first = new Date(dated[0] + 'T00:00:00');
+    const cur = new Date(ts); cur.setHours(0, 0, 0, 0);
+    const elapsed = Math.max(1, Math.round((cur - first) / 86400000) + 1);
+    missed = Math.max(0, Math.min(7, elapsed) - days.length);
+  }
+  return { claimed, todayDone, nextIndex, missed, rewards: CHECKIN };
 };
 
 Meta.prototype.checkin = function (now) {
@@ -118,16 +134,13 @@ Meta.prototype.claimFreeAd = function (now) {
 // 补签：花钻石把本轮里漏掉的天数补上。只补到昨天为止。
 Meta.prototype.makeupCheckin = function (now) {
   const d = this.data;
-  const st = this.checkinState(now);
-  // 漏签的天数 = 本轮已过的天数 - 已签天数
-  const first = new Date(now); first.setHours(0, 0, 0, 0); first.setDate(first.getDate() - 6);
-  const elapsedDays = Math.round((new Date(now).setHours(0, 0, 0, 0) - first) / 86400000) + 1;
-  const missed = Math.max(0, Math.min(6, elapsedDays) - st.claimed);
-  if (missed <= 0) return { ok: false, reason: 'none' };
+  const ts = now == null ? Date.now() : now;
+  const st = this.checkinState(ts);
+  if (st.missed <= 0) return { ok: false, reason: 'none' };
   if (this.data.gems < DAILY_GEMS_COST) return { ok: false, reason: 'poor', cost: DAILY_GEMS_COST };
   this.save.addGems(-DAILY_GEMS_COST);
   // 补签不发奖励，只推进进度
-  d.checkinDays.push('makeup-' + Date.now());
+  d.checkinDays.push('makeup-' + ts);
   this.save.save();
   return { ok: true };
 };

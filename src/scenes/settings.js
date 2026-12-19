@@ -28,14 +28,14 @@ export class Settings {
   // 因为说明文字要占满整行宽度，两段式选择只能放在标题那一行的右侧
   rows(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     return ROW_KEYS.map((key, i) => ({ key, x: b.x, y: b.y + i * 84 * s, w: b.w, h: (key === 'control' ? 84 : 72) * s }));
   }
 
   // 「操作方式」那一行里两段的位置：右对齐，离右边缘和开关一样是 18
   segments(app) {
     const r = this.rows(app)[TOGGLES.length];
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const total = SEGMENTS.reduce((n, g) => n + g.w, 0) * s;
     let x = r.x + r.w - 18 * s - total;
     return SEGMENTS.map(g => {
@@ -48,7 +48,7 @@ export class Settings {
   // 「重新开始」按钮：排在第四行下面，比原来整体下移一行
   resetBtn(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     return { x: b.x + 20 * s, y: b.y + ROW_KEYS.length * 84 * s + 30 * s, w: b.w - 40 * s, h: 50 * s };
   }
 
@@ -115,7 +115,7 @@ export class Settings {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const st = app.save.data.settings;
     const labels = { music: '背景音乐', sfx: '游戏音效', vibrate: '震动反馈' };

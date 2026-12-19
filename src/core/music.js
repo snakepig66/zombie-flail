@@ -28,6 +28,7 @@ export class Music {
     this.timer = null;
     this.step = 0;
     this.ready = false;
+    this.intensity = 'normal'; // normal / boss / overdrive
   }
 
   unlock() {
@@ -51,21 +52,30 @@ export class Music {
     if (this.ready) this._start(name);
   }
 
+  setIntensity(level) {
+    if (level !== 'normal' && level !== 'boss' && level !== 'overdrive') return;
+    this.intensity = level;
+  }
+
   _start(name) {
     this._stopTimer();
     this.step = 0;
     this.melody = name === 'battle' ? BATTLE : MENU;
-    this.beat = name === 'battle' ? 0.36 : BEAT;
+    const baseBeat = name === 'battle' ? 0.36 : BEAT;
     const tick = () => {
       if (!this.enabled) return;
+      const inten = name === 'battle' ? this.intensity : 'normal';
+      const beat = inten === 'overdrive' ? baseBeat * 0.78 : inten === 'boss' ? baseBeat * 0.88 : baseBeat;
       const i = this.step % this.melody.length;
-      this._note(hz(this.melody[i]), this.beat * 0.9, 'triangle', 0.5);
+      const f = hz(this.melody[i]);
+      this._note(f, beat * 0.9, inten === 'overdrive' ? 'sawtooth' : 'triangle', inten === 'overdrive' ? 0.34 : 0.5);
       // 每 4 拍加一个低音
-      if (i % 4 === 0) this._note(hz(this.melody[i]) / 2, this.beat * 3.2, 'sine', 0.6);
-      // 对局曲加轻微的节拍
-      if (this.melody === BATTLE && i % 2 === 1) this._note(110, 0.05, 'square', 0.12);
+      if (i % 4 === 0) this._note(f / 2, beat * 3.0, inten === 'boss' ? 'sawtooth' : 'sine', inten === 'normal' ? 0.6 : 0.42);
+      // 对局曲加节奏脉冲（Boss / 暴走时更紧）
+      if (this.melody === BATTLE && i % 2 === 1) this._note(inten === 'overdrive' ? 146 : 110, 0.055, 'square', inten === 'overdrive' ? 0.17 : 0.12);
+      if (this.melody === BATTLE && inten === 'overdrive' && i % 4 === 2) this._note(f * 2, beat * 0.4, 'triangle', 0.14);
       this.step++;
-      this.timer = setTimeout(tick, this.beat * 1000);
+      this.timer = setTimeout(tick, beat * 1000);
     };
     tick();
   }

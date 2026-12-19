@@ -24,7 +24,7 @@ export class Quests {
   // 把任务进度填成不同状态，方便截图检查
   rows(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const h = ROW_H * s;
     return app.meta.todayQuests().map((q, i) => {
       const y = b.y + i * (h + GAP * s);
@@ -67,7 +67,7 @@ export class Quests {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const rows = this.rows(app);
     this.frame.setContentHeight(rows.length * (ROW_H * s + GAP * s), app);

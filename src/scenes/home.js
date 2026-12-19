@@ -2,13 +2,13 @@
 // 布局自上而下：货币栏、正在自动打一局的标题区、开始按钮、四个功能入口、成就与排行榜。
 // 标题区里的微缩对局用的是真实的规则层（Swing），只是手指由一段周期动作代替，让人一眼看懂玩法。
 
-import { C, font, scaleOf } from '../ui/theme.js';
+import { C, font, scaleOf, contentBox } from '../ui/theme.js';
 import { nightSky } from '../ui/backdrop.js';
 import { woodPanel, brassButton, woodButton, glassButton, arcText, chip, medallion, titleText, roundRect, fitText } from '../ui/widgets.js';
 import { drawIcon } from '../ui/icons.js';
 import { drawSprite, drawBackdrop } from '../ui/sprites.js';
 import { Particles } from '../core/particles.js';
-import { BALL_BY_ID, FREE_AD_COINS } from '../game/data.js';
+import { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS } from '../game/data.js';
 import { Swing } from '../game/swing.js';
 import { pendingChallenge } from '../game/challenge.js';
 import { dailyLeft } from '../game/daily.js';
@@ -57,12 +57,11 @@ export class Home {
 
   layout() {
     const w = this.app.w, h = this.app.h;
-    const s = scaleOf(w);
+    const s = scaleOf(w, h);
     const top = this.app.safeTop;
     const bottom = h - this.app.safeBottom;
     const cap = this.app.capsuleRight;
-    const side = Math.max(12, w * 0.04);
-    const cw = w - side * 2;
+    const { side, cw } = contentBox(w, s);
     // 底部区域自下而上排列：底栏、四个入口、开始按钮
     const rowH = 44 * s;
     const rowY = bottom - rowH - 12 * s;
@@ -97,7 +96,7 @@ export class Home {
       challenge: { x: side + cw * 0.18, y: heroY + heroH * 0.2 + 38 * s, w: cw * 0.64, h: 28 * s },
       board: { x: side, y: rowY, w: cw, h: rowH },
       achievements: { x: side, y: rowY, w: cw * 0.49, h: rowH },
-      settings: { x: w - cap - 44 * s, y: top + 8, w: 40 * s, h: 40 * s },
+      settings: { x: cap > 0 ? w - cap - 44 * s : side + cw - 40 * s, y: top + 8, w: 40 * s, h: 40 * s },
     };
   }
 
@@ -349,7 +348,7 @@ export class Home {
 
   // 开始按钮旁边的「看视频领金币」小按钮
   freeAdButton(ctx, r) {
-    const s = scaleOf(this.app.w);
+    const s = scaleOf(this.app.w, this.app.h);
     const ready = this.app.meta.freeAdReady();
     woodButton(ctx, r.x, r.y, r.w, r.h, '', this.press === 'freead' ? 1 : 0);
     ctx.save();
@@ -372,8 +371,15 @@ export class Home {
     }
   }
 
+  hasEntryBadge(id) {
+    if (id === 'daily') return dailyLeft(this.app.save, Date.now()) > 0;
+    if (id === 'checkin') return !this.app.meta.checkinState().todayDone;
+    if (id === 'quests') return this.app.meta.todayQuests().some(q => q.done && !q.claimed);
+    return false;
+  }
+
   entry(ctx, e, pressed) {
-    const s = scaleOf(this.app.w);
+    const s = scaleOf(this.app.w, this.app.h);
     const oy = pressed ? 2 : 0;
     woodPanel(ctx, e.x, e.y + oy, e.w, e.h, { radius: 14 * s, shadow: false, top: pressed ? '#1c2256' : '#2f3878', bottom: pressed ? '#0f1334' : '#161b48' });
     // 图标坐在黄铜圈里
@@ -385,8 +391,8 @@ export class Home {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(e.label, e.x + e.w / 2, e.y + oy + 49 * s);
-    // 每日挑战今天还有次数：角上一个呼吸的小红点
-    if (e.id === 'daily' && dailyLeft(this.app.save, Date.now()) > 0) {
+    // 有可领奖励或剩余挑战次数：角上一个呼吸的小红点
+    if (this.hasEntryBadge(e.id)) {
       const k = 0.55 + Math.sin(this.t * 5) * 0.45;
       ctx.fillStyle = 'rgba(255,90,78,' + (0.5 + k * 0.5).toFixed(2) + ')';
       ctx.beginPath(); ctx.arc(e.x + e.w - 9 * s, e.y + oy + 9 * s, 4 * s, 0, Math.PI * 2); ctx.fill();
@@ -501,12 +507,25 @@ export class Home {
     ctx.fillStyle = C.cream;
     ctx.font = font(13 * s, 800);
     ctx.fillText(ball.name, bx + 38 * s, by + 1);
+    const eff = BALL_EFFECT_INFO[ball.effect || 'none'];
+    const nameW = ctx.measureText(ball.name).width;
+    let rightStart = bx + 38 * s + nameW + 6 * s;
+    if (eff) {
+      ctx.font = font(9.5 * s, 800);
+      const tw = ctx.measureText(eff.tag).width + 10 * s;
+      ctx.fillStyle = eff.color + '26';
+      roundRect(ctx, rightStart, by - 7.5 * s, tw, 15 * s, 7.5 * s); ctx.fill();
+      ctx.strokeStyle = eff.color; ctx.lineWidth = 0.9; ctx.stroke();
+      ctx.fillStyle = eff.color; ctx.textAlign = 'center';
+      ctx.fillText(eff.tag, rightStart + tw / 2, by + 0.5);
+      rightStart += tw + 6 * s;
+    }
     // 被动说明太长时缩小字号，保证完整显示
     ctx.fillStyle = C.creamDim;
-    const maxW = boxW - 38 * s - 110 * s;
-    let size = 11 * s;
+    const maxW = Math.max(40 * s, (bx + boxW - 14 * s) - rightStart - 4 * s);
+    let size = 10.5 * s;
     ctx.font = font(size, 400);
-    while (ctx.measureText(ball.passive).width > maxW && size > 8.5 * s) { size -= 0.5 * s; ctx.font = font(size, 400); }
+    while (ctx.measureText(ball.passive).width > maxW && size > 8 * s) { size -= 0.5 * s; ctx.font = font(size, 400); }
     ctx.textAlign = 'right';
     ctx.fillText(ball.passive, bx + boxW - 14 * s, by + 1);
   }

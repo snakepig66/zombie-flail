@@ -3,8 +3,8 @@
 
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawChoices } from '../src/scenes/playOverlays.js';
-import { choiceRects, hitChoice, attrMaxScroll, attrBand } from '../src/scenes/playLayout.js';
+import { drawChoices, drawResult, drawRevive, drawPause } from '../src/scenes/playOverlays.js';
+import { choiceRects, hitChoice, attrMaxScroll, attrBand, overlayRects, playScale } from '../src/scenes/playLayout.js';
 import { SWING_RELIC_BY_ID, SWING_TWIN, RARITY, RARITY_KEYS } from '../src/game/data.js';
 import { setIconAssets } from '../src/ui/icons.js';
 import { C } from '../src/ui/theme.js';
@@ -55,7 +55,7 @@ afterEach(() => { setIconAssets(null); });
 // 假的升级界面：app 给出屏幕尺寸与安全区，battle 给出选项、等级和已拿的层数
 function makeScene(w, h, choices, opts) {
   const o = opts || {};
-  const app = { w, h, dpr: 2, safeTop: o.safeTop || 0, safeBottom: o.safeBottom || 0, capsuleRight: 0 };
+  const app = { w, h, dpr: 2, safeTop: o.safeTop || 0, safeBottom: o.safeBottom || 0, capsuleRight: 0, platform: { hasRewardedAd: () => !!o.rewarded } };
   const battle = {
     state: 'levelup',
     level: o.level == null ? 3 : o.level,
@@ -263,4 +263,44 @@ test('认不出来的强化 id 不会让界面崩掉', () => {
   const rects = choiceRects(scene);
   assert.ok(textsIn(ctx, rects[1]).includes(SWING_RELIC_BY_ID.wind.name), '旁边那张照常画');
   assert.deepEqual(textsIn(ctx, rects[0]), [], '认不出来的那张不画任何文字');
+});
+
+test('宽屏与矮屏下结算/复活/暂停弹层和升级卡片都完整留在屏幕内', () => {
+  const lines3 = [
+    { icon: 'trophy', color: '#6fd66b', text: '新成就：初次挥锤 等 2 项' },
+    { icon: 'star', color: '#ffe27a', text: '今日最好 第 8 波 · 奖励 +25' },
+    { icon: 'bolt', color: '#ff9a8a', text: '挑战成功！超过了好友' },
+  ];
+  for (const [w, h] of [[844, 817], [844, 500]]) {
+    // 四张升级卡片
+    const lvlScene = makeScene(w, h, FOUR);
+    const rects = choiceRects(lvlScene);
+    assert.equal(rects.length, 4);
+    for (const r of rects) {
+      assert.ok(r.y >= 0 && r.y + r.h <= h, w + 'x' + h + ' 升级卡片不应当溢出屏幕');
+    }
+    assert.doesNotThrow(() => drawChoices(makeCtx(), lvlScene));
+
+    // 三种弹层
+    for (const [overlay, drawFn, rewarded] of [
+      ['result', drawResult, true],
+      ['revive', drawRevive, true],
+      ['pause', drawPause, false],
+    ]) {
+      const sc = makeScene(w, h, FOUR, { rewarded });
+      sc.overlay = overlay;
+      sc.result = { won: false, wave: 8, kills: 99, level: 5, coins: 120, maxCombo: 18, lines: lines3 };
+      const R = overlayRects(sc);
+      assert.ok(R.panel.y >= 0 && R.panel.y + R.panel.h <= h + 0.01, w + 'x' + h + ' ' + overlay + ' 弹层应当完整在屏内，实际 y=' + R.panel.y + ' bottom=' + (R.panel.y + R.panel.h));
+      assert.doesNotThrow(() => drawFn(makeCtx(), sc));
+    }
+  }
+  // 标准竖屏 390×844 保持原比例（s = 390 / 375）
+  const pScene = makeScene(390, 844, FOUR);
+  assert.equal(playScale(pScene.app), 390 / 375);
+  pScene.overlay = 'result';
+  pScene.result = { won: false, wave: 1, kills: 0, level: 1, coins: 0, maxCombo: 0, lines: [] };
+  const pr = overlayRects(pScene);
+  assert.equal(pr.s, 390 / 375);
+  assert.ok(Math.abs(pr.panel.h - 418 * (390 / 375)) < 0.01);
 });

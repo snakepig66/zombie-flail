@@ -41,7 +41,7 @@ export class Daily {
   // 页面各部分的矩形（还没滚动时的位置）。绘制和点击都从这里取，两边对得上。
   layout(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const gap = 12 * s;
     const head = { y: b.y, h: 46 * s };                                        // 顶部说明
     const mod = { x: b.x, y: head.y + head.h, w: b.w, h: 104 * s };            // 今日词条

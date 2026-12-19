@@ -1,20 +1,20 @@
 // 链锤页：解锁并装备链锤。每种链锤有一个被动效果。
 
 import { C, font, scaleOf } from '../ui/theme.js';
-import { woodPanel, brassButton, woodButton, roundRect, shade, wrapText, drawLines, medallion } from '../ui/widgets.js';
+import { woodPanel, brassButton, woodButton, roundRect, shade, fitText, medallion } from '../ui/widgets.js';
 import { drawIcon } from '../ui/icons.js';
 import { drawSprite } from '../ui/sprites.js';
 import { PageFrame } from './pageFrame.js';
-import { BALLS } from '../game/data.js';
+import { BALLS, BALL_EFFECT_INFO } from '../game/data.js';
 
 const ROW_H = 124;
 const GAP = 12;
 const SLOT = 'rgba(6,8,26,0.6)';           // 深色底槽
 const DISABLED = 'rgba(6,8,26,0.55)';      // 不可点的小按钮底色
 
-// 黄铜按钮上的价格：深色圆底 + 金币，避免铜色金币和黄铜按钮混在一起
-function coinOnBrass(ctx, cx, cy, r) {
-  medallion(ctx, cx, cy, r, 'rgba(201,150,46,0.85)');
+// 黄铜按钮上的价格：深色圆底 + 金币，避免铜色金币和黄铜按钮混在一起；金币不够时压暗描边
+function coinOnBrass(ctx, cx, cy, r, dim) {
+  medallion(ctx, cx, cy, r, dim ? 'rgba(150,158,205,0.45)' : 'rgba(201,150,46,0.85)');
   drawIcon(ctx, 'coin', cx, cy, r * 0.62);
 }
 
@@ -31,7 +31,7 @@ export class Balls {
   // 每种链锤的行与按钮位置（未滚动的坐标）
   rows(app) {
     const b = this.frame.body(app);
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     const h = ROW_H * s;
     return BALLS.map((ball, i) => {
       const y = b.y + i * (h + GAP * s);
@@ -80,7 +80,7 @@ export class Balls {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w);
+    const s = scaleOf(app.w, app.h);
     this.frame.drawTop(ctx, app);
     const rows = this.rows(app);
     this.frame.setContentHeight(rows.length * (ROW_H * s + GAP * s), app);
@@ -122,10 +122,25 @@ export class Balls {
     ctx.fillStyle = owned ? C.cream : C.creamDim;
     ctx.font = font(20 * s, 900);
     ctx.fillText(ball.name, x + 92 * s, y + 34 * s);
-    // 被动：只在按钮上方的宽度内显示
+    // 元素特性标签
+    const eff = BALL_EFFECT_INFO[ball.effect || 'none'];
+    if (eff) {
+      const tx = x + 92 * s + ctx.measureText(ball.name).width + 8 * s;
+      ctx.font = font(10 * s, 800);
+      const tw = ctx.measureText(eff.tag).width + 12 * s;
+      if (tx + tw < x + w - 10 * s) {
+        ctx.fillStyle = 'rgba(8,10,32,0.75)';
+        roundRect(ctx, tx, y + 25 * s, tw, 18 * s, 9 * s); ctx.fill();
+        ctx.strokeStyle = eff.color; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = eff.color; ctx.textAlign = 'center';
+        ctx.fillText(eff.tag, tx + tw / 2, y + 34.5 * s);
+        ctx.textAlign = 'left';
+      }
+    }
+    // 被动：单行自适应字号，保持在右下角按钮上方
     ctx.fillStyle = owned ? C.creamDim : '#8f8ab0';
-    ctx.font = font(14 * s, 400);
-    ctx.fillText(ball.passive, x + 92 * s, y + 60 * s);
+    ctx.font = font(fitText(ctx, ball.passive, w - 108 * s, 13, 400, s), 400, s);
+    ctx.fillText(ball.passive, x + 92 * s, y + 58 * s);
     // 按钮
     const pressed = this.press === ball.id ? 1 : 0;
     if (equipped) {
@@ -139,9 +154,12 @@ export class Balls {
       woodButton(ctx, btn.x, btn.y, btn.w, btn.h, '装备', pressed, { size: 15 * s });
     } else {
       const oy = pressed ? 3 : 0;
-      brassButton(ctx, btn.x, btn.y, btn.w, btn.h, null, pressed, { textColor: C.ink });
-      coinOnBrass(ctx, btn.x + 23 * s, btn.y + btn.h / 2 - oy, 10 * s);
-      ctx.fillStyle = C.ink; ctx.font = font(14 * s, 900); ctx.textAlign = 'left';
+      const afford = app.save.data.coins >= ball.cost;
+      const btnOpts = afford ? { textColor: C.ink } : { top: '#3c4370', bottom: '#222748', side: '#13162e' };
+      brassButton(ctx, btn.x, btn.y, btn.w, btn.h, null, pressed, btnOpts);
+      coinOnBrass(ctx, btn.x + 23 * s, btn.y + btn.h / 2 - oy, 10 * s, !afford);
+      ctx.fillStyle = afford ? C.ink : 'rgba(217,195,155,0.62)';
+      ctx.font = font(14 * s, 900); ctx.textAlign = 'left';
       ctx.fillText(String(ball.cost), btn.x + 36 * s, btn.y + btn.h / 2 + 1 - oy);
     }
   }
@@ -153,7 +171,7 @@ export class Balls {
     ctx.globalAlpha = a;
     ctx.font = font(14 * s, 700);
     const tw = ctx.measureText(this.toast.text).width + 32 * s;
-    const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 90 * s;
+    const x = (app.w - tw) / 2, y = app.h - app.safeBottom - 54 * s;
     ctx.fillStyle = 'rgba(8,10,32,0.92)';
     roundRect(ctx, x, y, tw, 36 * s, 18 * s); ctx.fill();
     ctx.fillStyle = C.cream; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
