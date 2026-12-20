@@ -1693,6 +1693,9 @@ const ASSET_FILES = {
   "bg_menu": "bg_menu.jpg",
   "bg_street": "bg_street.jpg",
   "bg_wasteland": "bg_wasteland.jpg",
+  "boss_lich": "boss_lich.png",
+  "boss_lord": "boss_lord.png",
+  "boss_matriarch": "boss_matriarch.png",
   "brain": "brain.png",
   "hammer": "hammer.png",
   "hammer_amber": "hammer_amber.png",
@@ -1703,6 +1706,10 @@ const ASSET_FILES = {
   "hammer_sol": "hammer_sol.png",
   "hammer_stardust": "hammer_stardust.png",
   "hammer_void": "hammer_void.png",
+  "hero_1": "hero_1.png",
+  "hero_2": "hero_2.png",
+  "hero_3": "hero_3.png",
+  "hero_4": "hero_4.png",
   "home_poster": "home_poster.jpg",
   "icon_boss_magnet": "icon_boss_magnet.png",
   "icon_boss_nova": "icon_boss_nova.png",
@@ -8573,6 +8580,21 @@ function drawHeroCharacter(ctx, scene, p, s, t, stage) {
   ctx.fillStyle = 'rgba(0,0,0,0.36)';
   ctx.beginPath(); ctx.ellipse(0, 16 * s, (12 + stage) * s, 4.5 * s, 0, 0, Math.PI * 2); ctx.fill();
 
+  // 优先绘制 1~4 阶主角进化高清贴图（保留地面阴影、符文阵、呼吸起伏与朝向翻转）
+  const heroImg = assetOf(scene, 'hero_' + stage);
+  if (heroImg && heroImg.width > 0 && heroImg.height > 0) {
+    const targetH = (stage >= 4 ? 58 : 44 + stage * 3.5) * s;
+    const dw = targetH * heroImg.width / heroImg.height;
+    const breath = 1 + Math.sin(t * 4) * 0.03;
+    const tilt = moving ? Math.max(-0.14, Math.min(0.14, vx / 1200)) : 0;
+    ctx.translate(0, -bob);
+    ctx.rotate(tilt);
+    ctx.scale(faceX * breath, breath);
+    ctx.drawImage(heroImg, -dw / 2, -targetH * 0.62, dw, targetH);
+    ctx.restore();
+    return;
+  }
+
   // 披风/围巾（2 阶起随移动反方向飘动）
   if (stage >= 2) {
     const capeAng = moving ? Math.atan2(-vy, -vx) : (faceX > 0 ? Math.PI : 0);
@@ -8809,9 +8831,15 @@ const SPRITE_H = {
   zombie_basic: 2.7, zombie_pot: 2.7, zombie_bag: 2.9, zombie_twin: 2.7,
   zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6, zombie_ghost: 2.7,
   zombie_bomber: 2.75, zombie_shielder: 2.8, zombie_healer: 2.9, zombie_spitter: 2.75, zombie_jumper: 2.95,
+  boss_lich: 2.75, boss_matriarch: 2.7, boss_lord: 2.75,
 };
 function zombieKey(sh, kind) {
-  if (sh.boss) return 'zombie_king';
+  if (sh.boss) {
+    if (sh.bossId === 'lich') return 'boss_lich';
+    if (sh.bossId === 'matriarch') return 'boss_matriarch';
+    if (sh.bossId === 'lord') return 'boss_lord';
+    return 'zombie_king';
+  }
   if (kind === 'gold') return 'zombie_bag';
   if (kind === 'split') return 'zombie_twin';
   if (kind === 'dash') return 'zombie_runner';
@@ -9095,12 +9123,12 @@ function drawShot(ctx, scene, sh) {
         ctx.beginPath(); ctx.arc(bx - 2 * s, by - 1 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
         ctx.beginPath(); ctx.arc(bx + 2 * s, by - 1 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
       }
-    } else if (sh.bossId === 'matriarch') {
+    } else if (sh.bossId === 'matriarch' && !img) {
       for (const side of [-1, 1]) {
         ctx.fillStyle = '#8dff5e'; ctx.strokeStyle = '#1f5212'; ctx.lineWidth = 2 * s;
         ctx.beginPath(); ctx.arc(side * r * 0.85, r * 0.15, r * (0.28 + Math.sin(t * 7 + side) * 0.04), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
-    } else if (sh.bossId === 'lord') {
+    } else if (sh.bossId === 'lord' && !img) {
       ctx.fillStyle = 'rgba(200,28,58,0.82)'; ctx.strokeStyle = '#24050c'; ctx.lineWidth = 2 * s;
       for (const side of [-1, 1]) {
         ctx.beginPath();
@@ -14669,10 +14697,15 @@ class Camp {
     ctx.strokeStyle = '#757d8a'; ctx.lineWidth = 2.5 * s;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(hx, hy); ctx.stroke();
 
-    // 脑核/英雄贴图
-    const brain = app.assets && app.assets.get('brain');
+    // 脑核/英雄进化贴图（按「血脉」天赋展示当前起始进化形态）
+    const evolveLv = (app.save.data.talents && app.save.data.talents.evolve) || 0;
+    const startStage = Math.min(4, Math.floor(evolveLv / 3));
+    const heroImg = app.assets && (startStage > 0 ? app.assets.get('hero_' + startStage) : null);
+    const brain = heroImg || (app.assets && app.assets.get('brain'));
     if (brain) {
-      const bw = 26 * s, bh = bw * brain.height / brain.width;
+      const maxH = heroImg ? 38 * s : 24 * s;
+      const k = maxH / Math.max(brain.width, brain.height);
+      const bw = brain.width * k, bh = brain.height * k;
       ctx.drawImage(brain, cx - bw / 2, cy - bh / 2, bw, bh);
     } else {
       ctx.fillStyle = '#ff8fb1';
@@ -15003,7 +15036,9 @@ class Codex {
     if (e.tab === 'relics') {
       drawRelicIcon(ctx, e.id, ix, iy, 10.5 * s, e.color);
     } else if (e.tab === 'bosses') {
-      if (!drawSprite(ctx, app.assets, 'zombie_king', ix, iy, 28 * s)) drawIcon(ctx, 'trophy', ix, iy, 10 * s, e.color);
+      const bMap = { tyrant: 'zombie_king', lich: 'boss_lich', matriarch: 'boss_matriarch', lord: 'boss_lord' };
+      const bk = bMap[e.id] || 'zombie_king';
+      if (!drawSprite(ctx, app.assets, bk, ix, iy, 29 * s)) drawIcon(ctx, 'trophy', ix, iy, 10 * s, e.color);
     } else {
       const zMap = {
         basic: 'zombie_basic', pot: 'zombie_pot', gold: 'zombie_bag', split: 'zombie_twin', dash: 'zombie_runner',

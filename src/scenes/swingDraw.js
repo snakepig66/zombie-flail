@@ -558,6 +558,21 @@ function drawHeroCharacter(ctx, scene, p, s, t, stage) {
   ctx.fillStyle = 'rgba(0,0,0,0.36)';
   ctx.beginPath(); ctx.ellipse(0, 16 * s, (12 + stage) * s, 4.5 * s, 0, 0, Math.PI * 2); ctx.fill();
 
+  // 优先绘制 1~4 阶主角进化高清贴图（保留地面阴影、符文阵、呼吸起伏与朝向翻转）
+  const heroImg = assetOf(scene, 'hero_' + stage);
+  if (heroImg && heroImg.width > 0 && heroImg.height > 0) {
+    const targetH = (stage >= 4 ? 58 : 44 + stage * 3.5) * s;
+    const dw = targetH * heroImg.width / heroImg.height;
+    const breath = 1 + Math.sin(t * 4) * 0.03;
+    const tilt = moving ? Math.max(-0.14, Math.min(0.14, vx / 1200)) : 0;
+    ctx.translate(0, -bob);
+    ctx.rotate(tilt);
+    ctx.scale(faceX * breath, breath);
+    ctx.drawImage(heroImg, -dw / 2, -targetH * 0.62, dw, targetH);
+    ctx.restore();
+    return;
+  }
+
   // 披风/围巾（2 阶起随移动反方向飘动）
   if (stage >= 2) {
     const capeAng = moving ? Math.atan2(-vy, -vx) : (faceX > 0 ? Math.PI : 0);
@@ -794,9 +809,15 @@ const SPRITE_H = {
   zombie_basic: 2.7, zombie_pot: 2.7, zombie_bag: 2.9, zombie_twin: 2.7,
   zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6, zombie_ghost: 2.7,
   zombie_bomber: 2.75, zombie_shielder: 2.8, zombie_healer: 2.9, zombie_spitter: 2.75, zombie_jumper: 2.95,
+  boss_lich: 2.75, boss_matriarch: 2.7, boss_lord: 2.75,
 };
 function zombieKey(sh, kind) {
-  if (sh.boss) return 'zombie_king';
+  if (sh.boss) {
+    if (sh.bossId === 'lich') return 'boss_lich';
+    if (sh.bossId === 'matriarch') return 'boss_matriarch';
+    if (sh.bossId === 'lord') return 'boss_lord';
+    return 'zombie_king';
+  }
   if (kind === 'gold') return 'zombie_bag';
   if (kind === 'split') return 'zombie_twin';
   if (kind === 'dash') return 'zombie_runner';
@@ -1080,12 +1101,12 @@ function drawShot(ctx, scene, sh) {
         ctx.beginPath(); ctx.arc(bx - 2 * s, by - 1 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
         ctx.beginPath(); ctx.arc(bx + 2 * s, by - 1 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
       }
-    } else if (sh.bossId === 'matriarch') {
+    } else if (sh.bossId === 'matriarch' && !img) {
       for (const side of [-1, 1]) {
         ctx.fillStyle = '#8dff5e'; ctx.strokeStyle = '#1f5212'; ctx.lineWidth = 2 * s;
         ctx.beginPath(); ctx.arc(side * r * 0.85, r * 0.15, r * (0.28 + Math.sin(t * 7 + side) * 0.04), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
-    } else if (sh.bossId === 'lord') {
+    } else if (sh.bossId === 'lord' && !img) {
       ctx.fillStyle = 'rgba(200,28,58,0.82)'; ctx.strokeStyle = '#24050c'; ctx.lineWidth = 2 * s;
       for (const side of [-1, 1]) {
         ctx.beginPath();
