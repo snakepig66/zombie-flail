@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { Save, migrate, defaultSave } from '../src/core/save.js';
 import { Meta } from '../src/game/meta.js';
 import '../src/game/metaDaily.js';
-import { talentCost } from '../src/game/metaValues.js';
-import { TALENTS, BALLS, ACHIEVEMENTS, DAILY_QUESTS, SWING } from '../src/game/data.js';
+import { talentCost, talentPower, talentResonance } from '../src/game/metaValues.js';
+import { TALENTS, TALENT_TABS, BALLS, ACHIEVEMENTS, DAILY_QUESTS, SWING } from '../src/game/data.js';
 import { Swing } from '../src/game/swing.js';
 
 // 每个测试用自己的假存储，互不影响
@@ -269,8 +269,11 @@ test('大锤与麒麟臂天赋每级平滑生效，续命每 5 级加 1 点生�
   assert.equal(lv10.lives, base.lives + 2, '续命 10 级应当 +2 起始生命');
 });
 
-test('新增四项天赋（鹰眼、爆破、战意、血脉）数值正确生效', () => {
-  assert.equal(TALENTS.length, 10, '天赋总数应当为 10 项');
+test('新增天赋（共 20 项、4 分类）、鹰眼/爆破/战意/血脉数值正确生效', () => {
+  assert.equal(TALENTS.length, 20, '天赋总数应当为 20 项');
+  for (const tb of TALENT_TABS) {
+    assert.equal(TALENTS.filter(t => t.cat === tb.id).length, 5, tb.name + ' 分类应当包含 5 项天赋');
+  }
   const f = { left: 0, right: 390, top: 0, bottom: 844 };
   const base = new Swing({ seed: 2, field: f, talents: {} });
   const t5 = new Swing({ seed: 2, field: f, talents: { crit: 5, blast: 5, fury: 5, evolve: 6 } });
@@ -283,4 +286,64 @@ test('新增四项天赋（鹰眼、爆破、战意、血脉）数值正确生�
   const t10 = new Swing({ seed: 2, field: f, talents: { fury: 10, evolve: 10 } });
   assert.equal(t10.rerolls, base.rerolls + 2, '战意 10 级应当多 2 次刷新');
   assert.equal(t10.heroStage, 3, '血脉 10 级开局应当进入第 3 阶形态');
+});
+
+test('满级天赋钻石突破（★1~★3）与分类共鸣里程碑', () => {
+  const { meta, save } = fresh();
+  assert.equal(meta.breakthroughTalent('sharp').reason, 'not-maxed');
+  save.data.talents.sharp = 10;
+  save.data.gems = 10;
+  save.data.coins = 50000;
+  assert.equal(meta.breakthroughTalent('sharp').reason, 'no-gems');
+  save.data.gems = 200;
+  assert.deepEqual(meta.breakthroughTalent('sharp'), { ok: true, tier: 1 });
+  assert.equal(meta.talentTier('sharp'), 1);
+  assert.equal(talentPower(save.data.talents, save.data.talentTiers, 'sharp'), 12.5);
+  assert.deepEqual(meta.breakthroughTalent('sharp'), { ok: true, tier: 2 });
+  assert.deepEqual(meta.breakthroughTalent('sharp'), { ok: true, tier: 3 });
+  assert.equal(meta.breakthroughTalent('sharp').reason, 'max-tier');
+  assert.equal(talentPower(save.data.talents, save.data.talentTiers, 'sharp'), 17.5);
+
+  // 分类共鸣：进攻类累计达到 15 / 30 / 45
+  save.data.talents.crit = 5;
+  assert.equal(talentResonance(save.data.talents, 'atk').stage, 1);
+  save.data.talents.blast = 10; save.data.talents.break = 5;
+  assert.equal(talentResonance(save.data.talents, 'atk').stage, 2);
+  save.data.talents.bossbane = 10; save.data.talents.break = 10;
+  assert.equal(talentResonance(save.data.talents, 'atk').stage, 3);
+});
+
+test('主线三难度解锁与首通钻石、老存档迁移及特色模式次数管理', () => {
+  const old = migrate({ bestWave: 16 });
+  assert.ok(old.clearedDiffs.includes('normal'), '历史最高波次>=15的老存档应当自动解锁困难');
+
+  const { meta, save } = fresh();
+  assert.equal(meta.isDiffUnlocked('normal'), true);
+  assert.equal(meta.isDiffUnlocked('hard'), false);
+  assert.equal(meta.selectDiff('hard'), false);
+  meta.finishRun({ wave: 15, won: true, coins: 100, difficulty: 'normal' });
+  assert.equal(meta.isDiffUnlocked('hard'), true);
+  assert.equal(meta.selectDiff('hard'), true);
+  const g0 = save.data.gems;
+  const hardRes = meta.finishRun({ wave: 15, won: true, coins: 100, difficulty: 'hard' });
+  assert.equal(hardRes.firstClearGems, 30);
+  assert.equal(save.data.gems, g0 + 30);
+  assert.equal(meta.isDiffUnlocked('hell'), true);
+  // 再次通关困难不再重复发首通钻石
+  const hardAgain = meta.finishRun({ wave: 15, won: true, coins: 100, difficulty: 'hard' });
+  assert.equal(hardAgain.firstClearGems, 0);
+
+  // 特色模式每日免费 2 次、钻石购买、看视频 +1 次
+  const day = new Date(2026, 11, 20, 12, 0).getTime();
+  assert.equal(meta.modeTriesLeft('bossrush', day), 2);
+  assert.equal(meta.startSpecialMode('bossrush', day).ok, true);
+  assert.equal(meta.startSpecialMode('bossrush', day).ok, true);
+  assert.equal(meta.startSpecialMode('bossrush', day).reason, 'no-tries');
+  save.data.gems = 20;
+  assert.equal(meta.buyModeTryWithGems('bossrush', day).ok, true);
+  assert.equal(save.data.gems, 5);
+  assert.equal(meta.modeTriesLeft('bossrush', day), 1);
+  assert.equal(meta.grantModeTryByAd('bossrush', day).ok, true);
+  assert.equal(meta.modeTriesLeft('bossrush', day), 2);
+  assert.equal(meta.modeTriesLeft('bossrush', day + 86400000), 2, '跨天应当重置免费次数');
 });

@@ -94,6 +94,9 @@ function drawAttrs(ctx, scene) {
   } else if (b.rerolls > 0) {
     const rr = rerollRect(scene);
     woodButton(ctx, rr.x, rr.y, rr.w, rr.h, '刷新强化 (' + b.rerolls + ')', scene.press === 'reroll' ? 1 : 0, { size: 13 * s });
+  } else if (b.adRerollsLeft > 0 && app.platform.hasRewardedAd && app.platform.hasRewardedAd()) {
+    const rr = rerollRect(scene);
+    brassButton(ctx, rr.x, rr.y, rr.w, rr.h, '看视频刷新 (' + b.adRerollsLeft + ')', scene.press === 'adReroll' ? 1 : 0, { size: 12.5 * s });
   }
 }
 
@@ -432,15 +435,20 @@ export function drawResult(ctx, scene) {
   const top = R.panel.y;
   // 标题：通关和失败用不同的文案与颜色
   // 标题：通关后进入无尽模式，所以「已通关」和「差一点」要分开
-  const title = res.won ? '已通关 · 无尽第 ' + res.wave + ' 波' : (res.wave >= 15 ? '差一点！' : '本局结束');
-  outlinedText(ctx, title, cx, top + 40 * s, res.won ? 24 * s : 30 * s, res.won ? C.brassLight : C.cream);
+  const isRush = res.mode === 'bossrush' || res.mode === 'goldrush';
+  const title = res.mode === 'bossrush'
+    ? (res.bossRushWon ? '首领讨伐通关！' : '击败 ' + (res.bossRushSlain || 0) + '/4 首领')
+    : res.mode === 'goldrush'
+      ? '淘金狂潮结束'
+      : res.won ? '已通关 · 无尽第 ' + res.wave + ' 波' : (res.wave >= 15 ? '差一点！' : '本局结束');
+  outlinedText(ctx, title, cx, top + 40 * s, (res.won || isRush) ? 23 * s : 30 * s, (res.won || isRush) ? C.brassLight : C.cream);
   // 到达的波次
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = C.creamDim;
   ctx.font = font(14 * s, 400);
-  ctx.fillText('到达', cx, top + 76 * s);
-  outlinedText(ctx, '第 ' + res.wave + ' 波', cx, top + 106 * s, 32 * s, C.brassLight);
+  ctx.fillText(res.mode === 'bossrush' ? '首领进度' : res.mode === 'goldrush' ? '狂潮时长' : '到达', cx, top + 76 * s);
+  outlinedText(ctx, res.mode === 'bossrush' ? ((res.bossRushSlain || 0) + ' / 4') : res.mode === 'goldrush' ? '60 秒' : ('第 ' + res.wave + ' 波'), cx, top + 106 * s, 32 * s, C.brassLight);
   // 三项数据
   const stats = [['打爆', res.kills], ['等级', res.level], ['最高连击', res.maxCombo]];
   stats.forEach(([label, value], i) => {

@@ -8,7 +8,8 @@ import { woodPanel, brassButton, woodButton, glassButton, arcText, chip, medalli
 import { drawIcon } from '../ui/icons.js';
 import { drawSprite, drawBackdrop } from '../ui/sprites.js';
 import { Particles } from '../core/particles.js';
-import { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS } from '../game/data.js';
+import { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, DIFFICULTIES, DIFFICULTY_BY_ID } from '../game/data.js';
+import { campPending } from '../game/idle.js';
 import { Swing } from '../game/swing.js';
 import { pendingChallenge } from '../game/challenge.js';
 import { dailyLeft } from '../game/daily.js';
@@ -62,18 +63,33 @@ export class Home {
     const bottom = h - this.app.safeBottom;
     const cap = this.app.capsuleRight;
     const { side, cw } = contentBox(w, s);
-    // 底部区域自下而上排列：底栏、四个入口、开始按钮
+    // 底部区域自下而上排列：底栏、五个入口、开始按钮、特色模式条、难度切换条
     const rowH = 44 * s;
     const rowY = bottom - rowH - 12 * s;
-    const eH = 64 * s;
-    const eY = rowY - eH - 14 * s;
-    const startH = 58 * s;
-    const startY = eY - startH - 20 * s;
+    const eH = 62 * s;
+    const eY = rowY - eH - 12 * s;
+    const startH = 56 * s;
+    const startY = eY - startH - 16 * s;
+    // 特色模式快捷条（首领讨伐 / 淘金狂潮）与主线难度切换条（普通 / 困难 / 炼狱）
+    const modeH = 30 * s;
+    const modeY = startY - modeH - 8 * s;
+    const diffH = 28 * s;
+    const diffY = modeY - diffH - 7 * s;
     // 配置了激励视频时，开始按钮右侧留一颗「看视频领金币」的小按钮
     const adShown = this.app.platform.hasRewardedAd();
     const adW = 78 * s;
     const btnW = adShown ? cw - adW - 10 * s : cw * 0.56;
     const startX = adShown ? side : (w - btnW) / 2;
+    const mGap = 6 * s, mW = (cw - mGap * 2) / 3;
+    const modePills = [
+      { id: 'bossrush', label: '首领讨伐', color: '#ff6b5e', x: side, y: modeY, w: mW, h: modeH },
+      { id: 'goldrush', label: '淘金狂潮', color: '#ffe27a', x: side + mW + mGap, y: modeY, w: mW, h: modeH },
+      { id: 'camp', label: '营地挂机', color: '#6fd66b', x: side + (mW + mGap) * 2, y: modeY, w: mW, h: modeH },
+    ];
+    const dGap = 6 * s, dW = (cw - dGap * 2) / 3;
+    const diffPills = DIFFICULTIES.map((df, i) => ({
+      ...df, x: side + i * (dW + dGap), y: diffY, w: dW, h: diffH,
+    }));
     const entries = [
       { id: 'talents', label: '天赋', icon: 'up' },
       { id: 'balls', label: '链锤', icon: 'ball' },
@@ -84,13 +100,15 @@ export class Home {
     const eGap = 8 * s;
     const eW = (cw - eGap * 4) / 5;
     const rect = entries.map((e, i) => ({ ...e, x: side + i * (eW + eGap), y: eY, w: eW, h: eH }));
-    // 标题区填满顶栏与开始按钮之间的空间；小屏上允许压到 190 左右，避免与开始按钮贴住
-    const heroY = top + 56 * s + 10;
-    const heroH = Math.max(212 * s, startY - heroY - 14 * s);
+    // 标题区填满顶栏与难度条之间的空间
+    const heroY = top + 52 * s + 8;
+    const heroH = Math.max(180 * s, diffY - heroY - 10 * s);
     return {
       s, side, cw, top, bottom, cap, heroY, heroH, startH, startY, btnW,
       start: { x: startX, y: startY, w: btnW, h: startH },
       freeAd: adShown ? { x: startX + btnW + 10 * s, y: startY, w: adW, h: startH } : null,
+      modePills,
+      diffPills,
       entries: rect,
       // 标题区里「好友挑战」那一行的可点范围（只在有未完成的挑战时用）
       challenge: { x: side + cw * 0.18, y: heroY + heroH * 0.2 + 38 * s, w: cw * 0.64, h: 28 * s },
@@ -194,7 +212,11 @@ export class Home {
     else if (this.hit(L.achievements, x, y)) this.press = 'achievements';
     else if (this.hit(L.board, x, y) && x > L.achievements.x + L.achievements.w) this.press = 'board';
     else if (this.challenge && this.hit(L.challenge, x, y)) this.press = 'challenge';
-    else for (const e of L.entries) if (this.hit(e, x, y)) this.press = e.id;
+    else {
+      for (const d of L.diffPills) if (this.hit(d, x, y)) { this.press = 'diff:' + d.id; return; }
+      for (const m of L.modePills) if (this.hit(m, x, y)) { this.press = 'mode:' + m.id; return; }
+      for (const e of L.entries) if (this.hit(e, x, y)) this.press = e.id;
+    }
   }
 
   onRelease(x, y) {
@@ -228,14 +250,38 @@ export class Home {
     else if (p === 'achievements') target = L.achievements;
     else if (p === 'board') target = L.board;
     else if (p === 'challenge') target = L.challenge;
+    else if (p.indexOf('diff:') === 0) target = L.diffPills.find(o => o.id === p.slice(5));
+    else if (p.indexOf('mode:') === 0) target = L.modePills.find(o => o.id === p.slice(5));
     else target = L.entries.find(e => e.id === p);
     // 排行榜只占这一行的右半边
     if (p === 'board' && x <= L.achievements.x + L.achievements.w) return;
     if (!this.hit(target, x, y)) return;
     const app = this.app;
+    if (p.indexOf('diff:') === 0) {
+      const id = p.slice(5);
+      if (app.meta.isDiffUnlocked(id)) {
+        app.sound.uiTap();
+        app.meta.selectDiff(id);
+      } else {
+        app.sound.uiBack();
+        const req = DIFFICULTY_BY_ID[id].unlockReq;
+        const reqName = req ? DIFFICULTY_BY_ID[req].name : '';
+        this.note = { kind: 'info', title: '难度未解锁', text: '通关「' + reqName + '」第 15 波后解锁「' + DIFFICULTY_BY_ID[id].name + '」', amount: null, t: 0 };
+      }
+      return;
+    }
+    if (p.indexOf('mode:') === 0) {
+      app.sound.uiTap();
+      app.vibrate('light');
+      app.go(p === 'mode:camp' ? 'camp' : 'modes');
+      return;
+    }
     app.sound.uiTap();
     app.vibrate('light');
-    if (p === 'start') app.go('play');
+    if (p === 'start') {
+      const diff = app.save.data.selectedDiff && app.meta.isDiffUnlocked(app.save.data.selectedDiff) ? app.save.data.selectedDiff : 'normal';
+      app.go('play', { mode: 'normal', difficulty: diff });
+    }
     else if (p === 'freead') this.claimFreeAd();
     else if (p === 'challenge') this.startChallenge();
     else app.go(p);
@@ -286,6 +332,61 @@ export class Home {
 
     // ---- 标题区：一小局正在进行的对局 ----
     this.hero(ctx, L);
+
+    // ---- 难度切换条 & 特色模式快捷条 ----
+    const selDiff = app.save.data.selectedDiff && app.meta.isDiffUnlocked(app.save.data.selectedDiff) ? app.save.data.selectedDiff : 'normal';
+    for (const df of L.diffPills) {
+      const unlocked = app.meta.isDiffUnlocked(df.id);
+      const active = selDiff === df.id;
+      ctx.save();
+      ctx.fillStyle = active ? df.color + '30' : 'rgba(10,14,40,0.72)';
+      roundRect(ctx, df.x, df.y, df.w, df.h, 8 * s); ctx.fill();
+      ctx.strokeStyle = active ? df.color : unlocked ? 'rgba(201,150,46,0.35)' : 'rgba(140,145,175,0.28)';
+      ctx.lineWidth = active ? 1.8 : 1;
+      roundRect(ctx, df.x, df.y, df.w, df.h, 8 * s); ctx.stroke();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = active ? df.color : unlocked ? C.creamDim : 'rgba(170,175,200,0.55)';
+      ctx.font = font(11.5 * s, active ? 900 : 700);
+      const label = unlocked ? (df.name + (df.coinMult > 1 ? ' ×' + df.coinMult : '')) : df.name;
+      if (unlocked) {
+        ctx.fillText(label, df.x + df.w / 2, df.y + df.h / 2 + 0.5);
+      } else {
+        ctx.fillText(label, df.x + df.w / 2 - 7 * s, df.y + df.h / 2 + 0.5);
+        drawIcon(ctx, 'lock', df.x + df.w / 2 + ctx.measureText(label).width / 2 + 4 * s, df.y + df.h / 2, 6 * s, 'rgba(170,175,200,0.65)');
+      }
+      ctx.restore();
+    }
+    const campInfo = campPending(app.save, Date.now());
+    for (const mp of L.modePills) {
+      const isCamp = mp.id === 'camp';
+      const left = isCamp ? (campInfo.chests > 0 ? campInfo.chests : campInfo.coins) : app.meta.modeTriesLeft(mp.id, Date.now());
+      const badgeHot = isCamp ? campInfo.ready : left > 0;
+      const badgeTxt = isCamp
+        ? (campInfo.chests > 0 ? campInfo.chests + '箱' : campInfo.coins > 0 ? '+' + (campInfo.coins >= 1000 ? (campInfo.coins / 1000).toFixed(1) + 'k' : campInfo.coins) : '挂机')
+        : (left + '次');
+      ctx.save();
+      ctx.fillStyle = this.press === 'mode:' + mp.id ? 'rgba(30,36,82,0.92)' : 'rgba(14,18,52,0.84)';
+      roundRect(ctx, mp.x, mp.y, mp.w, mp.h, 9 * s); ctx.fill();
+      ctx.strokeStyle = mp.color + (badgeHot ? 'cc' : '77'); ctx.lineWidth = badgeHot ? 1.4 : 1.0;
+      roundRect(ctx, mp.x, mp.y, mp.w, mp.h, 9 * s); ctx.stroke();
+      drawIcon(ctx, isCamp ? 'camp' : mp.id === 'bossrush' ? 'trophy' : 'coin', mp.x + 12 * s, mp.y + mp.h / 2, 6 * s, mp.color);
+      ctx.font = font(9.5 * s, 800);
+      const badgeW = ctx.measureText(badgeTxt).width;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff5dc';
+      ctx.font = font(fitText(ctx, mp.label, Math.max(24 * s, mp.w - 30 * s - badgeW), 10.5, 800, s), 800, s);
+      ctx.fillText(mp.label, mp.x + 21 * s, mp.y + mp.h / 2 + 0.5);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = badgeHot ? '#6fd66b' : C.creamDim;
+      ctx.font = font(9.5 * s, 800);
+      ctx.fillText(badgeTxt, mp.x + mp.w - 6 * s, mp.y + mp.h / 2 + 0.5);
+      if (badgeHot) {
+        const k = 0.55 + Math.sin(this.t * 5) * 0.45;
+        ctx.fillStyle = 'rgba(255,90,78,' + (0.5 + k * 0.5).toFixed(2) + ')';
+        ctx.beginPath(); ctx.arc(mp.x + mp.w - 4 * s, mp.y + 4 * s, 3.2 * s, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
 
     // ---- 开始按钮 ----
     brassButton(ctx, L.start.x, L.start.y, L.start.w, L.start.h, '开始游戏', this.press === 'start' ? 1 : 0, { size: 24 * s });

@@ -20,6 +20,8 @@ import { Checkin } from './scenes/checkin.js';
 import { Settings } from './scenes/settings.js';
 import { Board } from './scenes/board.js';
 import { Daily } from './scenes/daily.js';
+import { Modes } from './scenes/modes.js';
+import { Camp } from './scenes/camp.js';
 import { setIconAssets } from './ui/icons.js';
 
 export function boot(platform, opts) {
@@ -53,6 +55,8 @@ export function boot(platform, opts) {
   app.register('settings', new Settings());
   app.register('board', new Board());
   app.register('daily', new Daily());
+  app.register('modes', new Modes());
+  app.register('camp', new Camp());
   platform.configAds(app.ads);
   // 好友挑战：从分享卡片点进来时，启动参数里带着对方的波次和那一局的种子。
   // 记进存档，主页会弹出挑战横幅；接受后用同一个种子打一局，超过对方的波次就算赢。

@@ -7,14 +7,20 @@
 
 import { Rng } from '../core/rng.js';
 import { clamp } from '../core/math.js';
-import { SWING, SWING_RELICS, SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, RARITY_KEYS, SYNERGIES, HERO_FORMS, BOSS_DEFS, ELITE_DEFS } from './data.js';
+import { SWING, SWING_RELICS, SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, RARITY_KEYS, SYNERGIES, HERO_FORMS, BOSS_DEFS, ELITE_DEFS, DIFFICULTY_BY_ID, SPECIAL_MODES } from './data.js';
+import { talentPower, talentResonance } from './metaValues.js';
 import { stageOf } from './stages.js';
 
 // 升到下一级需要的经验
 export function xpNeed(level) { return SWING.xpPerLevel + (level - 1) * SWING.xpGrow; }
 
-// 第 n 波里每颗僵尸的生命倍率
-export function waveHpMult(n) { return 1 + SWING.hpGrow * (n - 1); }
+// 第 n 波里每颗僵尸的生命倍率（前 6 波顺畅爽快，第 7 波后显著加压，体现「前易后难」）
+export function waveHpMult(n) {
+  const base = 1 + SWING.hpGrow * (n - 1);
+  const mid = Math.max(0, n - 6);
+  const late = Math.max(0, n - 10);
+  return base * (1 + 0.025 * mid * mid + 0.032 * late * late);
+}
 
 export class Swing {
   constructor(opts) {
@@ -34,12 +40,17 @@ export class Swing {
     this.camLP = { x: 0, y: 0 };          // 脑子的低通位置：镜头只跟它走，抡锤的小幅晃动不会带着画面抖
     this.view = { left: this.field.left, right: this.field.right, top: this.field.top, bottom: this.field.bottom };
     this.talents = o.talents || {};
+    this.talentTiers = o.talentTiers || {};
+    this.mode = o.mode || 'normal';
+    this.difficulty = DIFFICULTY_BY_ID[o.difficulty] ? o.difficulty : 'normal';
+    this.diffDef = DIFFICULTY_BY_ID[this.difficulty];
     this.mods = o.mods || {};
     this.effect = o.effect || 'none';     // 装备链锤的元素特效（每日/好友挑战为 'none'）
     this.level = 1;
     this.xp = 0;
     this.pending = 0;                     // 待领取的升级次数
     this.rerolls = SWING.rerolls + Math.floor((this.talents.fury || 0) / 5); // 升级界面刷新次数（战意每 5 级 +1，击杀僵尸王 +1）
+    this.adRerollsLeft = SWING.adRerolls; // 每局升级界面看广告额外刷新次数
     // 起始生命：天赋每 5 级加 1 点生命，每日词条可以增减，但至少留 1 点
     this.lives = Math.max(1, SWING.lives + Math.floor((this.talents.life || 0) / 5) + (this.mods.life || 0));
     this.maxLives = this.lives;
@@ -55,9 +66,9 @@ export class Swing {
     this.coinCount = 0;
     this.revived = false;
     this.time = 0;
-    this.grace = SWING.openGrace;      // 开局保护：这段时间里僵尸碰到支点不扣生命
+    this.grace = SWING.openGrace * (1 + 0.06 * this.tp('aegis'));      // 开局保护：这段时间里僵尸碰到支点不扣生命
     this.shield = 0;                      // 被击中后的短暂无敌
-    this.brainShield = false;             // 拾取护盾道具后可抵挡 1 次伤害
+    this.shieldCount = Math.floor((this.talents.aegis || 0) / 5); // 圣盾天赋每 5 级开局自带 1 层护盾
     this.magnetTimer = 0;                 // 拾取大磁铁后全图吸金币
     this.leechMeter = 0;                  // 狂怒强化累计回血槽
     this.goldKillCount = 0;               // 黄金锤点金震荡计数
@@ -117,8 +128,36 @@ export class Swing {
     this.heroStage = this.calcHeroStage();
     this.godPulseTimer = SWING.godPulseGap;
     this.elitePending = false;
-    this.startWave(1);
+    // 特色模式状态（首领讨伐 / 淘金狂潮）
+    this.bossRushIdx = 0;
+    this.bossRushTotal = BOSS_DEFS.length;
+    this.bossRushWon = false;
+    this.bossChoiceQueued = false;
+    this.rushTimer = this.mode === 'goldrush' ? SPECIAL_MODES.goldrush.duration : 0;
+    this.rushSpawnCd = 0.25;
+    if (this.mode === 'bossrush' && !this.demo) this.initBossRush();
+    else if (this.mode === 'goldrush' && !this.demo) this.initGoldRush();
+    else this.startWave(1);
   }
+
+  get brainShield() { return this.shieldCount > 0; }
+  set brainShield(v) { this.shieldCount = v ? Math.max(1, this.shieldCount || 1) : 0; }
+  tp(id) { return talentPower(this.talents, this.talentTiers, id); }
+  get resAtk() { return talentResonance(this.talents, 'atk').bonus; }
+  get resSurv() { return talentResonance(this.talents, 'surv').bonus; }
+  get resCtrl() { return talentResonance(this.talents, 'ctrl').bonus; }
+  get resEcon() { return talentResonance(this.talents, 'econ').bonus; }
+  get overdriveDur() { return SWING.overdriveTime + this.resSurv; }
+  get xpMult() { return 1 + 0.05 * this.tp('xp'); }
+  get whipMult() { return SWING.whipMult * (1 + 0.06 * this.tp('whip')); }
+  get whipWin() { return SWING.whipWindow * (1 + 0.04 * this.tp('whip')); }
+  get knockDmgMult() { return 1 + 0.08 * this.tp('knock'); }
+  get bossDmgMult() { return 1 + 0.06 * this.tp('bossbane'); }
+  get breakDmgMult() { return 1 + 0.05 * this.tp('break'); }
+  get extraBreak() { return Math.floor((this.talents.break || 0) / 5); }
+  get hitShieldDur() { return SWING.hitShield * (1 + 0.08 * this.tp('revive_hp')); }
+  get pickupLifeDur() { return SWING.pickupLife * (1 + 0.08 * this.tp('magnet')); }
+  get discountMult() { return 1 + 0.10 * this.tp('discount'); }
 
   // ---- 由强化、天赋、链锤被动推导出的数值 ----
   lv(id) { return this.relics[id] || 0; }
@@ -127,9 +166,9 @@ export class Swing {
   bossCount(id) { let n = 0; for (const b of this.bossRelics) if (b === id) n++; return n; }
   // 第一层给足，之后每层只给一部分：n 层时的倍率 = 1 + 满额 + 递减 × (n − 1)
   stack(id, full, extra) { const n = this.bossCount(id); return n <= 0 ? 1 : 1 + full + extra * (n - 1); }
-  // 脑核 -> 英雄人物进化属性（局外「血脉」天赋每级放大 6%，每 3 级提前一阶）
+  // 脑核 -> 英雄人物进化属性（局外「血脉」天赋每级放大 6%，突破阶数再放大，每 3 级提前一阶）
   get evolveShift() { return Math.floor((this.talents.evolve || 0) / 3); }
-  get evolveScale() { return 1 + 0.06 * (this.talents.evolve || 0); }
+  get evolveScale() { return 1 + 0.06 * this.tp('evolve'); }
   calcHeroStage() {
     const shift = this.evolveShift;
     let st = 0;
@@ -173,7 +212,8 @@ export class Swing {
     this.events.push({ type: 'heroEvolve', stage: next, name: form.name, color: form.color, x: this.pivot.x, y: this.pivot.y });
   }
   get atk() {
-    return SWING.damage * (1 + 0.15 * this.lv('sharp')) * (1 + (this.mods.atk || 0)) * (1 + 0.08 * (this.talents.sharp || 0))
+    return SWING.damage * (1 + 0.15 * this.lv('sharp')) * (1 + (this.mods.atk || 0)) * (1 + 0.08 * this.tp('sharp'))
+      * (1 + this.resAtk)
       * (1 + this.heroForm.atk * this.evolveScale)
       * this.stack('boss_power', 0.6, 0.35) * this.overload * (this.overdrive > 0 ? SWING.overdriveAtk : 1);
   }
@@ -185,38 +225,38 @@ export class Swing {
   // 麒麟臂：手臂的拖拽更有力，链锤更容易被甩到高速（高速才有高伤害）。
   // 麒麟臂天赋每级 +4%，与局内强化、进化加成相加后最多 3.8 倍
   get handBoost() {
-    return Math.min(3.8, 1 + 0.12 * this.lv('wind') + 0.04 * (this.talents.bounce || 0) + this.heroForm.hand * this.evolveScale + (this.stack('boss_swift', 0.4, 0.2) - 1));
+    return Math.min(3.8, 1 + 0.12 * this.lv('wind') + 0.04 * this.tp('bounce') + this.heroForm.hand * this.evolveScale + (this.stack('boss_swift', 0.4, 0.2) - 1));
   }
   get coreSize() {
-    return SWING.coreSize * (1 + 0.14 * this.lv('giant')) * (1 + 0.02 * (this.talents.balls || 0))
+    return SWING.coreSize * (1 + 0.14 * this.lv('giant')) * (1 + 0.02 * this.tp('balls'))
       * this.stack('boss_reach', 0.45, 0.2) * (this.mods.size || 1) * (this.overdrive > 0 ? SWING.overdriveSize : 1);
   }
   get critChance() {
-    return Math.min(0.85, SWING.critChance + 0.06 * this.lv('scope') + 0.015 * (this.talents.crit || 0) + this.heroForm.crit * this.evolveScale + (this.mods.crit || 0));
+    return Math.min(0.85, SWING.critChance + 0.06 * this.lv('scope') + 0.015 * this.tp('crit') + this.heroForm.crit * this.evolveScale + (this.mods.crit || 0));
   }
-  get critMult() { return SWING.critMult + 0.30 * this.lv('heavy') + 0.06 * (this.talents.crit || 0); }
-  get luck() { return 0.02 * (this.talents.luck || 0) + (this.mods.luck || 0); }
-  get goldMult() { return 1 + 0.20 * this.lv('magnet') + 0.10 * (this.talents.gold || 0) + (this.mods.gold || 0) + 0.8 * this.bossCount('boss_magnet'); }
+  get critMult() { return SWING.critMult + 0.30 * this.lv('heavy') + 0.06 * this.tp('crit'); }
+  get luck() { return 0.02 * this.tp('luck') + (this.mods.luck || 0); }
+  get goldMult() { return (1 + 0.20 * this.lv('magnet') + 0.10 * this.tp('gold') + (this.mods.gold || 0) + 0.8 * this.bossCount('boss_magnet')) * (1 + this.resEcon); }
   // 爆炸波及半径：连锁强化、爆破天赋、进化加成、每日词条、暴走都会放大它
   get blastRadius() {
-    return SWING.chainRadius * (1 + 0.25 * this.lv('chain') + 0.03 * (this.talents.blast || 0) + this.heroForm.blast * this.evolveScale + (this.mods.chain || 0)) * (this.overdrive > 0 ? SWING.overdriveChain : 1);
+    return SWING.chainRadius * (1 + 0.25 * this.lv('chain') + 0.03 * this.tp('blast') + this.heroForm.blast * this.evolveScale + (this.mods.chain || 0)) * (this.overdrive > 0 ? SWING.overdriveChain : 1);
   }
-  // 暴走时慢速也能打爆僵尸
-  get hitSpeed() { return this.overdrive > 0 ? SWING.minHitSpeed * 0.5 : SWING.minHitSpeed; }
-  // 僵尸的基准速度：每日词条可以整体调快调慢（0.3 表示快 30%）
-  get shotSpeedBase() { return SWING.shotSpeed * (1 + (this.mods.shotSpeed || 0)); }
-  // 僵尸的生命倍率：每日词条用（0.2 表示多 20%）
-  get shotHpBase() { return 1 + (this.mods.shotHp || 0); }
+  // 暴走时慢速也能打爆僵尸；操控共鸣进一步降低命中速度门槛
+  get hitSpeed() { return (this.overdrive > 0 ? SWING.minHitSpeed * 0.5 : SWING.minHitSpeed) * (1 - this.resCtrl); }
+  // 僵尸的基准速度：每日词条与主线难度共同调整
+  get shotSpeedBase() { return SWING.shotSpeed * (1 + (this.mods.shotSpeed || 0)) * this.diffDef.spdMult; }
+  // 僵尸的生命倍率：每日词条与主线难度共同调整
+  get shotHpBase() { return (1 + (this.mods.shotHp || 0)) * this.diffDef.hpMult; }
   // 强化全部拿满之后，多出来的升级折算成伤害：无尽模式里玩家还在成长
   get overload() { return 1 + SWING.overload * (this.overloads || 0); }
   // 元素与流派衍生数值
   get arcTargets() { return (this.effect === 'shock' ? 2 : 0) + this.lv('arc'); }
   get frostRatio() { return Math.min(0.45, (this.effect === 'frost' ? 0.28 : 0) + this.lv('frost') * 0.08); }
   get burnRate() { return (this.effect === 'burn' ? 0.22 : 0) + this.lv('fire') * 0.18; }
-  get chargeMult() { return 1 + this.lv('leech') * 0.12 + 0.05 * (this.talents.fury || 0); }
+  get chargeMult() { return 1 + this.lv('leech') * 0.12 + 0.05 * this.tp('fury'); }
   get blastBonus() { return this.hasSynergy('blast_master') ? 1.25 : 1; }
   get coinMagnetR() {
-    return (SWING.coinMagnetR + this.lv('magnet') * 45) * (this.effect === 'gale' ? 1.35 : 1) + this.bossCount('boss_magnet') * 70;
+    return ((SWING.coinMagnetR + this.lv('magnet') * 45) * (this.effect === 'gale' ? 1.35 : 1) + this.bossCount('boss_magnet') * 70) * (1 + 0.08 * this.tp('magnet'));
   }
   hasSynergy(id) { return !!(this.synergies && this.synergies[id]); }
   checkSynergies() {
@@ -381,7 +421,7 @@ export class Swing {
     const late = Math.max(0, n - 10);
     const beyond = Math.max(0, n - SWING.waves);          // 无尽模式：通关之后又打了几波
     // 无尽模式每波只多几颗：加压靠僵尸更硬、更快、铁锅更厚，而不是把一局拖得越来越长
-    this.toSpawn = Math.round((SWING.perWave + n * SWING.perWaveGrow + Math.min(late, 5) * Math.min(late, 5) * SWING.perWaveLate + beyond * SWING.perWaveEndless) * (this.mods.count || 1));
+    this.toSpawn = Math.round((SWING.perWave + n * SWING.perWaveGrow + Math.min(late, 5) * Math.min(late, 5) * SWING.perWaveLate + beyond * SWING.perWaveEndless) * (this.mods.count || 1) * this.diffDef.cntMult);
     this.spawnGap = Math.max(SWING.minSpawnGap, SWING.spawnGap * Math.pow(0.93, n - 1) * Math.pow(0.9, late) * Math.pow(1 - SWING.endlessSpeed, beyond));
     // 每一波里铁锅僵尸的名额：最多占一半，僵尸王波少一些
     this.armorBudget = n < SWING.armorWave ? 0 : Math.floor(this.toSpawn * Math.min(SWING.armorShareMax, 0.1 + n * 0.04));
@@ -414,6 +454,69 @@ export class Swing {
     if (n % 5 === 0) this.events.push({ type: 'bossWave', name: '僵尸王' });
     // 展示对局：僵尸密集一些，画面上才一直有东西可打
     if (this.demo) { this.toSpawn = 40; this.spawnGap = 0.22; this.armorBudget = 8; this.goldAt = 14; }
+  }
+
+  // ---- 特色模式初始化与首领召唤 ----
+  initBossRush() {
+    this.level = 6;
+    this.heroStage = this.calcHeroStage();
+    this.bossRushIdx = 0;
+    this.bossRushTotal = BOSS_DEFS.length;
+    this.bossRushWon = false;
+    this.wave = 5;
+    this.toSpawn = 0;
+    this.armorBudget = 0;
+    this.goldAt = -1;
+    this.bossDown = false;
+    this.shots = [];
+    this.spawnRushBoss(0);
+    this.pending = 2;
+    this.bossChoiceQueued = true;
+    this.openLevelUp();
+  }
+
+  spawnRushBoss(idx) {
+    const def = BOSS_DEFS[idx % BOSS_DEFS.length];
+    this.wave = (idx + 1) * 5;
+    this.toSpawn = 0;
+    this.bossDown = false;
+    const savedWave = this.wave;
+    const boss = this.spawnShot(null);
+    // 强制应用指定索引的主题 Boss（保证 4 大首领按顺序逐个挑战）
+    boss.bossId = def.id;
+    boss.bossName = def.name;
+    boss.bossSub = def.sub;
+    boss.bossColor = def.color;
+    boss.skillGap = def.skillGap;
+    boss.skillCd = def.skillGap * 0.7;
+    boss.skillPhase = 'idle';
+    boss.skillTimer = 0;
+    boss.enraged = false;
+    boss.boneShield = def.id === 'lich' ? 1 : 0;
+    // 首领讨伐曲线：逐只提升，鼓励玩家配出爆发共鸣
+    const mult = 0.85 + idx * 0.22;
+    boss.hp = Math.max(220, waveHpMult(savedWave) * SWING.bossHp * def.hpMult * mult * 0.72);
+    boss.maxHp = boss.hp;
+    boss.baseSpeed = this.shotSpeedBase * SWING.bossSpeed * def.speedMult * (1 + idx * 0.04);
+    this.events.push({ type: 'bossWave', name: def.name });
+    this.events.push({ type: 'bossSpawn', bossId: def.id, name: def.name, sub: def.sub, color: def.color });
+    return boss;
+  }
+
+  initGoldRush() {
+    this.wave = 1;
+    this.toSpawn = 0;
+    this.armorBudget = 0;
+    this.goldAt = -1;
+    this.rushTimer = SPECIAL_MODES.goldrush.duration;
+    this.rushSpawnCd = 0.2;
+    this.shots = [];
+    this.barrels = [];
+    this.spawnBarrel();
+    this.spawnBarrel();
+    this.spawnGold();
+    this.spawnGold();
+    this.events.push({ type: 'wave', wave: 1, waveEvent: 'doubleGold' });
   }
 
   // 僵尸出现的位置：沿角度 a 从支点射出去，落在「场地向外扩 m 像素」的矩形边上。
@@ -1049,7 +1152,8 @@ export class Swing {
       else if (r < (hurt ? 0.80 : 0.75)) kind = 'magnet';
       else kind = 'shield';
     }
-    const p = { x, y, r: 16, kind, life: SWING.pickupLife, maxLife: SWING.pickupLife, done: false };
+    const life = this.pickupLifeDur;
+    const p = { x, y, r: 16, kind, life, maxLife: life, done: false };
     this.clampPoint(p, 48);
     this.pickups.push(p);
     this.events.push({ type: 'pickupSpawn', x: p.x, y: p.y, kind });
@@ -1142,6 +1246,14 @@ export class Swing {
     return true;
   }
 
+  grantAdRerollAndRoll() {
+    if (this.state !== 'levelup' || this.adRerollsLeft <= 0) return false;
+    this.adRerollsLeft--;
+    this.choices = this.rollChoices();
+    this.events.push({ type: 'reroll', left: this.rerolls, ad: true });
+    return true;
+  }
+
   updateWhip(dt) {
     if (this.whipTimer > 0) this.whipTimer -= dt;
     if (this.whipCd > 0) this.whipCd -= dt;
@@ -1155,7 +1267,7 @@ export class Swing {
         const sharpTurn = dot < 0.72 && this.prevCoreSpeed > 900;
         const surge = sp - this.prevCoreSpeed > 360;
         if (sharpTurn || surge) {
-          this.whipTimer = SWING.whipWindow;
+          this.whipTimer = this.whipWin;
           this.whipCd = SWING.whipCd;
           this.events.push({ type: 'whipPrime', x: c.x, y: c.y });
         }
@@ -1245,7 +1357,7 @@ export class Swing {
     if (this.world) {
       const n = this.clampPoint(s, s.r + 4);
       if (n && kSp >= SWING.knockMinHit) {
-        const dmg = this.atk * SWING.wallSlamMult;
+        const dmg = this.atk * SWING.wallSlamMult * this.knockDmgMult;
         if (s.shell > 0) {
           s.shell--; this.stats.shells++;
           this.events.push({ type: 'crack', x: s.x, y: s.y, left: s.shell, n: 1 });
@@ -1267,7 +1379,7 @@ export class Swing {
         const rr = s.r + o.r;
         if (dx * dx + dy * dy <= rr * rr) {
           o.knockCd = 0.25;
-          const dmg = this.atk * SWING.bowlingMult;
+          const dmg = this.atk * SWING.bowlingMult * this.knockDmgMult;
           if (o.shell > 0) {
             o.shell--; this.stats.shells++;
             this.events.push({ type: 'crack', x: o.x, y: o.y, left: o.shell, n: 1, byChain: true });
@@ -1292,7 +1404,7 @@ export class Swing {
   // 暴走槽攒满：进入暴走
   startOverdrive() {
     this.charge = 0;
-    this.overdrive = SWING.overdriveTime;
+    this.overdrive = this.overdriveDur;
     this.overdrives++;
     // 清空敌方未反弹弹丸并震开贴脸尸群
     this.enemyShots = this.enemyShots.filter(e => e.deflected);
@@ -1352,8 +1464,25 @@ export class Swing {
         this.spawnBarrel();
       }
     }
-    // 本波僵尸还没放完（第 3 波起偶发小群齐冲，增强割草爽感）
-    if (this.toSpawn > 0 || this.swarmBonus > 0) {
+    // 本波僵尸还没放完（第 3 波起偶发小群齐冲，增强割草爽感；淘金狂潮改为限时刷钱袋）
+    if (this.mode === 'goldrush' && !this.demo) {
+      this.rushTimer -= dt;
+      this.wave = Math.min(4, 1 + Math.floor((SPECIAL_MODES.goldrush.duration - Math.max(0, this.rushTimer)) / 15));
+      this.rushSpawnCd -= dt;
+      if (this.rushSpawnCd <= 0) {
+        this.rushSpawnCd = Math.max(0.55, 1.35 - this.wave * 0.16);
+        const liveGold = this.shots.filter(o => !o.dead && o.kind === 'gold').length;
+        if (liveGold < 10) this.spawnGold();
+        if (this.shots.length < 16 && this.rng.chance(0.45)) this.spawnShot('basic');
+      }
+      if (this.rushTimer <= 0) {
+        this.rushTimer = 0;
+        this.cleared = true;
+        this.state = 'won';
+        this.events.push({ type: 'clear', wave: this.wave });
+        return;
+      }
+    } else if (this.toSpawn > 0 || this.swarmBonus > 0) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
         this.spawnTimer += this.spawnGap;
@@ -1386,7 +1515,8 @@ export class Swing {
           const dx = o.x - this.pivot.x, dy = o.y - this.pivot.y;
           const d = Math.hypot(dx, dy) || 1;
           if (d < 220 + o.r) {
-            o.hp -= this.atk * 1.6; o.hitFlash = 0.12; this.stats.damage += this.atk * 1.6;
+            const pDmg = this.atk * 1.6 * (o.boss || o.elite ? this.bossDmgMult : 1);
+            o.hp -= pDmg; o.hitFlash = 0.12; this.stats.damage += pDmg;
             if (o.hp <= 0) this.explode(o, 1, false);
             else if (!o.boss) this.applyKnock(o, dx / d, dy / d, 1400, false);
           }
@@ -1554,8 +1684,8 @@ export class Swing {
     }
     this.coins = this.coins.filter(c => !c.done);
     this.bolts = this.bolts.filter(b => (b.life -= dt) > 0);
-    // 本波清空了
-    if (this.toSpawn <= 0 && this.swarmBonus <= 0 && this.shots.length === 0 && this.state === 'aim') this.endWave();
+    // 本波清空了（淘金狂潮靠 60 秒倒计时结算，不走 endWave）
+    if (this.mode !== 'goldrush' && this.toSpawn <= 0 && this.swarmBonus <= 0 && this.shots.length === 0 && this.state === 'aim') this.endWave();
   }
 
   updatePivot(dt) {
@@ -1753,11 +1883,11 @@ export class Swing {
         if (!(s.hitCd > 0)) { s.hitCd = 0.25; this.events.push({ type: 'ghostMiss', x: s.x, y: s.y }); }
         continue;
       }
-      // 死灵尸王的冥骨护盾：像铁锅一样吸收直击（甩鞭多破 1 层）
+      // 死灵尸王的冥骨护盾：像铁锅一样吸收直击（甩鞭多破 1 层，破甲天赋每 5 级多破 1 层）
       if (s.boneShield > 0) {
         if (s.hitCd > 0) continue;
         s.hitCd = SWING.hitGap;
-        const n = Math.min(s.boneShield, 1 + (isWhip ? 1 : 0));
+        const n = Math.min(s.boneShield, 1 + this.extraBreak + (isWhip ? 1 : 0));
         s.boneShield -= n;
         s.hitFlash = 0.12;
         if (isWhip) { this.whipTimer = 0; this.stats.whips++; this.events.push({ type: 'whip', x: s.x, y: s.y }); }
@@ -1773,7 +1903,7 @@ export class Swing {
       if (s.shell > 0) {
         if (s.hitCd > 0) continue;
         s.hitCd = SWING.hitGap;
-        const n = Math.min(s.shell, 1 + this.lv('break') + (crit ? SWING.pierceCrit : 0) + (isWhip ? 1 : 0));
+        const n = Math.min(s.shell, 1 + this.lv('break') + this.extraBreak + (crit ? SWING.pierceCrit : 0) + (isWhip ? 1 : 0));
         s.shell -= n;
         s.hitFlash = 0.12;
         this.stats.shells += n;
@@ -1801,7 +1931,9 @@ export class Swing {
           }
         }
       }
-      let dmg = this.atk * power * mul * (crit ? this.critMult : 1) * (isWhip ? SWING.whipMult : 1) * (blocked ? 0.3 : 1);
+      const vsBoss = s.boss || s.elite ? this.bossDmgMult : 1;
+      const vsArmor = s.frontShield || s.kind === 'shielder' ? this.breakDmgMult : 1;
+      let dmg = this.atk * power * mul * (crit ? this.critMult : 1) * (isWhip ? this.whipMult : 1) * (blocked ? 0.3 : 1) * vsBoss * vsArmor;
       s.hp -= dmg;
       s.hitFlash = 0.12;
       this.stats.damage += dmg;
@@ -1836,8 +1968,9 @@ export class Swing {
     this.comboTimer = SWING.comboWindow;
     if (this.combo > this.maxCombo) this.maxCombo = this.combo;
     if (this.combo > this.stats.maxCombo) this.stats.maxCombo = this.combo;
-    // 小僵尸不给经验：否则寄生僵尸会变成刷经验的机器
-    this.xp += s.boss ? 12 : s.elite ? 5 : kind === 'gold' ? SWING.goldXp : kind === 'shard' ? 0 : 1;
+    // 小僵尸不给经验：否则寄生僵尸会变成刷经验的机器；悟性天赋提高经验获取；首领讨伐模式由过关统一发放构筑
+    const rawXp = (this.mode === 'bossrush' && s.boss) ? 0 : s.boss ? 12 : s.elite ? 5 : kind === 'gold' ? SWING.goldXp : kind === 'shard' ? 0 : 1;
+    this.xp += rawXp * this.xpMult;
     let leveled = false;
     while (this.xp >= xpNeed(this.level)) { this.xp -= xpNeed(this.level); this.level++; this.pending++; leveled = true; }
     if (leveled) this.checkHeroEvolution();
@@ -1848,9 +1981,10 @@ export class Swing {
       this.charge += (SWING.chargeKill + Math.min(this.combo, 25) * SWING.chargeCombo) * this.chargeMult;
       if (this.charge >= 100) this.startOverdrive();
     }
-    // 狂怒强化：攒满一定击杀数回血（满血则给金币和充能）
-    if (this.lv('leech') > 0 && kind !== 'shard') {
-      this.leechMeter += this.lv('leech');
+    // 狂怒强化与嗜血天赋：攒满一定击杀数回血（满血则给金币和充能）
+    const leechGain = this.lv('leech') + 0.1 * this.tp('leech');
+    if (leechGain > 0 && kind !== 'shard') {
+      this.leechMeter += leechGain;
       if (this.leechMeter >= SWING.leechGoal) {
         this.leechMeter -= SWING.leechGoal;
         if (this.lives < this.maxLives) { this.lives++; this.events.push({ type: 'pickup', kind: 'heal', x: this.pivot.x, y: this.pivot.y }); }
@@ -1920,7 +2054,7 @@ export class Swing {
     }
     // 全垒打：每 25 连击一次
     if (!quiet && this.bossCount('boss_nova') > 0 && this.combo > 0 && this.combo % SWING.novaCombo === 0) this.nova(s.x, s.y);
-    const coins = s.boss ? 14 : s.elite ? 8 : kind === 'gold' ? SWING.goldCoins + Math.floor(this.wave / 2) : kind === 'shard' ? 1 : (1 + Math.floor(this.combo / 4));
+    const coins = s.boss ? 12 : s.elite ? 7 : kind === 'gold' ? SWING.goldCoins + Math.floor(this.wave / 2) : kind === 'shard' ? 1 : (1 + Math.min(4, Math.floor(this.combo / 8)));
     this.dropCoins(s.x, s.y, coins);
     this.events.push({ type: 'boom', x: s.x, y: s.y, hue: s.hue, boss: s.boss, combo: this.combo, radius: chainR, kind });
   }
@@ -1935,35 +2069,82 @@ export class Swing {
 
   collect(value) {
     const gain = value * this.goldMult;
-    this.coinCount += gain;
-    this.stats.coins += gain;
+    if (this.mode === 'goldrush') {
+      const cap = SPECIAL_MODES.goldrush.maxBaseCoins * this.goldMult;
+      const added = Math.max(0, Math.min(gain, cap - this.coinCount));
+      this.coinCount += added;
+      this.stats.coins += added;
+    } else {
+      this.coinCount += gain;
+      this.stats.coins += gain;
+    }
     this.stats.pickups++;
     this.events.push({ type: 'coin' });
   }
 
   breach(s) {
-    if (this.brainShield) {
-      this.brainShield = false;
-      this.shield = SWING.hitShield;
+    // 淘金狂潮模式不扣血，只断连击并震开周围怪，保持纯爽刷金体验
+    if (this.mode === 'goldrush') {
+      this.combo = 0;
+      this.shield = Math.max(this.shield, 0.8);
+      for (const o of this.shots) {
+        if (o.dead || o.kind === 'gold') continue;
+        const dx = o.x - this.pivot.x, dy = o.y - this.pivot.y;
+        const d = Math.hypot(dx, dy) || 1;
+        if (d < 160) this.applyKnock(o, dx / d, dy / d, 1400, false);
+      }
+      this.events.push({ type: 'deflect', x: s.x, y: s.y });
+      return;
+    }
+    if (this.shieldCount > 0) {
+      this.shieldCount--;
+      this.shield = this.hitShieldDur;
       this.events.push({ type: 'shieldBreak', x: this.pivot.x, y: this.pivot.y });
       return;
     }
     this.waveDamaged = true;
     this.lives--;
-    // 被击中后短暂无敌，避免几颗僵尸同时闯进来瞬间扣光生命
-    this.shield = SWING.hitShield;
+    // 被击中后短暂无敌，避免几颗僵尸同时闯进来瞬间扣光生命；坚韧天赋延长无敌并震开近身僵尸
+    this.shield = this.hitShieldDur;
+    if (this.tp('revive_hp') > 0) {
+      const kr = 180 * (1 + 0.08 * this.tp('revive_hp'));
+      for (const o of this.shots) {
+        if (o.dead || o.boss || o.kind === 'gold') continue;
+        const dx = o.x - this.pivot.x, dy = o.y - this.pivot.y;
+        const d = Math.hypot(dx, dy) || 1;
+        if (d < kr) this.applyKnock(o, dx / d, dy / d, 1700, true);
+      }
+    }
     this.events.push({ type: 'breach', x: s.x, y: s.y });
     if (this.lives <= 0) { this.lives = 0; this.state = 'over'; this.events.push({ type: 'lose' }); }
   }
 
   endWave() {
     if (this.state !== 'aim') return;
-    // 过波金币奖励 & 无伤波次奖励
+    // 首领讨伐：击败第 4 只 Boss 直接胜利；否则发构筑奖励并进入下一只
+    if (this.mode === 'bossrush' && !this.demo) {
+      if (!this.bossDown) { this.spawnRushBoss(this.bossRushIdx); return; }
+      if (this.bossRushIdx >= this.bossRushTotal - 1) {
+        this.bossRushWon = true;
+        this.cleared = true;
+        this.state = 'won';
+        this.events.push({ type: 'clear', wave: this.wave });
+        return;
+      }
+      this.bossRushIdx++;
+      if (this.lives < this.maxLives) this.lives++;
+      this.spawnRushBoss(this.bossRushIdx);
+      this.pending++;
+      this.bossChoiceQueued = true;
+      this.openLevelUp();
+      return;
+    }
+    // 过波金币奖励 & 无伤波次奖励（受财源天赋影响）
     if (!this.demo && this.wave >= 1) {
-      const base = (8 + this.wave * 2) * this.goldMult;
+      const base = (6 + Math.min(20, this.wave) * 1.5) * this.goldMult * this.discountMult;
       this.coinCount += base; this.stats.coins += base;
       if (!this.waveDamaged && this.wave >= 2) {
-        const bonus = (15 + this.wave * 3) * this.goldMult;
+        const bonus = (10 + Math.min(20, this.wave) * 2.0) * this.goldMult * this.discountMult;
         this.coinCount += bonus; this.stats.coins += bonus;
         this.stats.perfectWaves++;
         this.events.push({ type: 'perfectWave', wave: this.wave, bonus: Math.round(bonus) });
@@ -2049,6 +2230,16 @@ export class Swing {
       if (next.length) { this.choices = next; return true; }
       while (this.pending > 0) this.relicFull();
     }
+    if (this.bossChoiceQueued) {
+      this.bossChoiceQueued = false;
+      const bChoices = this.rollBossChoices();
+      if (bChoices.length) {
+        this.state = 'bossChoice';
+        this.choices = bChoices;
+        this.events.push({ type: 'bossChoice' });
+        return true;
+      }
+    }
     // 选择期间战场是暂停的，回去继续打这一波
     this.state = 'aim';
     return true;
@@ -2062,6 +2253,7 @@ export class Swing {
     this.events.push({ type: 'pickBoss', id });
     this.checkSynergies();
     this.state = 'aim';
+    if (this.mode === 'bossrush' && this.shots.some(s => s.boss && !s.dead)) return true;
     this.startWave(this.wave + 1);
     return true;
   }

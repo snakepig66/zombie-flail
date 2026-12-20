@@ -54,9 +54,8 @@ function silhouetteOf(scene, img) {
 }
 
 // 一只贴图僵尸。画在已经平移到僵尸中心的画布上；h 是整张图的高度（由碰撞半径折算），图心对准中心。
-// 走路时左右摇摆、上下颠一下；受击时放大——有受击贴图就换成受击贴图，没有就盖一层白色剪影；
-// 脚下有一小片影子，让它站在地上。
-function drawZombieSprite(ctx, scene, sh, img, r, ang, h, isHit) {
+// 去掉了带 AI 杂物的 *_hit 贴图，改为干净的弹性挤压 + 受击后坐偏移 + 纯白剪影闪白 + 柔和径向接触阴影。
+function drawZombieSprite(ctx, scene, sh, img, r, ang, h) {
   const t = num(scene.t, 0);
   const ph = t * 7 + num(sh.id, 0) * 0.7;
   const flash = num(sh.hitFlash, 0);
@@ -65,19 +64,29 @@ function drawZombieSprite(ctx, scene, sh, img, r, ang, h, isHit) {
   const c = Math.cos(ang);
   if (c > 0.2) sh._face = 1; else if (c < -0.2) sh._face = -1;
   const face = sh._face || 1;
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
-  ctx.beginPath(); ctx.ellipse(0, h * 0.46, w * 0.34, Math.max(1, r * 0.13), 0, 0, Math.PI * 2); ctx.fill();
+  const bob = Math.abs(Math.sin(ph)) * r * 0.14;
+  // 柔和径向接触阴影：贴地更自然，不再是一枚生硬黑椭圆
+  const shR = w * (0.36 - bob / Math.max(10, h) * 0.15);
+  const sg = ctx.createRadialGradient(0, h * 0.44, shR * 0.1, 0, h * 0.44, shR);
+  sg.addColorStop(0, 'rgba(6,4,12,0.46)');
+  sg.addColorStop(0.65, 'rgba(6,4,12,0.18)');
+  sg.addColorStop(1, 'rgba(6,4,12,0)');
+  ctx.fillStyle = sg;
+  ctx.beginPath(); ctx.ellipse(0, h * 0.44, shR, Math.max(2, r * 0.22), 0, 0, Math.PI * 2); ctx.fill();
+
   ctx.save();
+  // 受击弹性后坐与挤压变形（保留原本干净可爱的角色造型）
+  const recoil = flash > 0 ? (flash / 0.12) * r * 0.16 : 0;
+  ctx.translate(-Math.cos(ang) * recoil, -Math.sin(ang) * recoil - bob);
   // 狂奔僵尸冲出去时身体前倾
-  ctx.rotate(Math.sin(ph) * 0.09 + (sh.phase === 'dash' ? 0.3 * face : 0));
-  ctx.translate(0, -Math.abs(Math.sin(ph)) * r * 0.12);
-  if (flash > 0) ctx.scale(1.12, 1.12);
-  ctx.scale(face, 1);
+  ctx.rotate(Math.sin(ph) * 0.08 + (sh.phase === 'dash' ? 0.26 * face : 0));
+  const sq = flash > 0 ? 1 + (flash / 0.12) * 0.16 : 1 + Math.sin(ph * 2) * 0.03;
+  ctx.scale(face * (flash > 0 ? 2 - sq * 0.92 : sq), flash > 0 ? sq : 2 - sq);
   ctx.drawImage(img, -w / 2, -h / 2, w, h);
-  if (flash > 0 && !isHit) {
+  if (flash > 0) {
     const sil = silhouetteOf(scene, img);
     if (sil) {
-      ctx.globalAlpha = Math.min(1, flash / 0.1);
+      ctx.globalAlpha = Math.min(0.88, (flash / 0.12) * 0.85);
       ctx.drawImage(sil, -w / 2, -h / 2, w, h);
       ctx.globalAlpha = 1;
     }
@@ -85,25 +94,150 @@ function drawZombieSprite(ctx, scene, sh, img, r, ang, h, isHit) {
   ctx.restore();
 }
 
-// 特效贴图：撞击火花、爆炸、爪痕。scene.fx 里每一项是 { key, x, y, size, rot, t, life }，
-// 刚出现时猛地放大，之后淡出。贴图缺失时这一项不画（粒子效果还在）
+// 全程序化发光特效：彻底替代带黑粗边/错位五官的漫画贴图（fx_hit / fx_boom / fx_bite / fx_nova）。
+// 使用 lighter 叠加混合，让光效自然融入暗色场地，不再有“硬贴上去的贴纸感”。
 function drawFx(ctx, scene) {
   const list = scene.fx;
   if (!list || !list.length) return;
   for (const f of list) {
-    const img = assetOf(scene, f.key);
-    if (!img) continue;
     const k = Math.max(0, Math.min(1, num(f.t, 0) / Math.max(0.01, num(f.life, 0.2))));
-    const grow = 1 - (1 - k) * (1 - k);          // 先快后慢地放大
-    const from = Math.max(0, Math.min(1, num(f.from, 0.4)));
-    const w = f.size * (from + (1 - from) * grow);
-    const h = w * img.height / img.width;
+    const ease = 1 - (1 - k) * (1 - k);
+    const fade = Math.max(0, 1 - k * k);
+    const sz = Math.max(4, num(f.size, 48));
     ctx.save();
-    ctx.globalAlpha = k < 0.45 ? 1 : Math.max(0, 1 - (k - 0.45) / 0.55);
     ctx.translate(f.x, f.y);
     ctx.rotate(num(f.rot, 0));
-    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    if (f.key === 'fx_bite') {
+      // 干净利落的猩红利爪划痕（无滑稽眼睛嘴巴！）
+      ctx.globalAlpha = Math.max(0, 1 - k);
+      ctx.lineCap = 'round';
+      for (let i = -1; i <= 1; i++) {
+        const oy = i * sz * 0.17;
+        const len = sz * (0.42 + ease * 0.28) * (i === 0 ? 1.15 : 0.92);
+        const w = Math.max(1.5, sz * 0.08 * (1 - k * 0.65));
+        ctx.strokeStyle = 'rgba(255,60,72,0.85)';
+        ctx.lineWidth = w * 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-len * 0.55, oy - sz * 0.12);
+        ctx.quadraticCurveTo(0, oy - sz * 0.02, len * 0.55, oy + sz * 0.14);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,214,210,0.95)';
+        ctx.lineWidth = w * 0.55;
+        ctx.stroke();
+      }
+    } else if (f.key === 'fx_hit') {
+      // 锋利的命中耀斑 + 十字星芒 + 飞散火花
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fade;
+      const r = sz * (0.4 + ease * 0.45);
+      const rg = ctx.createRadialGradient(0, 0, r * 0.05, 0, 0, r);
+      rg.addColorStop(0, 'rgba(255,252,230,0.95)');
+      rg.addColorStop(0.45, 'rgba(255,196,86,0.62)');
+      rg.addColorStop(1, 'rgba(255,120,30,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,248,214,0.92)';
+      ctx.lineWidth = Math.max(1.2, sz * 0.045 * (1 - k));
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r * 0.18, Math.sin(a) * r * 0.18);
+        ctx.lineTo(Math.cos(a) * r * (0.9 + ease * 0.4), Math.sin(a) * r * (0.9 + ease * 0.4));
+        ctx.stroke();
+      }
+    } else if (f.key === 'fx_nova') {
+      // 全垒打金色冲击波环
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.max(0, 1 - k);
+      const from = Math.max(0.05, num(f.from, 0.06));
+      const r = sz * 0.5 * (from + (1 - from) * ease);
+      ctx.strokeStyle = 'rgba(255,230,130,0.88)';
+      ctx.lineWidth = Math.max(2, 18 * (1 - k));
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = Math.max(1, 5 * (1 - k));
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      // 柔和的火焰/能量爆绽（fx_boom）：体积光晕 + 双层冲击波 + 余烬
+      ctx.globalCompositeOperation = 'lighter';
+      const r = sz * (0.34 + ease * 0.62);
+      ctx.globalAlpha = Math.max(0, (1 - k) * 0.95);
+      const fg = ctx.createRadialGradient(0, 0, r * 0.06, 0, 0, r);
+      fg.addColorStop(0, 'rgba(255,252,226,0.95)');
+      fg.addColorStop(0.32, 'rgba(255,190,74,0.82)');
+      fg.addColorStop(0.68, 'rgba(255,82,34,0.38)');
+      fg.addColorStop(1, 'rgba(255,40,12,0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,228,150,' + (fade * 0.8).toFixed(2) + ')';
+      ctx.lineWidth = Math.max(1.2, 4.5 * (1 - k));
+      ctx.beginPath(); ctx.arc(0, 0, r * (0.85 + ease * 0.3), 0, Math.PI * 2); ctx.stroke();
+    }
     ctx.restore();
+  }
+}
+
+// 地面氛围微尘/火星（按关卡色系漂浮，纯数学确定性位置，无需额外对象池）
+const STAGE_ATMOSPHERE = {
+  bg_wasteland: { tint: 'rgba(180,118,52,0.08)', mote: '#ffd89a', edgeGlow: 'rgba(255,176,82,0.18)' },
+  bg_graveyard: { tint: 'rgba(56,168,148,0.10)', mote: '#8ef5dc', edgeGlow: 'rgba(92,224,188,0.18)' },
+  bg_street: { tint: 'rgba(104,132,196,0.09)', mote: '#ffdf9e', edgeGlow: 'rgba(128,168,255,0.16)' },
+  bg_castle: { tint: 'rgba(196,58,64,0.11)', mote: '#ff8a6b', edgeGlow: 'rgba(255,90,96,0.20)' },
+};
+
+function drawAmbientMotes(ctx, scene, s) {
+  const g = scene.game;
+  const v = g.world ? g.view : g.field;
+  const w = Math.max(200, v.right - v.left);
+  const h = Math.max(200, v.bottom - v.top);
+  const t = num(scene.t, 0);
+  const atm = STAGE_ATMOSPHERE[stageOf(g.wave).key] || STAGE_ATMOSPHERE.bg_wasteland;
+  ctx.save();
+  ctx.fillStyle = atm.mote;
+  for (let i = 0; i < 16; i++) {
+    const seed = i * 137.5;
+    const x = v.left + (((seed * 7.3 + t * (12 + (i % 5) * 3)) % w) + w) % w;
+    const y = v.top + (((seed * 13.7 - t * (8 + (i % 4) * 4)) % h) + h) % h;
+    const a = 0.14 + 0.22 * (0.5 + 0.5 * Math.sin(t * 1.8 + i));
+    ctx.globalAlpha = a;
+    ctx.beginPath();
+    ctx.arc(x, y, (1.2 + (i % 3) * 0.7) * s, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawDecals(ctx, list) {
+  if (!list || !list.length) return;
+  for (const d of list) {
+    const k = Math.max(0, Math.min(1, d.life / Math.max(0.01, d.maxLife)));
+    ctx.save();
+    ctx.translate(d.x, d.y);
+    ctx.rotate(num(d.rot, 0));
+    const rg = ctx.createRadialGradient(0, 0, d.r * 0.12, 0, 0, d.r);
+    rg.addColorStop(0, 'rgba(10,7,14,' + (0.48 * k).toFixed(3) + ')');
+    rg.addColorStop(0.55, 'rgba(26,18,16,' + (0.28 * k).toFixed(3) + ')');
+    rg.addColorStop(1, 'rgba(10,7,14,0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.arc(0, 0, d.r, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+}
+
+// 立体旋转金币：替代原本平扁的 drawIcon('coin')，带地面阴影与动态高光
+function drawWorldCoin(ctx, c, t, s) {
+  const spin = Math.cos(t * 6.5 + (c.x + c.y) * 0.04);
+  const r = 6.8 * s;
+  const rx = Math.max(1.8 * s, Math.abs(spin) * r);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.beginPath(); ctx.ellipse(c.x, c.y + r * 1.1, r * 0.7, r * 0.25, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = spin >= 0 ? '#ffd966' : '#d49d2a';
+  ctx.strokeStyle = '#5c3806';
+  ctx.lineWidth = 1.2 * s;
+  ctx.beginPath(); ctx.ellipse(c.x, c.y, rx, r, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (Math.abs(spin) > 0.35) {
+    ctx.fillStyle = '#fff5c8';
+    ctx.beginPath(); ctx.ellipse(c.x - rx * 0.25, c.y - r * 0.28, rx * 0.32, r * 0.22, -0.3, 0, Math.PI * 2); ctx.fill();
   }
 }
 
@@ -152,6 +286,15 @@ export function drawSwing(ctx, scene) {
 
   if (!world) drawArena(ctx, scene, !!bgImg);
 
+  // 地面焦痕与主角脚下环境光池
+  drawDecals(ctx, scene.decals);
+  const heroCol = g.overdrive > 0 ? 'rgba(255,96,48,0.22)' : 'rgba(255,190,150,0.14)';
+  const hg = ctx.createRadialGradient(g.pivot.x, g.pivot.y, 6 * s, g.pivot.x, g.pivot.y, 92 * s);
+  hg.addColorStop(0, heroCol);
+  hg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = hg;
+  ctx.beginPath(); ctx.arc(g.pivot.x, g.pivot.y, 92 * s, 0, Math.PI * 2); ctx.fill();
+
   // 炸药桶与补给道具（画在僵尸下面或同层，清晰醒目）
   for (const b of (g.barrels || [])) if (!b.dead) drawBarrel(ctx, scene, b, s);
   for (const p of (g.pickups || [])) if (!p.done) drawPickup(ctx, scene, p, s);
@@ -162,8 +305,11 @@ export function drawSwing(ctx, scene) {
   // 酸液弹（可反弹）
   for (const e of (g.enemyShots || [])) if (!e.dead) drawAcidShot(ctx, e, s, num(scene.t, 0));
 
-  // 世界场地：场地外盖一层雾，边界一圈黄铜。画在僵尸上面：僵尸是从雾里走进来的
+  // 世界场地：场地外盖一层雾，边界一圈带铆钉黄铜护栏
   if (world) drawWorldEdge(ctx, g);
+
+  // 环境漂浮微尘/余烬
+  if (!scene.clearBg) drawAmbientMotes(ctx, scene, s);
 
   // 脑子和它的防护圈：僵尸闯进来就会扣生命
   drawGuard(ctx, scene);
@@ -171,8 +317,9 @@ export function drawSwing(ctx, scene) {
   // 连锁闪电折线
   drawLightningFx(ctx, scene.boltsFx, s);
 
-  // 金币
-  for (const c of g.coins) drawIcon(ctx, 'coin', c.x, c.y, 7 * s);
+  // 金币（立体旋转+阴影）
+  const coinT = num(scene.t, 0);
+  for (const c of g.coins) drawWorldCoin(ctx, c, coinT, s);
 
   // 飞溅的火星
   for (const b of g.bolts) {
@@ -263,44 +410,63 @@ function drawWorldGround(ctx, g, bgImg) {
     ctx.fillStyle = '#1d2c28';
     ctx.fillRect(-bx, -by, 2 * bx, 2 * by);
   }
-  // 场地内压一层很淡的暗色（中间稍亮），地面细节透出来；再画几圈以场地中心为圆心的淡弧线
+  // 场地内压一层按关卡调色的氛围光，并叠加一层细微暗角让前景角色跳出来
   ctx.save();
   worldPath(ctx, g, 0);
   ctx.clip();
   const far = Math.max(bx, by);
+  const atm = STAGE_ATMOSPHERE[stageOf(g.wave).key] || STAGE_ATMOSPHERE.bg_wasteland;
   const tint = ctx.createRadialGradient(0, 0, 40, 0, 0, far);
-  tint.addColorStop(0, bgImg ? 'rgba(16,30,36,0.08)' : 'rgba(44,76,64,0.6)');
-  tint.addColorStop(1, bgImg ? 'rgba(6,12,22,0.42)' : 'rgba(10,24,22,0.8)');
+  tint.addColorStop(0, bgImg ? atm.tint : 'rgba(44,76,64,0.6)');
+  tint.addColorStop(1, bgImg ? 'rgba(6,10,20,0.48)' : 'rgba(10,24,22,0.8)');
   ctx.fillStyle = tint;
   ctx.fillRect(-bx, -by, 2 * bx, 2 * by);
-  ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.032)';
   ctx.lineWidth = 1;
-  for (let r = 60; r < far; r += 60) { ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke(); }
+  for (let r = 80; r < far; r += 80) { ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke(); }
   ctx.restore();
 }
 
-// 世界场地的边界：场地外盖一层雾，边界是一圈黄铜
+// 世界场地的边界：场地外盖一层雾，边界是带立体倒角与铆钉的双层黄铜护栏
 function drawWorldEdge(ctx, g) {
   const v = g.view, m = 60;
   // 视野矩形减去场地，剩下的一圈用奇偶规则填满
   ctx.beginPath();
   ctx.rect(v.left - m, v.top - m, v.right - v.left + 2 * m, v.bottom - v.top + 2 * m);
   worldPath(ctx, g, 0, true);
-  ctx.fillStyle = 'rgba(5,7,18,0.6)';
+  ctx.fillStyle = 'rgba(5,7,18,0.62)';
   ctx.fill('evenodd');
-  // 边界内侧一圈柔和的暗边：雾和地面过渡得自然一点
-  worldPath(ctx, g, -24);
-  ctx.strokeStyle = 'rgba(5,7,18,0.3)';
-  ctx.lineWidth = 48;
+  // 边界内侧柔和暗边
+  worldPath(ctx, g, -28);
+  ctx.strokeStyle = 'rgba(5,7,18,0.34)';
+  ctx.lineWidth = 54;
   ctx.stroke();
+  // 深色外框底座
+  worldPath(ctx, g, 0);
+  ctx.strokeStyle = '#2d2010';
+  ctx.lineWidth = 8;
+  ctx.stroke();
+  // 黄铜主护栏
   worldPath(ctx, g, 0);
   ctx.strokeStyle = C.brass;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 3.2;
   ctx.stroke();
-  worldPath(ctx, g, -5);
-  ctx.strokeStyle = 'rgba(255,240,200,0.25)';
+  // 亮高光内沿
+  worldPath(ctx, g, 5);
+  ctx.strokeStyle = 'rgba(255,244,208,0.28)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  // 护栏铆钉装饰
+  ctx.fillStyle = '#ffe59c';
+  ctx.strokeStyle = '#422c0c';
   ctx.lineWidth = 1;
-  ctx.stroke();
+  for (let i = 0; i < 24; i++) {
+    const a = i / 24 * Math.PI * 2;
+    const r = g.worldR(a);
+    const rx = Math.cos(a) * r, ry = Math.sin(a) * r;
+    if (rx < v.left - 12 || rx > v.right + 12 || ry < v.top - 12 || ry > v.bottom + 12) continue;
+    ctx.beginPath(); ctx.arc(rx, ry, 2.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
 }
 
 // 贴在屏幕上的界面（状态栏、提示、横幅）按这个矩形排：对局里由场景给出；主页展示对局没有场景对象，用场地本身
@@ -817,8 +983,7 @@ function drawShot(ctx, scene, sh) {
     ctx.beginPath(); ctx.arc(0, 0, r * (1.28 + Math.sin(t * 14) * 0.08), 0, Math.PI * 2); ctx.stroke();
   }
   if (img) {
-    const hit = num(sh.hitFlash, 0) > 0 ? assetOf(scene, key + '_hit') : null;
-    drawZombieSprite(ctx, scene, sh, hit || img, r, ang, r * SPRITE_H[key], !!hit);
+    drawZombieSprite(ctx, scene, sh, img, r, ang, r * SPRITE_H[key]);
   } else if (kind === 'ghost') {
     // 幽灵专属造型：灵体尾摆 + 冰青发光双眼
     const wob = Math.sin(t * 9 + num(sh.id, 0)) * r * 0.14;
@@ -1239,10 +1404,9 @@ function drawGoldShot(ctx, scene, sh, s, r) {
   const img = assetOf(scene, 'zombie_bag');
   if (img) {
     const ang = Math.atan2(num(sh.vy, 0), num(sh.vx, 0));
-    const hit = num(sh.hitFlash, 0) > 0 ? assetOf(scene, 'zombie_bag_hit') : null;
     ctx.save();
     ctx.translate(sh.x, sh.y);
-    drawZombieSprite(ctx, scene, sh, hit || img, r, ang, r * SPRITE_H.zombie_bag, !!hit);
+    drawZombieSprite(ctx, scene, sh, img, r, ang, r * SPRITE_H.zombie_bag);
     ctx.restore();
   } else {
     drawGoldZombie(ctx, scene, sh, s, r);
@@ -1351,16 +1515,34 @@ function drawChain(ctx, scene) {
   const h2 = g.core2 || null;
   if (h2) drawTrail(ctx, h2, scene.trail2, g.coreSize * 0.8, od, t, effInfo.color);
 
-  // 链锤皮肤：装备了哪种链锤就用哪种外观，没有对应皮肤时用默认的那张
+  // 链锤皮肤：装备了哪种链锤就用哪种外观，没有对应皮肤时用默认的那张（不再用带黑粗边的 fx_flame 贴图）
   const hammer = assetOf(scene, 'hammer_' + (scene.ball || 'amber')) || assetOf(scene, 'hammer');
-  const flame = od ? assetOf(scene, 'fx_flame') : null;
-  drawLinks(ctx, p.x, p.y, c.x, c.y, s);
-  drawHammer(ctx, c, p.x, p.y, hammer, flame, g.coreSize, s, t, od, hot, g.whipTimer > 0);
+  // 链条与锤头的地面投影（偏移到右下方，营造真实悬空重量感）
+  drawChainShadow(ctx, p.x, p.y, c.x, c.y, g.coreSize, s);
+  drawLinks(ctx, p.x, p.y, c.x, c.y, s, hot);
+  drawHammer(ctx, c, hammer, g.coreSize, s, t, od, hot, g.whipTimer > 0, effInfo.color);
   // 双锤：第二个锤头拴在第一个锤头后面
   if (h2) {
-    drawLinks(ctx, c.x, c.y, h2.x, h2.y, s);
-    drawHammer(ctx, h2, c.x, c.y, hammer, flame, g.coreSize, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef), false);
+    drawChainShadow(ctx, c.x, c.y, h2.x, h2.y, g.coreSize * 0.9, s);
+    drawLinks(ctx, c.x, c.y, h2.x, h2.y, s, Math.min(1, (g.core2Speed || 0) / SWING.launchRef));
+    drawHammer(ctx, h2, hammer, g.coreSize * 0.92, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef), false, effInfo.color);
   }
+}
+
+// 链条与锤头的柔和地面阴影：让武器明显浮在地面上方
+function drawChainShadow(ctx, ax, ay, bx, by, r, s) {
+  const ox = 6 * s, oy = 11 * s;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+  ctx.lineWidth = 4.2 * s;
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(ax + ox, ay + oy); ctx.lineTo(bx + ox, by + oy); ctx.stroke();
+  const sg = ctx.createRadialGradient(bx + ox, by + oy, r * 0.1, bx + ox, by + oy, r * 1.15);
+  sg.addColorStop(0, 'rgba(0,0,0,0.34)');
+  sg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = sg;
+  ctx.beginPath(); ctx.ellipse(bx + ox, by + oy, r * 1.15, r * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }
 
 // 拖尾：一条经过所有记录点的平滑曲线，从链锤往回越来越细、越来越透明。
@@ -1446,8 +1628,8 @@ function drawTrail(ctx, head, trail, base, od, t, effectColor) {
   ctx.restore();
 }
 
-// 一段链条：从 (ax, ay) 到 (bx, by) 的一串深灰铁环。相邻两环一横一竖，看上去才像扣在一起
-function drawLinks(ctx, ax, ay, bx, by, s) {
+// 一段链条：带金属高光与高速反光
+function drawLinks(ctx, ax, ay, bx, by, s, hot) {
   const dx = bx - ax, dy = by - ay;
   const d = Math.hypot(dx, dy) || 1;
   const links = Math.max(4, Math.round(d / (12 * s)));
@@ -1459,58 +1641,63 @@ function drawLinks(ctx, ax, ay, bx, by, s) {
     ctx.beginPath();
     if (i % 2) ctx.ellipse(x, 0, 6.6 * s, 3.5 * s, 0, 0, Math.PI * 2);
     else ctx.ellipse(x, 0, 3.5 * s, 6.6 * s, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = '#0f1114'; ctx.lineWidth = 3.4 * s; ctx.stroke();
-    ctx.strokeStyle = '#5d656f'; ctx.lineWidth = 1.6 * s; ctx.stroke();
+    ctx.strokeStyle = '#0d1016'; ctx.lineWidth = 3.8 * s; ctx.stroke();
+    ctx.strokeStyle = (hot || 0) > 0.65 ? '#8f98a6' : '#646d7a'; ctx.lineWidth = 2.0 * s; ctx.stroke();
+    ctx.strokeStyle = 'rgba(235,242,255,0.45)'; ctx.lineWidth = 0.8 * s; ctx.stroke();
   }
   ctx.restore();
 }
 
-// 一个锤头。(fromX, fromY) 是这条链的另一端：贴图跟着链条的方向转。flame 是暴走时的火焰光环贴图（没有就是 null）
-function drawHammer(ctx, c, fromX, fromY, hammer, flame, r, s, t, od, hot, whip) {
+// 一个锤头：保持表情正向朝上，随横向速度优雅微倾，高速叠加元素辉光，暴走使用纯程序化等离子火弧
+function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor) {
   ctx.save();
-  // 甩得快时外层发光
-  if (hot > 0.15) {
-    ctx.globalAlpha = hot * 0.55;
-    const glow = ctx.createRadialGradient(c.x, c.y, r * 0.6, c.x, c.y, r * (2.2 + hot));
-    glow.addColorStop(0, od ? 'rgba(255,214,180,0.9)' : 'rgba(255,240,180,0.9)');
-    glow.addColorStop(1, od ? 'rgba(255,50,20,0)' : 'rgba(255,140,60,0)');
+  // 地面/空气辉光（融入元素色）
+  if (hot > 0.12 || od) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const rgb = hexToRgb(od ? '#ff5a2e' : (effColor || '#ffb03a'));
+    const gr = r * (2.2 + hot * 1.1 + (od ? 0.5 : 0));
+    const glow = ctx.createRadialGradient(c.x, c.y, r * 0.4, c.x, c.y, gr);
+    glow.addColorStop(0, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (0.48 + (od ? 0.2 : hot * 0.2)).toFixed(2) + ')');
+    glow.addColorStop(1, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0)');
     ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(c.x, c.y, r * (2.2 + hot), 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(c.x, c.y, gr, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
   }
   if (hammer) {
-    // 贴图：连刺带球整张画，跟着链条的方向转
+    // 表情始终朝上，随速度微倾（±0.26 rad），不再倒着转圈
     const d = r * 2.7;
+    const tilt = Math.max(-0.26, Math.min(0.26, num(c.vx, 0) / 3400));
+    const stretch = 1 + hot * 0.08;
     ctx.save();
     ctx.translate(c.x, c.y);
-    ctx.rotate(Math.atan2(c.y - fromY, c.x - fromX));
+    ctx.rotate(tilt);
+    ctx.scale(stretch, 1 / Math.sqrt(stretch));
     ctx.drawImage(hammer, -d / 2, -d / 2, d, d);
     ctx.restore();
   } else {
     drawHammerBall(ctx, c, r);
   }
-  // 暴走时链锤外面套一圈跳动的红色光环
+  // 暴走：旋转的三弧等离子烈焰环（lighter 叠加，无黑边贴图感）
   if (od) {
-    if (flame) {
-      // 火焰光环贴图：绕着锤头转，大小跟着心跳
-      const d = r * 4.4 * (1 + Math.sin(t * 18) * 0.07);
-      ctx.save();
-      ctx.translate(c.x, c.y);
-      ctx.rotate(t * 2.6);
-      ctx.drawImage(flame, -d / 2, -d / 2, d, d);
-      ctx.restore();
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const a0 = t * 5.2 + i * (Math.PI * 2 / 3);
+      ctx.strokeStyle = i % 2 ? 'rgba(255,220,100,0.82)' : 'rgba(255,78,34,0.86)';
+      ctx.lineWidth = (4.2 - i * 0.6) * s;
+      ctx.beginPath(); ctx.arc(0, 0, r * (1.42 + Math.sin(t * 16 + i) * 0.12), a0, a0 + 1.35); ctx.stroke();
     }
-    const k = 0.5 + Math.sin(t * 18) * 0.5;
-    ctx.strokeStyle = 'rgba(255,64,44,' + (0.55 + 0.4 * k).toFixed(2) + ')';
-    ctx.lineWidth = 2.5 * s;
-    ctx.beginPath(); ctx.arc(c.x, c.y, r * (1.7 + 0.35 * k), 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
   }
-  // 甩鞭蓄势：锐利白金闪烁光环
+  // 甩鞭蓄势：锐利白金脉冲环
   if (whip) {
     const wk = 0.5 + Math.sin(t * 28) * 0.5;
     ctx.strokeStyle = 'rgba(255,248,180,' + (0.65 + 0.35 * wk).toFixed(2) + ')';
     ctx.lineWidth = 2.6 * s;
-    ctx.beginPath(); ctx.arc(c.x, c.y, r * (1.45 + 0.25 * wk), 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(c.x, c.y, r * (1.42 + 0.24 * wk), 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
 }
@@ -1584,16 +1771,20 @@ function drawSwingHud(ctx, scene) {
   const y1 = app.safeTop + 12 * s;
   const y2 = y1 + 32 * s;
   ctx.textBaseline = 'middle';
-  // 第一行：波次
+  // 第一行：波次 / 首领讨伐进度 / 淘金狂潮倒计时
   ctx.textAlign = 'left';
-  ctx.fillStyle = C.cream;
+  ctx.fillStyle = g.mode === 'goldrush' ? '#ffe27a' : C.cream;
   ctx.font = font(20 * s, 900);
-  const waveText = '第 ' + g.wave + ' 波';
+  const waveText = g.mode === 'goldrush'
+    ? ('剩 ' + Math.max(0, num(g.rushTimer, 0)).toFixed(1) + 's')
+    : g.mode === 'bossrush'
+      ? ('首领 ' + Math.min(g.bossRushTotal || 4, (g.bossRushIdx || 0) + 1) + '/' + (g.bossRushTotal || 4))
+      : ('第 ' + g.wave + ' 波');
   ctx.fillText(waveText, side, y1 + 10 * s);
   const waveRight = side + ctx.measureText(waveText).width;
   let ex = waveRight + 12 * s;
   ctx.font = font(12 * s, 400);
-  const suffix = g.cleared ? '无尽' : '/ ' + SWING.waves;
+  const suffix = g.mode === 'goldrush' ? '淘金' : g.mode === 'bossrush' ? '讨伐' : (g.cleared ? '无尽' : '/ ' + SWING.waves);
   const suffixW = ctx.measureText(suffix).width;
   if (rightLimit - waveRight - 40 * s > suffixW + 70 * s) {
     ctx.fillStyle = g.cleared ? C.hpGreen : C.creamDim;
@@ -1754,16 +1945,24 @@ function drawBarrel(ctx, scene, b, s) {
   const r = num(b.r, 20);
   ctx.save();
   ctx.translate(b.x, b.y);
-  // 地面阴影与警戒圈
-  ctx.fillStyle = 'rgba(0,0,0,0.32)';
-  ctx.beginPath(); ctx.ellipse(0, r * 0.85, r * 0.9, r * 0.26, 0, 0, Math.PI * 2); ctx.fill();
+  // 地面柔和接触阴影、微光光晕与警戒圈
+  const bsg = ctx.createRadialGradient(0, r * 0.85, r * 0.1, 0, r * 0.85, r * 1.15);
+  bsg.addColorStop(0, 'rgba(0,0,0,0.44)');
+  bsg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = bsg;
+  ctx.beginPath(); ctx.ellipse(0, r * 0.85, r * 1.15, r * 0.34, 0, 0, Math.PI * 2); ctx.fill();
   const pulse = 0.5 + Math.sin(t * 5) * 0.5;
   ctx.strokeStyle = 'rgba(255,110,48,' + (0.28 + 0.32 * pulse).toFixed(2) + ')';
   ctx.lineWidth = 1.5 * s;
   ctx.beginPath(); ctx.arc(0, 0, r * (1.2 + 0.15 * pulse), 0, Math.PI * 2); ctx.stroke();
-  // 红色铁桶
+  // 红色铁桶（立体圆柱渐变）
+  const bg = ctx.createLinearGradient(-r * 0.74, 0, r * 0.74, 0);
+  bg.addColorStop(0, '#8f1e14');
+  bg.addColorStop(0.35, '#e0422e');
+  bg.addColorStop(0.7, '#b5281c');
+  bg.addColorStop(1, '#68120c');
   roundRect(ctx, -r * 0.74, -r * 0.86, r * 1.48, r * 1.72, 5 * s);
-  ctx.fillStyle = '#c83424'; ctx.fill();
+  ctx.fillStyle = bg; ctx.fill();
   ctx.strokeStyle = '#1b0d0b'; ctx.lineWidth = 2 * s; ctx.stroke();
   // 两道金属箍
   ctx.fillStyle = '#4f5660';

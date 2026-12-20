@@ -3,8 +3,8 @@
 
 import { Meta } from './meta.js';
 import { Save } from '../core/save.js';
-import { QUEST_BY_ID, ACHIEVEMENTS, CHECKIN, FREE_AD_COINS } from './data.js';
-import { statValue } from './metaValues.js';
+import { QUEST_BY_ID, ACHIEVEMENTS, CHECKIN, FREE_AD_COINS, DIFFICULTY_BY_ID } from './data.js';
+import { statValue, talentPower, talentResonance } from './metaValues.js';
 
 const DAILY_GEMS_COST = 10;   // 补签一次要花的钻石
 
@@ -161,12 +161,27 @@ Meta.prototype.finishRun = function (result) {
   d.stats.shells = (d.stats.shells || 0) + (result.shells || 0);
   d.stats.maxCombo = Math.max(d.stats.maxCombo, result.maxCombo || 0);
   if (result.won) d.stats.runsWon++;
+  let firstClearGems = 0;
   if (!result.fair && result.wave > d.bestWave) {
     d.bestWave = result.wave;
     // 记下打出最高纪录那一局的种子：分享战绩时带上它，好友就能打完全相同的一局
     if (result.seed) d.bestSeed = result.seed;
   }
-  const coins = Math.round((result.coins || 0) * (1 + 0.10 * (d.talents.gold || 0)));
+  if (!result.fair && result.won) {
+    const diffId = result.difficulty && DIFFICULTY_BY_ID[result.difficulty] ? result.difficulty : 'normal';
+    if (!Array.isArray(d.clearedDiffs)) d.clearedDiffs = [];
+    if (d.clearedDiffs.indexOf(diffId) < 0) {
+      d.clearedDiffs.push(diffId);
+      const diffDef = DIFFICULTY_BY_ID[diffId];
+      if (diffDef && diffDef.firstClearGems > 0) {
+        firstClearGems = diffDef.firstClearGems;
+        this.save.addGems(firstClearGems);
+      }
+    }
+  }
+  const goldMult = (1 + 0.10 * talentPower(d.talents, d.talentTiers, 'gold')) * (1 + talentResonance(d.talents, 'econ').bonus);
+  const diffCoinMult = !result.fair && result.difficulty && DIFFICULTY_BY_ID[result.difficulty] ? DIFFICULTY_BY_ID[result.difficulty].coinMult : 1;
+  const coins = Math.round((result.coins || 0) * goldMult * diffCoinMult);
   this.save.addCoins(coins);
   this.reportRun({
     kills: result.kills || 0, bosses: result.bosses || 0, crits: result.crits || 0,
@@ -174,7 +189,7 @@ Meta.prototype.finishRun = function (result) {
     pickups: result.pickups || 0, relics: result.relics || 0, runs: 1,
   });
   this.save.save();
-  return { coins, achievements: this.claimAchievements() };
+  return { coins, firstClearGems, achievements: this.claimAchievements() };
 };
 
 // 分享卡片上的文字

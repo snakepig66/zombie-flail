@@ -1249,3 +1249,77 @@ test('四大关底主题 Boss 登场、半血二阶段狂暴与死灵骨盾破�
     }
   }
 });
+
+test('前易后难曲线、新 10 项天赋与突破倍率、分类共鸣、广告刷新', () => {
+  assert.ok(waveHpMult(15) / waveHpMult(6) > 4.5, '第 15 波应当比第 6 波明显更硬（前易后难）');
+  const g0 = new Swing({ seed: 401, field: SCREEN, world: { seed: 1 }, talents: {} });
+  const gT = new Swing({
+    seed: 401, field: SCREEN, world: { seed: 1 },
+    talents: { sharp: 10, crit: 5, aegis: 10, revive_hp: 5, whip: 5, knock: 5, xp: 5, magnet: 5, discount: 5, break: 5, bossbane: 5 },
+    talentTiers: { sharp: 2 },
+  });
+  // sharp 10 级突破 ★2 => 等效 15 级 => 1 + 0.08*15 = 2.2，叠加进攻共鸣（累计 25 => Lv.1 +6%）
+  assert.ok(Math.abs(gT.atk / g0.atk - 2.2 * 1.06) < 1e-6, '突破阶数与分类共鸣应当准确乘算');
+  assert.equal(gT.shieldCount, 2, '圣盾 10 级开局应当自带 2 层护盾');
+  assert.equal(gT.brainShield, true);
+  gT.breach({ x: 0, y: 0 });
+  assert.equal(gT.shieldCount, 1, '首次受击应当只消耗 1 层圣盾');
+  assert.equal(gT.brainShield, true);
+  gT.breach({ x: 0, y: 0 });
+  assert.equal(gT.brainShield, false);
+  assert.ok(gT.xpMult > 1.24 && gT.whipMult > SWING.whipMult * 1.29 && gT.knockDmgMult > 1.39);
+  assert.ok(gT.bossDmgMult > 1.29 && gT.extraBreak === 1 && gT.discountMult > 1.49);
+
+  // 广告刷新
+  g0.openLevelUp();
+  const ad0 = g0.adRerollsLeft;
+  assert.equal(g0.grantAdRerollAndRoll(), true);
+  assert.equal(g0.adRerollsLeft, ad0 - 1);
+  assert.equal(g0.grantAdRerollAndRoll(), true);
+  assert.equal(g0.grantAdRerollAndRoll(), false, '超过每局广告刷新上限后不可继续刷新');
+});
+
+test('主线三难度倍率、首领讨伐连战四Boss通关、淘金狂潮限时免死结算', () => {
+  const n = new Swing({ seed: 501, field: SCREEN, world: { seed: 1 }, difficulty: 'normal' });
+  const h = new Swing({ seed: 501, field: SCREEN, world: { seed: 1 }, difficulty: 'hard' });
+  const x = new Swing({ seed: 501, field: SCREEN, world: { seed: 1 }, difficulty: 'hell' });
+  n.startWave(5); h.startWave(5); x.startWave(5);
+  assert.ok(h.shotHpBase > n.shotHpBase && x.shotHpBase > h.shotHpBase);
+  assert.ok(h.shotSpeedBase > n.shotSpeedBase && x.shotSpeedBase > h.shotSpeedBase);
+  assert.ok(h.toSpawn > n.toSpawn && x.toSpawn > h.toSpawn);
+
+  // 首领讨伐：开局 Lv.6、2 次升级 + 1 次 Boss 强化 -> 连战 4 只 Boss 胜利
+  const br = new Swing({ seed: 502, field: SCREEN, world: { seed: 1 }, mode: 'bossrush' });
+  assert.equal(br.level, 6);
+  assert.equal(br.state, 'levelup');
+  assert.equal(br.shots.filter(s => s.boss).length, 1);
+  assert.equal(br.shots.find(s => s.boss).bossId, 'tyrant');
+  br.pickRelic(br.choices[0].id);
+  br.pickRelic(br.choices[0].id);
+  assert.equal(br.state, 'bossChoice', '选完 2 次开局强化后应当弹出 Boss 强化二选一');
+  br.pickBossRelic(br.choices[0]);
+  assert.equal(br.state, 'aim');
+  for (let i = 0; i < 4; i++) {
+    const b = br.shots.find(s => s.boss && !s.dead);
+    assert.ok(b, '第 ' + (i + 1) + ' 只首领应当存在');
+    b.hp = 0; br.explode(b, 0);
+    br.shots = br.shots.filter(s => !s.dead);
+    br.endWave();
+    if (i < 3) {
+      assert.equal(br.state, 'levelup');
+      br.pickRelic(br.choices[0].id);
+      br.pickBossRelic(br.choices[0]);
+    }
+  }
+  assert.equal(br.bossRushWon, true);
+  assert.equal(br.state, 'won', '击败第 4 只首领后应当胜利结算');
+
+  // 淘金狂潮：不扣血，60 秒结束胜利
+  const gr = new Swing({ seed: 503, field: SCREEN, world: { seed: 1 }, mode: 'goldrush' });
+  const lives0 = gr.lives;
+  gr.breach({ x: 0, y: 0 });
+  assert.equal(gr.lives, lives0, '淘金狂潮不应当扣血');
+  gr.rushTimer = 0.01;
+  gr.update(0.02);
+  assert.equal(gr.state, 'won', '淘金狂潮倒计时归零应当正常结算');
+});

@@ -5,7 +5,7 @@ import { Swing } from '../game/swing.js';
 import { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand, playScale, rerollRect } from './playLayout.js';
 import { Particles } from '../core/particles.js';
 import { Save } from '../core/save.js';
-import { SWING } from '../game/data.js';
+import { SWING, DIFFICULTY_BY_ID, SPECIAL_MODES } from '../game/data.js';
 import { dailyFinish } from '../game/daily.js';
 import { stageOf } from '../game/stages.js';
 import { settleChallenge, challengeTitle, buildChallengeQuery } from '../game/challenge.js';
@@ -25,13 +25,19 @@ export class SwingScene {
     const d = app.save.data;
     const p = params || {};
     this.mode = p.mode || 'normal';
-    this.modeLabel = this.mode === 'daily' ? '每日挑战' + (p.label ? ' · ' + p.label : '') : this.mode === 'challenge' ? '好友挑战' : '';
+    this.difficulty = this.mode === 'normal' && p.difficulty && DIFFICULTY_BY_ID[p.difficulty] ? p.difficulty : 'normal';
+    const diffDef = DIFFICULTY_BY_ID[this.difficulty];
+    this.modeLabel = this.mode === 'daily' ? '每日挑战' + (p.label ? ' · ' + p.label : '')
+      : this.mode === 'challenge' ? '好友挑战'
+        : this.mode === 'bossrush' ? '首领讨伐'
+          : this.mode === 'goldrush' ? '淘金狂潮'
+            : this.difficulty !== 'normal' ? diffDef.name + ' · 金币×' + diffDef.coinMult : '';
     this.target = this.mode === 'challenge' ? (p.target || 0) : 0;
     this.targetPassed = false;
     // 普通对局每局换一个随机种子；挑战模式用传进来的种子（好友的种子或当天的种子）
     this.seed = p.seed || freshSeed();
     // 「再来一局」用这组参数重开：普通对局不带上种子（换一局新的），好友挑战带着种子（还是好友那一局）
-    this.runParams = this.mode === 'normal' ? { mode: 'normal' } : { mode: this.mode, seed: this.seed, mods: p.mods || {}, label: p.label || '', target: this.target };
+    this.runParams = this.mode === 'normal' ? { mode: 'normal', difficulty: this.difficulty } : { mode: this.mode, seed: this.seed, mods: p.mods || {}, label: p.label || '', target: this.target };
     this.t = 0;
     this.press = null;
     this.particles = new Particles();
@@ -47,10 +53,12 @@ export class SwingScene {
     this.doubled = false;
     this.trail = [];         // 链锤最近十几帧的位置，用来画拖尾
     this.trail2 = [];        // 第二个锤头（双锤）的拖尾
-    this.fx = [];            // 正在播放的特效贴图：撞击火花、爆炸、爪痕
+    this.fx = [];            // 正在播放的特效（已改为全程序化发光渲染）
+    this.decals = [];        // 地面焦痕与冲击弹坑，随时间淡出
     this.boltsFx = [];       // 连锁闪电折线特效
     // 装备的链锤决定锤头用哪张皮肤；每日挑战和好友挑战不用链锤，一律用最初的那把
-    this.ball = this.mode === 'normal' ? d.ball : 'amber';
+    const useMeta = this.mode === 'normal' || this.mode === 'bossrush' || this.mode === 'goldrush';
+    this.ball = useMeta ? d.ball : 'amber';
     this.touch = null;       // 手指按住时的位置；没按住时为 null
     this.control = d.settings && d.settings.control === 'direct' ? 'direct' : 'stick';
     this.stick = null;
@@ -63,10 +71,13 @@ export class SwingScene {
       seed: this.seed,
       field: { left: 0, right: app.w, top: 0, bottom: app.h },
       world: { wx: SWING.worldW * s, wy: SWING.worldH * s, seed: 1 + (this.seed % 4) },
+      mode: this.mode,
+      difficulty: this.difficulty,
       // 每日挑战和好友挑战不用天赋、不用链锤：所有人面对的是同一局僵尸
-      talents: this.mode === 'normal' ? d.talents : {},
-      mods: this.mode === 'normal' ? app.meta.ballMods() : (p.mods || {}),
-      effect: this.mode === 'normal' && app.meta.ballEffect ? app.meta.ballEffect() : 'none',
+      talents: useMeta ? d.talents : {},
+      talentTiers: useMeta ? (d.talentTiers || {}) : {},
+      mods: useMeta ? app.meta.ballMods() : (p.mods || {}),
+      effect: useMeta && app.meta.ballEffect ? app.meta.ballEffect() : 'none',
     });
     this.game.walkScale = s;
     this.game.events.length = 0;
@@ -185,6 +196,7 @@ export class SwingScene {
           P.ring(e.x, e.y, col, e.boss ? 150 : 70, e.boss ? 0.5 : 0.3);
           P.ring(e.x, e.y, '#ffffff', e.boss ? 90 : 44, 0.22);
           this.addFx('fx_boom', e.x, e.y, (e.boss ? 210 : 84) * playScale(app), e.boss ? 0.5 : 0.28);
+          this.addDecal(e.x, e.y, (e.boss ? 58 : 24) * playScale(app), e.boss ? 12 : 7);
           if (e.boss) { this.shake = 12; this.slowmo = 0.6; app.sound.explode(); app.vibrate('heavy'); }
           else { this.shake = Math.max(this.shake, 3 + Math.min(6, e.combo * 0.5)); app.sound.boom(e.combo); }
           // 钱袋僵尸被打爆：一场更大的金币雨
@@ -459,11 +471,22 @@ export class SwingScene {
     this.fx.push({ key, x, y, size, life, t: 0, rot: Math.random() * Math.PI * 2, from: from || 0.4 });
   }
 
+  addDecal(x, y, r, life) {
+    if (this.decals.length > 26) this.decals.shift();
+    this.decals.push({ x, y, r: r || 26, life: life || 8, maxLife: life || 8, rot: Math.random() * Math.PI * 2 });
+  }
+
   updateFx(dt) {
     const list = this.fx;
     for (let i = list.length - 1; i >= 0; i--) {
       list[i].t += dt;
       if (list[i].t >= list[i].life) list.splice(i, 1);
+    }
+    if (this.decals) {
+      for (let i = this.decals.length - 1; i >= 0; i--) {
+        this.decals[i].life -= dt;
+        if (this.decals[i].life <= 0) this.decals.splice(i, 1);
+      }
     }
     if (this.boltsFx) {
       for (let i = this.boltsFx.length - 1; i >= 0; i--) {
@@ -479,9 +502,14 @@ export class SwingScene {
     if (this.overlay) return;
     const app = this.app;
     const g = this.game;
+    if (g.state === 'won') {
+      app.sound.win();
+      this.settle();
+      return;
+    }
     app.sound.lose();
-    if (!this.reviveUsed && app.platform.hasRewardedAd()) {
-      this.result = { won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level, coins: Math.round(g.coinCount), maxCombo: g.maxCombo, achievements: [] };
+    if (this.mode !== 'goldrush' && !this.reviveUsed && app.platform.hasRewardedAd()) {
+      this.result = { won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level, coins: Math.round(g.coinCount), maxCombo: g.maxCombo, achievements: [], mode: this.mode };
       this.overlay = 'revive';
       return;
     }
@@ -493,19 +521,44 @@ export class SwingScene {
     const app = this.app;
     const g = this.game;
     const prevBest = app.save.data.bestWave || 0;
+    let extraCoins = 0, extraGems = 0;
+    const lines = [];
+    if (this.mode === 'bossrush') {
+      const def = SPECIAL_MODES.bossrush;
+      const slain = g.bossRushWon ? g.bossRushTotal : g.bossRushIdx;
+      extraCoins = slain * def.bossCoins + (g.bossRushWon ? def.clearCoins : 0);
+      extraGems = slain * def.bossGems + (g.bossRushWon ? def.clearGems : 0);
+      const st = app.meta.modeState(Date.now());
+      if (slain > (st.bossrushBest || 0)) st.bossrushBest = slain;
+      if (g.bossRushWon) st.bossrushCleared = true;
+      if (extraGems > 0) app.save.addGems(extraGems);
+      lines.push({ icon: 'trophy', color: g.bossRushWon ? '#6fd66b' : '#ffe27a', text: (g.bossRushWon ? '首领讨伐全通！' : '击败 ' + slain + '/4 首领') + ' · 奖励 +' + extraGems + ' 钻' });
+    } else if (this.mode === 'goldrush') {
+      const st = app.meta.modeState(Date.now());
+      const hauled = Math.round(g.coinCount);
+      if (hauled > (st.goldrushBest || 0)) st.goldrushBest = hauled;
+      lines.push({ icon: 'coin', color: '#ffe27a', text: '淘金狂潮结束 · 累计搜刮 ' + hauled + ' 金币' });
+    }
     const res = app.meta.finishRun({
       wave: g.wave, kills: g.stats.kills, crits: g.stats.crits, bounces: g.stats.bounces,
-      bosses: g.stats.bosses, maxCombo: g.maxCombo, coins: g.coinCount, won: g.cleared,
+      bosses: g.stats.bosses, maxCombo: g.maxCombo, coins: g.coinCount + extraCoins, won: g.cleared,
       relics: g.stats.relics, pickups: g.stats.pickups, shells: g.stats.shells,
-      seed: this.seed, fair: this.mode !== 'normal',
+      seed: this.seed, fair: this.mode !== 'normal', difficulty: this.difficulty,
     });
     this.particles.clear();
     const isNewBest = this.mode === 'normal' && g.wave > prevBest && g.wave >= 2;
-    this.result = { won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level, coins: res.coins, maxCombo: g.maxCombo, achievements: res.achievements, mode: this.mode, seed: this.seed, isNewBest };
-    // 结算面板上、 金币下面要显示的几行：新纪录、本局高光、成就、每日挑战成绩、好友挑战结果
-    const lines = [];
+    this.result = {
+      won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level,
+      coins: res.coins, maxCombo: g.maxCombo, achievements: res.achievements,
+      mode: this.mode, difficulty: this.difficulty, seed: this.seed, isNewBest,
+      bossRushSlain: g.bossRushWon ? g.bossRushTotal : g.bossRushIdx,
+      bossRushWon: !!g.bossRushWon,
+    };
     if (isNewBest) {
       lines.push({ icon: 'star', color: '#ffe27a', text: '历史新纪录！第 ' + g.wave + ' 波' });
+    }
+    if (res.firstClearGems > 0) {
+      lines.push({ icon: 'gem', color: '#68d4ff', text: '首通「' + DIFFICULTY_BY_ID[this.difficulty].name + '」奖励 +' + res.firstClearGems + ' 钻石！' });
     }
     const hl = [];
     if (g.stats.whips > 0) hl.push('甩鞭' + g.stats.whips);
@@ -612,8 +665,9 @@ export class SwingScene {
     this.drag = null;
     if (this.overlay) { this.press = hitOverlay(this, x, y); return; }
     if (g.state === 'levelup' || g.state === 'bossChoice') {
-      if (g.state === 'levelup' && g.rerolls > 0 && inside(rerollRect(this), x, y)) {
-        this.press = 'reroll';
+      const canAdReroll = g.state === 'levelup' && g.rerolls === 0 && g.adRerollsLeft > 0 && app.platform.hasRewardedAd();
+      if (g.state === 'levelup' && (g.rerolls > 0 || canAdReroll) && inside(rerollRect(this), x, y)) {
+        this.press = g.rerolls > 0 ? 'reroll' : 'adReroll';
         return;
       }
       this.press = hitChoice(this, x, y);
@@ -677,8 +731,9 @@ export class SwingScene {
         if (p === 'resume') { this.overlay = null; app.sound.uiBack(); }
         else if (p === 'again') {
           this.saveTutorial();
-          // 每日挑战每天只有几次：回到挑战页，由玩家决定要不要用掉下一次
+          // 每日挑战和特色模式有每日次数限制：回到对应入口页
           if (this.mode === 'daily') app.go('daily');
+          else if (this.mode === 'bossrush' || this.mode === 'goldrush') app.go('modes');
           else this.enter(this.runParams);
         }
         else if (p === 'home') {
@@ -699,6 +754,21 @@ export class SwingScene {
       if (inside(rerollRect(this), x, y) && g.rerollChoices()) {
         app.vibrate('light');
         this.handleEvents();
+      }
+      return;
+    }
+    if (p === 'adReroll' && g.state === 'levelup') {
+      if (inside(rerollRect(this), x, y)) {
+        app.sound.uiTap();
+        app.platform.showRewardedAd().then(ok => {
+          if (this.app.currentName !== 'play' || this.game.state !== 'levelup') return;
+          if (!ok) { this.showToast('视频没有看完，未刷新强化'); return; }
+          if (this.game.grantAdRerollAndRoll()) {
+            app.vibrate('medium');
+            this.handleEvents();
+            this.showToast('已刷新强化选项！', '#ffe27a');
+          }
+        });
       }
       return;
     }

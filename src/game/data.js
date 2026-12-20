@@ -10,21 +10,94 @@ export const RARITY = {
 };
 export const RARITY_KEYS = ['common', 'rare', 'epic', 'legendary'];
 
-// 天赋：金币升级，各 10 级
+// 天赋分类页签（20 项天赋分为 4 类，每类 5 项）
+export const TALENT_TABS = [
+  { id: 'atk', name: '进攻', color: '#ff7a5e' },
+  { id: 'surv', name: '生存', color: '#6fd66b' },
+  { id: 'ctrl', name: '操控', color: '#68d4ff' },
+  { id: 'econ', name: '财运', color: '#ffe27a' },
+];
+
+// 天赋分类共鸣里程碑：同页签累计等级达到 15 / 30 / 45 级激活永久加成
+export const TALENT_RESONANCE = {
+  atk: { name: '锋芒共鸣', thresholds: [15, 30, 45], bonuses: [0.06, 0.12, 0.20], fmt: v => '最终伤害 +' + Math.round(v * 100) + '%' },
+  surv: { name: '不屈共鸣', thresholds: [15, 30, 45], bonuses: [0.6, 1.2, 2.0], fmt: v => '暴走时长 +' + v.toFixed(1) + 's' },
+  ctrl: { name: '大师共鸣', thresholds: [15, 30, 45], bonuses: [0.08, 0.15, 0.22], fmt: v => '命中门槛 -' + Math.round(v * 100) + '%' },
+  econ: { name: '聚宝共鸣', thresholds: [15, 30, 45], bonuses: [0.10, 0.22, 0.38], fmt: v => '最终金币 +' + Math.round(v * 100) + '%' },
+};
+
+// 满 10 级天赋可用钻石+金币进行突破升阶（最高 ★3，每阶让该天赋属性倍率 +25%）
+export const TALENT_MAX_TIER = 3;
+export const TALENT_BREAK_COSTS = [
+  { gems: 15, coins: 2000 },
+  { gems: 35, coins: 6000 },
+  { gems: 70, coins: 15000 },
+];
+
+// 天赋：金币升级，共 20 项（4 大类 × 5 项），各 10 级，满级可突破 ★1~★3
 export const TALENTS = [
-  { id: 'sharp', name: '重磅', desc: '链锤伤害 +{v}%', per: 8, max: 10, base: 20, grow: 1.5 },
-  { id: 'balls', name: '大锤', desc: '锤头变大 +{v}%', per: 2, max: 10, base: 150, grow: 1.6 },
-  { id: 'life', name: '续命', desc: '每 5 级起始生命 +1', per: 0, max: 10, base: 150, grow: 1.6 },
-  { id: 'gold', name: '拾荒', desc: '金币获取 +{v}%', per: 10, max: 10, base: 60, grow: 1.5 },
-  { id: 'bounce', name: '麒麟臂', desc: '手臂发力 +{v}%', per: 4, max: 10, max2: 10, base: 120, grow: 1.55 },
-  { id: 'luck', name: '好运', desc: '稀有以上的强化概率 +{v}%', per: 2, max: 10, base: 100, grow: 1.6 },
-  { id: 'crit', name: '鹰眼', desc: '暴击率 +{v}%，暴伤 +{v2}%', per: 1.5, max: 10, base: 90, grow: 1.55 },
-  { id: 'blast', name: '爆破', desc: '爆炸波及范围 +{v}%', per: 3, max: 10, base: 100, grow: 1.55 },
-  { id: 'fury', name: '战意', desc: '暴走充能 +{v}%，每 5 级刷新 +1', per: 5, max: 10, base: 110, grow: 1.58 },
-  { id: 'evolve', name: '血脉', desc: '进化属性 +{v}%，每 3 级提前进化', per: 6, max: 10, base: 130, grow: 1.6 },
+  // ---- 进攻 ----
+  { id: 'sharp', cat: 'atk', name: '重磅', desc: '链锤伤害 +{v}%', per: 8, max: 10, base: 35, grow: 1.56 },
+  { id: 'crit', cat: 'atk', name: '鹰眼', desc: '暴击率 +{v}%，暴伤 +{v2}%', per: 1.5, max: 10, base: 100, grow: 1.56 },
+  { id: 'blast', cat: 'atk', name: '爆破', desc: '爆炸波及范围 +{v}%', per: 3, max: 10, base: 110, grow: 1.56 },
+  { id: 'break', cat: 'atk', name: '破甲', desc: '破壳增伤 +{v}%，每 5 级砸锅 +1', per: 5, max: 10, base: 130, grow: 1.58 },
+  { id: 'bossbane', cat: 'atk', name: '屠王', desc: '对 Boss/精英伤害 +{v}%', per: 6, max: 10, base: 150, grow: 1.6 },
+  // ---- 生存 ----
+  { id: 'life', cat: 'surv', name: '续命', desc: '每 5 级起始生命 +1', per: 0, max: 10, base: 160, grow: 1.6 },
+  { id: 'evolve', cat: 'surv', name: '血脉', desc: '进化属性 +{v}%，每 3 级提前进化', per: 6, max: 10, base: 140, grow: 1.6 },
+  { id: 'aegis', cat: 'surv', name: '圣盾', desc: '开局保护 +{v}%，每 5 级开局护盾 +1', per: 6, max: 10, base: 130, grow: 1.58 },
+  { id: 'revive_hp', cat: 'surv', name: '坚韧', desc: '受击震退 +{v}%，无敌 +{v}%', per: 8, max: 10, base: 120, grow: 1.55 },
+  { id: 'leech', cat: 'surv', name: '嗜血', desc: '每 10% 嗜血进度累计击杀回血', per: 10, max: 10, base: 170, grow: 1.6 },
+  // ---- 操控 ----
+  { id: 'balls', cat: 'ctrl', name: '大锤', desc: '锤头变大 +{v}%', per: 2, max: 10, base: 160, grow: 1.6 },
+  { id: 'bounce', cat: 'ctrl', name: '麒麟臂', desc: '手臂发力 +{v}%', per: 4, max: 10, max2: 10, base: 130, grow: 1.56 },
+  { id: 'whip', cat: 'ctrl', name: '鞭艺', desc: '甩鞭伤害 +{v}%，窗口延长', per: 6, max: 10, base: 120, grow: 1.56 },
+  { id: 'knock', cat: 'ctrl', name: '重击', desc: '撞击与撞墙伤害 +{v}%', per: 8, max: 10, base: 110, grow: 1.55 },
+  { id: 'fury', cat: 'ctrl', name: '战意', desc: '暴走充能 +{v}%，每 5 级刷新 +1', per: 5, max: 10, base: 120, grow: 1.58 },
+  // ---- 财运 ----
+  { id: 'gold', cat: 'econ', name: '拾荒', desc: '金币获取 +{v}%', per: 10, max: 10, base: 80, grow: 1.55 },
+  { id: 'luck', cat: 'econ', name: '好运', desc: '稀有以上的强化概率 +{v}%', per: 2, max: 10, base: 120, grow: 1.6 },
+  { id: 'xp', cat: 'econ', name: '悟性', desc: '经验获取 +{v}%（升级更快进化）', per: 5, max: 10, base: 120, grow: 1.56 },
+  { id: 'magnet', cat: 'econ', name: '磁心', desc: '吸附范围与道具时长 +{v}%', per: 8, max: 10, base: 100, grow: 1.55 },
+  { id: 'discount', cat: 'econ', name: '财源', desc: '过波奖金与离线收益 +{v}%', per: 10, max: 10, base: 140, grow: 1.58 },
 ];
 export const TALENT_BY_ID = {};
 for (const t of TALENTS) TALENT_BY_ID[t.id] = t;
+
+// 主线三难度（通关上一难度第 15 波解锁，高难度高倍金币与首通钻石）
+export const DIFFICULTIES = [
+  { id: 'normal', name: '普通', color: '#a8f0a4', hpMult: 1.0, spdMult: 1.0, cntMult: 1.0, coinMult: 1.0, firstClearGems: 0, unlockReq: null },
+  { id: 'hard', name: '困难', color: '#ffae52', hpMult: 2.1, spdMult: 1.12, cntMult: 1.18, coinMult: 1.8, firstClearGems: 30, unlockReq: 'normal' },
+  { id: 'hell', name: '炼狱', color: '#ff5a6e', hpMult: 3.6, spdMult: 1.24, cntMult: 1.32, coinMult: 3.0, firstClearGems: 80, unlockReq: 'hard' },
+];
+export const DIFFICULTY_BY_ID = {};
+for (const d of DIFFICULTIES) DIFFICULTY_BY_ID[d.id] = d;
+
+// 特色玩法模式配置（首领讨伐 / 淘金狂潮）
+export const SPECIAL_MODES = {
+  bossrush: {
+    id: 'bossrush',
+    name: '首领讨伐',
+    desc: '连战四大关底首领，开局赠构筑，通关赢大量钻石',
+    color: '#ff6b5e',
+    freeTries: 2,
+    extraGemCost: 15,
+    bossCoins: 80,
+    bossGems: 3,
+    clearCoins: 200,
+    clearGems: 15,
+  },
+  goldrush: {
+    id: 'goldrush',
+    name: '淘金狂潮',
+    desc: '60 秒限时狂捞钱袋僵尸，不扣血纯爽暴富',
+    color: '#ffe27a',
+    freeTries: 2,
+    extraGemCost: 15,
+    duration: 60,
+    maxBaseCoins: 900,
+  },
+};
 
 // 脑核 -> 英雄人物 5 阶进化形态（局内按等级进化，局外「血脉」天赋可提前起始形态并放大加成）
 export const HERO_FORMS = [
@@ -340,6 +413,7 @@ export const SWING = {
   coinDrag: 3.2,
   // ---- 升级刷新 & 回血 ----
   rerolls: 2,
+  adRerolls: 2,          // 每局升级界面看广告额外刷新次数上限
   leechGoal: 160,
   goldWaveKills: 15,
   // ---- 新僵尸：盾牌 / 巫医 / 跳跳 / 幽灵 & 精英 & 战神震波 ----
@@ -361,4 +435,5 @@ export const SWING = {
   ghostPhaseDur: 1.1,
   eliteHpMult: 5.5,
   godPulseGap: 10,
+  goldRushTime: 60,
 };

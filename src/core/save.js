@@ -1,6 +1,6 @@
 // 本地存档：记录玩家的长期进度。带版本号与字段补全，旧存档在新增字段后也能正常读取。
 
-import { BALLS, BALL_BY_ID } from '../game/data.js';
+import { BALLS, BALL_BY_ID, DIFFICULTY_BY_ID } from '../game/data.js';
 
 const KEY = 'marble_realm_save_v1';
 export const SAVE_VERSION = 4;
@@ -22,8 +22,16 @@ export function defaultSave() {
     totalKills: 0,
     totalRuns: 0,
     totalPlaySeconds: 0,
-    // 天赋：每项的等级
+    // 天赋：每项的等级与突破阶数（0~3）
     talents: {},
+    talentTiers: {},
+    // 主线三难度：已通关难度列表 & 当前选中难度
+    clearedDiffs: [],
+    selectedDiff: 'normal',
+    // 特色模式每日次数与纪录（首领讨伐 / 淘金狂潮）
+    modes: { day: '', bossrushTries: 0, goldrushTries: 0, bossrushBonus: 0, goldrushBonus: 0, bossrushBest: 0, goldrushBest: 0, bossrushCleared: false },
+    // 营地巡逻挂机进度与建筑等级
+    camp: { lastClaim: Date.now(), tower: 0, forge: 0, depot: 0, quickDay: '', quickUsed: 0, quickAdUsed: 0 },
     // 已解锁的弹珠与当前装备
     balls: [FIRST_BALL],
     ball: FIRST_BALL,
@@ -65,6 +73,13 @@ export function migrate(raw) {
   if (out.settings.control !== 'stick' && out.settings.control !== 'direct') out.settings.control = base.settings.control;
   out.stats = Object.assign({}, base.stats, raw.stats || {});
   out.talents = Object.assign({}, raw.talents || {});
+  out.talentTiers = raw.talentTiers && typeof raw.talentTiers === 'object' ? Object.assign({}, raw.talentTiers) : {};
+  out.clearedDiffs = Array.isArray(raw.clearedDiffs) ? raw.clearedDiffs.filter(id => DIFFICULTY_BY_ID[id]) : [];
+  // 兼容旧存档：历史最高达到 15 波的老玩家自动解锁困难难度
+  if (out.bestWave >= 15 && out.clearedDiffs.indexOf('normal') < 0) out.clearedDiffs.push('normal');
+  out.selectedDiff = DIFFICULTY_BY_ID[raw.selectedDiff] ? raw.selectedDiff : 'normal';
+  out.modes = Object.assign({}, base.modes, raw.modes && typeof raw.modes === 'object' ? raw.modes : {});
+  out.camp = Object.assign({}, base.camp, raw.camp && typeof raw.camp === 'object' ? raw.camp : { lastClaim: raw.lastSeen || Date.now() });
   // 弹珠的 id 以弹珠表为准：无效的条目一律丢弃，保证至少拥有初始弹珠
   if (!Array.isArray(out.balls)) out.balls = [];
   out.balls = out.balls.filter(id => BALL_BY_ID[id]);

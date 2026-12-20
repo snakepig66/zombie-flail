@@ -297,6 +297,26 @@ export function drawIcon(ctx, name, x, y, s, color) {
       ctx.strokeStyle = ink; ctx.lineWidth = s * 0.1; ctx.stroke();
       break;
     }
+    case 'camp': {
+      // 营地篝火：交叉柴火 + 两层暖色火焰
+      ctx.strokeStyle = '#8b5a2b'; ctx.lineWidth = s * 0.24;
+      path(ctx, [[-s * 0.72, s * 0.78], [s * 0.72, s * 0.42]], false); ctx.stroke();
+      path(ctx, [[-s * 0.72, s * 0.42], [s * 0.72, s * 0.78]], false); ctx.stroke();
+      ctx.fillStyle = color || '#ff8a4c';
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.56);
+      ctx.bezierCurveTo(-s * 0.78, s * 0.24, -s * 0.48, -s * 0.42, 0, -s * 0.96);
+      ctx.bezierCurveTo(s * 0.48, -s * 0.42, s * 0.78, s * 0.24, 0, s * 0.56);
+      ctx.fill();
+      ctx.strokeStyle = ink; ctx.lineWidth = s * 0.1; ctx.stroke();
+      ctx.fillStyle = '#fff0a8';
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.44);
+      ctx.bezierCurveTo(-s * 0.36, s * 0.22, -s * 0.2, -s * 0.2, 0, -s * 0.52);
+      ctx.bezierCurveTo(s * 0.2, -s * 0.2, s * 0.36, s * 0.22, 0, s * 0.44);
+      ctx.fill();
+      break;
+    }
     case 'hero': {
       // 战神头盔徽章：圆盔 + 护面 + 羽冠
       const hc = color || C.brassLight;

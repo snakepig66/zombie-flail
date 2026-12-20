@@ -18,6 +18,7 @@ const mode = process.argv[4] || 'spread';
 const arena = process.argv[5] || 'world';
 const thumb = process.argv[6] || 'mid';
 const control = process.argv[7] || 'direct';
+const diff = process.argv[8] || 'normal';
 if (['direct', 'stick', 'kite'].indexOf(control) < 0) { console.log('未知操作：' + control + '（可选 direct / stick / kite）'); process.exit(2); }
 // 屏幕 390×844；机器人像真人一样在屏幕中心附近画圈
 const SCREEN = { left: 0, right: 390, top: 0, bottom: 844 };
@@ -46,8 +47,8 @@ if (!pick) { console.log('未知点法：' + mode + '（可选 spread / random /
 let cleared = 0, waves = 0, kills = 0, combos = 0, coins = 0, stuck = 0, deepest = 0, secs = 0, bossKills = 0, bossLeaks = 0, overdrives = 0;
 for (let seed = 1; seed <= runs; seed++) {
   const g = arena === 'rect'
-    ? new Swing({ seed, field: { left: 23.6, right: 366.4, top: 175.4, bottom: 774 }, talents })
-    : new Swing({ seed, field: SCREEN, world: { seed: 1 }, talents });
+    ? new Swing({ seed, field: { left: 23.6, right: 366.4, top: 175.4, bottom: 774 }, talents, difficulty: diff })
+    : new Swing({ seed, field: SCREEN, world: { seed: 1 }, talents, difficulty: diff });
   g.walkScale = 390 / 375;
   let i = 0;
   // 无尽模式没有「通关」这个终点：一局只会以失败结束
@@ -75,7 +76,7 @@ for (let seed = 1; seed <= runs; seed++) {
 }
 const NAME = { spread: '均匀点', random: '随机点', first: '永远点第一项' };
 const CONTROL = { direct: '直接按住', stick: '摇杆原地抡', kite: '摇杆边走边抡' };
-console.log('局数 ' + runs + '，天赋等级 ' + talentLv + '，点法：' + NAME[mode] + '，场地：' + (arena === 'rect' ? '矩形（旧的）' : '大椭圆（现用）') + '，拇指：' + (thumb === 'low' ? '屏幕下部' : '屏幕中部') + '，操作：' + CONTROL[control]);
+console.log('局数 ' + runs + '，天赋等级 ' + talentLv + '，难度：' + diff + '，点法：' + NAME[mode] + '，场地：' + (arena === 'rect' ? '矩形（旧的）' : '大椭圆（现用）') + '，拇指：' + (thumb === 'low' ? '屏幕下部' : '屏幕中部') + '，操作：' + CONTROL[control]);
 console.log('通关率 ' + (cleared / runs * 100).toFixed(0) + '%，平均到达第 ' + (waves / runs).toFixed(1) + ' 波，最深第 ' + deepest + ' 波');
 console.log('平均每局 ' + (secs / runs / 60).toFixed(1) + ' 分钟，平均击杀 ' + (kills / runs).toFixed(0) + '，平均最高连击 ' + (combos / runs).toFixed(1) + '，平均金币 ' + (coins / runs).toFixed(0));
 console.log('僵尸王：每局打掉 ' + (bossKills / runs).toFixed(2) + ' 颗、漏掉 ' + (bossLeaks / runs).toFixed(2) + ' 颗；每局暴走 ' + (overdrives / runs).toFixed(1) + ' 次');

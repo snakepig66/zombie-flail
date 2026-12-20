@@ -2,8 +2,8 @@
 // 只操作存档，不涉及绘制。
 
 import { Save } from '../core/save.js';
-import { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS } from './data.js';
-import { talentCost } from './metaValues.js';
+import { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES } from './data.js';
+import { talentCost, talentPower } from './metaValues.js';
 
 export class Meta {
   constructor(save) {
@@ -38,7 +38,7 @@ export class Meta {
     const d = this.data;
     const away = Save.awaySeconds(d.lastSeen, now);
     if (away < 300) return null;
-    const rate = 1 + 0.10 * (d.talents.gold || 0);
+    const rate = 1 + 0.10 * talentPower(d.talents, d.talentTiers, 'gold') + 0.10 * talentPower(d.talents, d.talentTiers, 'discount');
     const coins = Math.floor(away / 60 * rate);
     if (coins <= 0) return null;
     this.save.addCoins(coins);
@@ -46,10 +46,17 @@ export class Meta {
     return { seconds: away, coins };
   }
 
-  // ---- 天赋 ----
+  // ---- 天赋 & 突破升阶 ----
   talentLevel(id) { return this.data.talents[id] || 0; }
 
+  talentTier(id) { return (this.data.talentTiers && this.data.talentTiers[id]) || 0; }
+
   talentCost(id) { return talentCost(id, this.talentLevel(id)); }
+
+  breakthroughCost(id) {
+    const tier = this.talentTier(id);
+    return tier >= TALENT_MAX_TIER ? null : TALENT_BREAK_COSTS[tier];
+  }
 
   buyTalent(id) {
     const t = TALENT_BY_ID[id];
@@ -63,6 +70,101 @@ export class Meta {
     this.save.mark();
     this.save.save();
     return { ok: true, level: lv + 1 };
+  }
+
+  breakthroughTalent(id) {
+    const t = TALENT_BY_ID[id];
+    if (!t) return { ok: false, reason: 'no-talent' };
+    if (this.talentLevel(id) < t.max) return { ok: false, reason: 'not-maxed' };
+    const tier = this.talentTier(id);
+    if (tier >= TALENT_MAX_TIER) return { ok: false, reason: 'max-tier' };
+    const cost = TALENT_BREAK_COSTS[tier];
+    if (this.data.gems < cost.gems) return { ok: false, reason: 'no-gems', cost };
+    if (this.data.coins < cost.coins) return { ok: false, reason: 'poor', cost };
+    this.save.addGems(-cost.gems);
+    this.save.addCoins(-cost.coins);
+    if (!this.data.talentTiers) this.data.talentTiers = {};
+    this.data.talentTiers[id] = tier + 1;
+    this.save.mark();
+    this.save.save();
+    return { ok: true, tier: tier + 1 };
+  }
+
+  // ---- 主线难度 ----
+  isDiffUnlocked(diffId) {
+    const def = DIFFICULTY_BY_ID[diffId];
+    if (!def) return false;
+    if (!def.unlockReq) return true;
+    const cleared = this.data.clearedDiffs || [];
+    return cleared.indexOf(def.unlockReq) >= 0;
+  }
+
+  selectDiff(diffId) {
+    if (!this.isDiffUnlocked(diffId)) return false;
+    this.data.selectedDiff = diffId;
+    this.save.mark();
+    this.save.save();
+    return true;
+  }
+
+  // ---- 特色玩法模式（首领讨伐 / 淘金狂潮） ----
+  modeState(now) {
+    const today = Save.dayKey(now);
+    const d = this.data;
+    if (!d.modes || typeof d.modes !== 'object') {
+      d.modes = { day: today, bossrushTries: 0, goldrushTries: 0, bossrushBonus: 0, goldrushBonus: 0, bossrushBest: 0, goldrushBest: 0, bossrushCleared: false };
+    }
+    if (d.modes.day !== today) {
+      d.modes.day = today;
+      d.modes.bossrushTries = 0;
+      d.modes.goldrushTries = 0;
+      d.modes.bossrushBonus = 0;
+      d.modes.goldrushBonus = 0;
+      this.save.mark();
+    }
+    return d.modes;
+  }
+
+  modeTriesLeft(modeId, now) {
+    const def = SPECIAL_MODES[modeId];
+    if (!def) return 0;
+    const st = this.modeState(now);
+    const used = st[modeId + 'Tries'] || 0;
+    const bonus = st[modeId + 'Bonus'] || 0;
+    return Math.max(0, def.freeTries + bonus - used);
+  }
+
+  startSpecialMode(modeId, now) {
+    const def = SPECIAL_MODES[modeId];
+    if (!def) return { ok: false, reason: 'bad-mode' };
+    const st = this.modeState(now);
+    if (this.modeTriesLeft(modeId, now) <= 0) return { ok: false, reason: 'no-tries' };
+    st[modeId + 'Tries'] = (st[modeId + 'Tries'] || 0) + 1;
+    this.save.mark();
+    this.save.save();
+    return { ok: true, left: this.modeTriesLeft(modeId, now) };
+  }
+
+  buyModeTryWithGems(modeId, now) {
+    const def = SPECIAL_MODES[modeId];
+    if (!def) return { ok: false, reason: 'bad-mode' };
+    if (this.data.gems < def.extraGemCost) return { ok: false, reason: 'no-gems', cost: def.extraGemCost };
+    const st = this.modeState(now);
+    this.save.addGems(-def.extraGemCost);
+    st[modeId + 'Bonus'] = (st[modeId + 'Bonus'] || 0) + 1;
+    this.save.mark();
+    this.save.save();
+    return { ok: true, left: this.modeTriesLeft(modeId, now) };
+  }
+
+  grantModeTryByAd(modeId, now) {
+    const def = SPECIAL_MODES[modeId];
+    if (!def) return { ok: false, reason: 'bad-mode' };
+    const st = this.modeState(now);
+    st[modeId + 'Bonus'] = (st[modeId + 'Bonus'] || 0) + 1;
+    this.save.mark();
+    this.save.save();
+    return { ok: true, left: this.modeTriesLeft(modeId, now) };
   }
 
   // ---- 弹珠 ----
