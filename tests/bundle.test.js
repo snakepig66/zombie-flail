@@ -514,12 +514,12 @@ test('打包产物：每 5 波换一关，关卡的第一波报关卡名', () =>
     app.step(1 / 60);
     return app.current.toast && app.current.toast.text;
   };
-  assert.equal(say(1), '第 1 关 · 荒地');
+  assert.equal(say(1), '第 1 关 · 荒地（油桶遍地）');
   assert.equal(say(2), '第 2 波');
-  assert.equal(say(6), '第 2 关 · 墓地');
-  assert.equal(say(11), '第 3 关 · 废街');
-  assert.equal(say(16), '第 4 关 · 古堡');
-  assert.equal(say(21), '第 5 关 · 荒地');
+  assert.equal(say(6), '第 2 关 · 墓地（招魂墓碑）');
+  assert.equal(say(11), '第 3 关 · 废街（高压电网）');
+  assert.equal(say(16), '第 4 关 · 古堡（反弹石柱）');
+  assert.equal(say(21), '第 5 关 · 荒地（油桶遍地）');
 });
 
 test('打包产物：图片加载失败时不影响启动和对局', { timeout: 60000 }, async () => {

@@ -33,3 +33,8 @@ test('关卡：波次不是有效数字时按第 1 波算', () => {
   }
   assert.equal(stageOf(7.9).no, 2, '小数波次向下取整');
 });
+
+test('关卡：stageOf 返回对应关卡机制与机制名', () => {
+  assert.deepEqual([1, 6, 11, 16].map(w => stageOf(w).mechanic), ['barrels', 'tomb', 'tesla', 'pillar']);
+  assert.deepEqual([1, 6, 11, 16].map(w => stageOf(w).mechanicName), ['油桶遍地', '招魂墓碑', '高压电网', '反弹石柱']);
+});

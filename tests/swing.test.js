@@ -1390,3 +1390,18 @@ test('8 条流派共鸣与 synergyHint、4 关专属机制、黑市契约、手�
   g.collideHead(g.core, 1600, 1);
   assert.equal(g.state, 'levelup', '砸碎墓碑满经验后应当立刻弹出升级选择');
 });
+
+test('修复验证：局内 goldMult 不重复乘算拾荒天赋与财运共鸣，续命突破每阶 +1 生命', () => {
+  const g0 = new Swing({ seed: 701, field: SCREEN, talents: {} });
+  const g1 = new Swing({ seed: 701, field: SCREEN, talents: { gold: 10, luck: 10, xp: 10, magnet: 10, discount: 10 }, talentTiers: { gold: 3 } });
+  assert.equal(g1.goldMult, g0.goldMult, '局内 goldMult 不应当重复乘算拾荒天赋与财运共鸣（统一在 finishRun 结算）');
+
+  const l0 = new Swing({ seed: 702, field: SCREEN, talents: { life: 10 }, talentTiers: {} });
+  const l1 = new Swing({ seed: 702, field: SCREEN, talents: { life: 10 }, talentTiers: { life: 1 } });
+  const l3 = new Swing({ seed: 702, field: SCREEN, talents: { life: 10 }, talentTiers: { life: 3 } });
+  const lLow = new Swing({ seed: 702, field: SCREEN, talents: { life: 5 }, talentTiers: { life: 2 } });
+  assert.equal(l0.lives, SWING.lives + 2);
+  assert.equal(l1.lives, SWING.lives + 3);
+  assert.equal(l3.lives, SWING.lives + 5);
+  assert.equal(lLow.lives, SWING.lives + 1, '未满 10 级时不吃突破加命');
+});

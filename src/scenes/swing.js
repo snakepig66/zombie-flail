@@ -242,7 +242,7 @@ export class SwingScene {
           const st = stageOf(e.wave);
           const evMap = { barrels: ' · 油桶补给', doubleGold: ' · 双倍钱袋', swarm: ' · 尸潮狂欢' };
           const evTxt = evMap[e.waveEvent] || '';
-          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name + evTxt, '#f3cf6d', true);
+          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name + (st.mechanicName ? '（' + st.mechanicName + '）' : '') + evTxt, '#f3cf6d', true);
           else this.showToast('第 ' + e.wave + ' 波' + evTxt, e.waveEvent === 'doubleGold' ? '#ffe27a' : e.waveEvent === 'swarm' ? '#ff9a8a' : '#fff3d6');
           break;
         }
@@ -559,11 +559,6 @@ export class SwingScene {
       if (g.bossRushWon) st.bossrushCleared = true;
       if (extraGems > 0) app.save.addGems(extraGems);
       lines.push({ icon: 'trophy', color: g.bossRushWon ? '#6fd66b' : '#ffe27a', text: (g.bossRushWon ? '首领讨伐全通！' : '击败 ' + slain + '/4 首领') + ' · 奖励 +' + extraGems + ' 钻' });
-    } else if (this.mode === 'goldrush') {
-      const st = app.meta.modeState(Date.now());
-      const hauled = Math.round(g.coinCount);
-      if (hauled > (st.goldrushBest || 0)) st.goldrushBest = hauled;
-      lines.push({ icon: 'coin', color: '#ffe27a', text: '淘金狂潮结束 · 累计搜刮 ' + hauled + ' 金币' });
     }
     const res = app.meta.finishRun({
       wave: g.wave, kills: g.stats.kills, crits: g.stats.crits, bounces: g.stats.bounces,
@@ -576,6 +571,12 @@ export class SwingScene {
       zombiesSeen: Object.keys(g.seenZombies || {}),
       bossesSeen: Object.keys(g.seenBosses || {}),
     });
+    if (this.mode === 'goldrush') {
+      const st = app.meta.modeState(Date.now());
+      const hauled = Math.round(res.coins);
+      if (hauled > (st.goldrushBest || 0)) { st.goldrushBest = hauled; app.save.mark(); app.save.save(); }
+      lines.push({ icon: 'coin', color: '#ffe27a', text: '淘金狂潮结束 · 累计搜刮 ' + hauled + ' 金币' });
+    }
     this.particles.clear();
     const isNewBest = this.mode === 'normal' && g.wave > prevBest && g.wave >= 2;
     this.result = {

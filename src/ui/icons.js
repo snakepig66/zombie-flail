@@ -586,5 +586,40 @@ export function drawRelicIcon(ctx, relicId, x, y, s, rarityColor) {
   ctx.restore();
 }
 
+// 专属无贴图/兜底链锤图标（黑洞锤漩涡 / 血月镰锤双月刃），供链锤页与主页装备栏共用
+export function drawCustomHammerIcon(ctx, ballOrEffect, x, y, r, t) {
+  const eff = typeof ballOrEffect === 'string' ? ballOrEffect : (ballOrEffect && ballOrEffect.effect) || 'none';
+  const tt = typeof t === 'number' && Number.isFinite(t) ? t : 0;
+  if (eff === 'void') {
+    ctx.save(); ctx.translate(x, y);
+    ctx.strokeStyle = 'rgba(180,136,255,0.85)'; ctx.lineWidth = Math.max(1.2, r * 0.12);
+    for (let i = 0; i < 2; i++) {
+      const a0 = tt * 3.6 + i * Math.PI;
+      ctx.beginPath(); ctx.arc(0, 0, r * 1.18, a0, a0 + 1.8); ctx.stroke();
+    }
+    const vg = ctx.createRadialGradient(-r * 0.2, -r * 0.2, r * 0.1, 0, 0, r * 0.9);
+    vg.addColorStop(0, '#140826'); vg.addColorStop(0.7, '#4d2298'); vg.addColorStop(1, '#c89bff');
+    ctx.fillStyle = vg; ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#efe2ff'; ctx.lineWidth = Math.max(1, r * 0.08); ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+  if (eff === 'reaper') {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(tt * 1.8);
+    ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = Math.max(1.8, r * 0.19); ctx.lineCap = 'round';
+    for (let i = 0; i < 2; i++) {
+      const a0 = i * Math.PI;
+      ctx.beginPath(); ctx.arc(0, 0, r * 1.12, a0, a0 + 1.55); ctx.stroke();
+    }
+    const rg = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 0.85);
+    rg.addColorStop(0, '#ffd8de'); rg.addColorStop(0.45, '#ff3a5e'); rg.addColorStop(1, '#4a0818');
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#20040c'; ctx.lineWidth = Math.max(1, r * 0.09); ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+  return false;
+}
+
 // widgets 不能直接引用这里的图标（会形成循环依赖），所以在加载时把图标函数交过去
 bindChipIcon(drawIcon);

@@ -1,4 +1,4 @@
-// 关卡：每 5 波算一关，每关换一张场地背景。只影响画面，不影响数值。
+// 关卡：每 5 波算一关，每关换一张场地背景与专属关卡机制。
 // 第 1~15 波正好三关；无尽模式从第 4 关起，四张背景轮着用。
 
 export const STAGES = [
@@ -15,5 +15,5 @@ export function stageOf(wave) {
   const w = typeof wave === 'number' && isFinite(wave) && wave >= 1 ? Math.floor(wave) : 1;
   const no = Math.floor((w - 1) / WAVES_PER_STAGE) + 1;
   const stage = STAGES[(no - 1) % STAGES.length];
-  return { no, key: stage.key, name: stage.name, first: (w - 1) % WAVES_PER_STAGE === 0 };
+  return { no, key: stage.key, name: stage.name, mechanic: stage.mechanic, mechanicName: stage.mechanicName, first: (w - 1) % WAVES_PER_STAGE === 0 };
 }

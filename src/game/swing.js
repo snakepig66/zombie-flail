@@ -55,8 +55,10 @@ export class Swing {
     this.pending = 0;                     // 待领取的升级次数
     this.rerolls = SWING.rerolls + Math.floor((this.talents.fury || 0) / 5); // 升级界面刷新次数（战意每 5 级 +1，击杀僵尸王 +1）
     this.adRerollsLeft = SWING.adRerolls; // 每局升级界面看广告额外刷新次数
-    // 起始生命：天赋每 5 级加 1 点生命，每日词条可以增减，但至少留 1 点
-    this.lives = Math.max(1, SWING.lives + Math.floor((this.talents.life || 0) / 5) + (this.mods.life || 0));
+    // 起始生命：天赋每 5 级加 1 点生命，满级突破每阶额外 +1 点，每日词条可以增减，但至少留 1 点
+    const lifeLv = this.talents.life || 0;
+    const lifeTier = lifeLv >= 10 ? ((this.talentTiers && this.talentTiers.life) || 0) : 0;
+    this.lives = Math.max(1, SWING.lives + Math.floor(lifeLv / 5) + lifeTier + (this.mods.life || 0));
     this.maxLives = this.lives;
     this.relics = {};
     this.bossRelics = [];
@@ -298,7 +300,8 @@ export class Swing {
   }
   get critMult() { return SWING.critMult + 0.30 * this.lv('heavy') + 0.06 * this.tp('crit') + this.contractAdd('critMult'); }
   get luck() { return 0.02 * this.tp('luck') + (this.mods.luck || 0); }
-  get goldMult() { return (1 + 0.20 * this.lv('magnet') + 0.10 * this.tp('gold') + (this.mods.gold || 0) + 0.8 * this.bossCount('boss_magnet')) * (1 + this.resEcon) * this.contractMult('coinMult', 1); }
+  // 局内金币倍率：拾荒天赋与财运共鸣统一在结算 finishRun() 中乘算，避免双重平方膨胀
+  get goldMult() { return (1 + 0.20 * this.lv('magnet') + (this.mods.gold || 0) + 0.8 * this.bossCount('boss_magnet')) * this.contractMult('coinMult', 1); }
   // 爆炸波及半径：连锁强化、爆破天赋、进化加成、每日词条、暴走都会放大它
   get blastRadius() {
     return SWING.chainRadius * (1 + 0.25 * this.lv('chain') + 0.03 * this.tp('blast') + this.heroForm.blast * this.evolveScale + (this.mods.chain || 0)) * (this.overdrive > 0 ? SWING.overdriveChain : 1);

@@ -792,13 +792,14 @@ const Z_BOSS = { skin: '#93b07e', dark: '#151f10', cloth: '#3b2a52', headK: 0.52
 // 贴图：每种僵尸用哪一张图，以及整张图的高度是碰撞半径的多少倍
 const SPRITE_H = {
   zombie_basic: 2.7, zombie_pot: 2.7, zombie_bag: 2.9, zombie_twin: 2.7,
-  zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6,
+  zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6, zombie_ghost: 2.7,
 };
 function zombieKey(sh, kind) {
   if (sh.boss) return 'zombie_king';
   if (kind === 'gold') return 'zombie_bag';
   if (kind === 'split') return 'zombie_twin';
   if (kind === 'dash') return 'zombie_runner';
+  if (kind === 'ghost') return 'zombie_ghost';
   if (kind === 'shard' || sh.minion) return 'zombie_small';
   // 铁锅僵尸：壳还在的时候戴锅，壳碎了露出本来的样子
   return num(sh.shell, 0) > 0 ? 'zombie_pot' : 'zombie_basic';
@@ -959,8 +960,8 @@ function drawShot(ctx, scene, sh) {
     : sh.minion ? Z_MINION
     : Z_BASIC;
   const key = zombieKey(sh, kind);
-  // 新特殊僵尸均用专属程序化造型，一眼能和普通僵尸区分开
-  const custom = kind === 'bomber' || kind === 'spitter' || kind === 'shielder' || kind === 'healer' || kind === 'jumper' || kind === 'ghost';
+  // 尚未配贴图的特殊僵尸走专属程序化造型，已配贴图（如幽灵）优先画贴图
+  const custom = kind === 'bomber' || kind === 'spitter' || kind === 'shielder' || kind === 'healer' || kind === 'jumper';
   const img = custom ? null : assetOf(scene, key);
   const jumpZ = kind === 'jumper' ? Math.max(0, num(sh.jumpZ, 0)) : 0;
   ctx.save();
@@ -1682,8 +1683,34 @@ function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor, effect) {
     ctx.beginPath(); ctx.arc(c.x, c.y, gr, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
-  if (effect === 'void') {
-    // 黑洞锤专属漩涡球芯 + 吸积光环
+  if (hammer) {
+    // 若为黑洞锤/血月镰锤，在贴图外围叠一圈动态引力/血月光弧
+    if (effect === 'void') {
+      ctx.save(); ctx.translate(c.x, c.y);
+      ctx.strokeStyle = 'rgba(180,136,255,0.75)'; ctx.lineWidth = 2.2 * s;
+      for (let i = 0; i < 2; i++) { const a0 = t * 4.5 + i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.46, a0, a0 + 1.65); ctx.stroke(); }
+      ctx.restore();
+    } else if (effect === 'reaper') {
+      ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(t * 2.2);
+      ctx.strokeStyle = 'rgba(255,77,109,0.78)'; ctx.lineWidth = 3.0 * s; ctx.lineCap = 'round';
+      for (let i = 0; i < 2; i++) { const a0 = i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.5, a0, a0 + 1.35); ctx.stroke(); }
+      ctx.restore();
+    }
+    // 表情始终朝上，随速度微倾（±0.26 rad），按原图比例绘制避免压扁宽型双月刃
+    const maxD = effect === 'reaper' ? r * 3.1 : r * 2.7;
+    const hw = hammer.width || 1, hh = hammer.height || 1;
+    const k = maxD / Math.max(hw, hh);
+    const dw = hw * k, dh = hh * k;
+    const tilt = Math.max(-0.26, Math.min(0.26, num(c.vx, 0) / 3400));
+    const stretch = 1 + hot * 0.08;
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(tilt);
+    ctx.scale(stretch, 1 / Math.sqrt(stretch));
+    ctx.drawImage(hammer, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+  } else if (effect === 'void') {
+    // 黑洞锤兜底漩涡球芯 + 吸积光环
     ctx.save();
     ctx.translate(c.x, c.y);
     ctx.strokeStyle = 'rgba(180,136,255,0.75)'; ctx.lineWidth = 2.4 * s;
@@ -1698,7 +1725,7 @@ function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor, effect) {
     ctx.strokeStyle = '#efe2ff'; ctx.lineWidth = 1.6 * s; ctx.stroke();
     ctx.restore();
   } else if (effect === 'reaper') {
-    // 血月镰锤专属猩红双弯刃刺球
+    // 血月镰锤兜底猩红双弯刃刺球
     ctx.save();
     ctx.translate(c.x, c.y);
     ctx.rotate(t * 2.2);
@@ -1712,17 +1739,6 @@ function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor, effect) {
     ctx.fillStyle = rg;
     ctx.beginPath(); ctx.arc(0, 0, r * 0.98, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#20040c'; ctx.lineWidth = 2 * s; ctx.stroke();
-    ctx.restore();
-  } else if (hammer) {
-    // 表情始终朝上，随速度微倾（±0.26 rad），不再倒着转圈
-    const d = r * 2.7;
-    const tilt = Math.max(-0.26, Math.min(0.26, num(c.vx, 0) / 3400));
-    const stretch = 1 + hot * 0.08;
-    ctx.save();
-    ctx.translate(c.x, c.y);
-    ctx.rotate(tilt);
-    ctx.scale(stretch, 1 / Math.sqrt(stretch));
-    ctx.drawImage(hammer, -d / 2, -d / 2, d, d);
     ctx.restore();
   } else {
     drawHammerBall(ctx, c, r);

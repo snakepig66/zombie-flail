@@ -5,7 +5,7 @@
 import { C, font, scaleOf, contentBox } from '../ui/theme.js';
 import { nightSky } from '../ui/backdrop.js';
 import { woodPanel, brassButton, woodButton, glassButton, arcText, chip, medallion, titleText, roundRect, fitText } from '../ui/widgets.js';
-import { drawIcon } from '../ui/icons.js';
+import { drawIcon, drawCustomHammerIcon } from '../ui/icons.js';
 import { drawSprite, drawBackdrop } from '../ui/sprites.js';
 import { Particles } from '../core/particles.js';
 import { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, DIFFICULTIES, DIFFICULTY_BY_ID, BALLS } from '../game/data.js';
@@ -643,7 +643,9 @@ export class Home {
     ctx.lineWidth = 1;
     ctx.stroke();
     if (!drawSprite(ctx, this.app.assets, 'hammer_' + ball.id, bx + 20 * s, by, 26 * s)) {
-      drawIcon(ctx, 'ball', bx + 20 * s, by, 12 * s, ball.core);
+      if (!drawCustomHammerIcon(ctx, ball, bx + 20 * s, by, 10.5 * s, this.t)) {
+        drawIcon(ctx, 'ball', bx + 20 * s, by, 12 * s, ball.core);
+      }
     }
     ctx.textAlign = 'left';
     ctx.fillStyle = C.cream;

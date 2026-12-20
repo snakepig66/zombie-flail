@@ -1131,14 +1131,14 @@ const TALENTS = [
   { id: 'break', cat: 'atk', name: '破甲', desc: '破壳增伤 +{v}%，每 5 级砸锅 +1', per: 5, max: 10, base: 130, grow: 1.58 },
   { id: 'bossbane', cat: 'atk', name: '屠王', desc: '对 Boss/精英伤害 +{v}%', per: 6, max: 10, base: 150, grow: 1.6 },
   // ---- 生存 ----
-  { id: 'life', cat: 'surv', name: '续命', desc: '每 5 级起始生命 +1', per: 0, max: 10, base: 160, grow: 1.6 },
+  { id: 'life', cat: 'surv', name: '续命', desc: '每 5 级起始生命 +1，突破每阶 +1', per: 0, max: 10, base: 160, grow: 1.6 },
   { id: 'evolve', cat: 'surv', name: '血脉', desc: '进化属性 +{v}%，每 3 级提前进化', per: 6, max: 10, base: 140, grow: 1.6 },
   { id: 'aegis', cat: 'surv', name: '圣盾', desc: '开局保护 +{v}%，每 5 级开局护盾 +1', per: 6, max: 10, base: 130, grow: 1.58 },
   { id: 'revive_hp', cat: 'surv', name: '坚韧', desc: '受击震退 +{v}%，无敌 +{v}%', per: 8, max: 10, base: 120, grow: 1.55 },
   { id: 'leech', cat: 'surv', name: '嗜血', desc: '每 10% 嗜血进度累计击杀回血', per: 10, max: 10, base: 170, grow: 1.6 },
   // ---- 操控 ----
   { id: 'balls', cat: 'ctrl', name: '大锤', desc: '锤头变大 +{v}%', per: 2, max: 10, base: 160, grow: 1.6 },
-  { id: 'bounce', cat: 'ctrl', name: '麒麟臂', desc: '手臂发力 +{v}%', per: 4, max: 10, max2: 10, base: 130, grow: 1.56 },
+  { id: 'bounce', cat: 'ctrl', name: '麒麟臂', desc: '手臂发力 +{v}%', per: 4, max: 10, base: 130, grow: 1.56 },
   { id: 'whip', cat: 'ctrl', name: '鞭艺', desc: '甩鞭伤害 +{v}%，窗口延长', per: 6, max: 10, base: 120, grow: 1.56 },
   { id: 'knock', cat: 'ctrl', name: '重击', desc: '撞击与撞墙伤害 +{v}%', per: 8, max: 10, base: 110, grow: 1.55 },
   { id: 'fury', cat: 'ctrl', name: '战意', desc: '暴走充能 +{v}%，每 5 级刷新 +1', per: 5, max: 10, base: 120, grow: 1.58 },
@@ -1295,7 +1295,8 @@ const ACHIEVEMENTS = [
   { id: 'a_boss3', name: '尸潮清扫者', desc: '累计打倒 60 只僵尸王', stat: 'bosses', target: 60, gems: 40 },
   { id: 'a_combo', name: '连锁反应', desc: '单局打出 20 连击', stat: 'maxCombo', target: 20, coins: 200 },
   { id: 'a_ball1', name: '军火库', desc: '解锁 3 种链锤', stat: 'ballCount', target: 3, coins: 300 },
-  { id: 'a_ball2', name: '链锤大全', desc: '解锁全部 6 种链锤', stat: 'ballCount', target: 6, gems: 50 },
+  { id: 'a_ball2', name: '链锤大全', desc: '收集 6 种链锤', stat: 'ballCount', target: 6, gems: 50 },
+  { id: 'a_ball3', name: '神兵阁主', desc: '解锁全部 8 种链锤', stat: 'ballCount', target: 8, gems: 80 },
   { id: 'a_coin', name: '小有积蓄', desc: '累计获得 10000 金币', stat: 'coinsEarned', target: 10000, coins: 500 },
   { id: 'a_talent', name: '精益求精', desc: '任意天赋升到 10 级', stat: 'maxTalent', target: 10, coins: 400 },
   { id: 'a_win', name: '通关！', desc: '撑过全部 15 波', stat: 'runsWon', target: 1, gems: 60 },
@@ -1581,7 +1582,6 @@ const SWING = {
   ghostPhaseDur: 1.1,
   eliteHpMult: 5.5,
   godPulseGap: 10,
-  goldRushTime: 60,
 };
 
 exports.synergyHint = synergyHint;
@@ -1699,8 +1699,10 @@ const ASSET_FILES = {
   "hammer_crimson": "hammer_crimson.png",
   "hammer_jade": "hammer_jade.png",
   "hammer_ocean": "hammer_ocean.png",
+  "hammer_reaper": "hammer_reaper.png",
   "hammer_sol": "hammer_sol.png",
   "hammer_stardust": "hammer_stardust.png",
+  "hammer_void": "hammer_void.png",
   "home_poster": "home_poster.jpg",
   "icon_boss_magnet": "icon_boss_magnet.png",
   "icon_boss_nova": "icon_boss_nova.png",
@@ -1720,6 +1722,7 @@ const ASSET_FILES = {
   "share_card": "share_card.jpg",
   "zombie_bag": "zombie_bag.png",
   "zombie_basic": "zombie_basic.png",
+  "zombie_ghost": "zombie_ghost.png",
   "zombie_king": "zombie_king.png",
   "zombie_pot": "zombie_pot.png",
   "zombie_runner": "zombie_runner.png",
@@ -2461,7 +2464,7 @@ __modules[15] = function(exports) {
 const { C, font, scaleOf, contentBox } = __require(16);
 const { nightSky } = __require(17);
 const { woodPanel, brassButton, woodButton, glassButton, arcText, chip, medallion, titleText, roundRect, fitText } = __require(19);
-const { drawIcon } = __require(20);
+const { drawIcon, drawCustomHammerIcon } = __require(20);
 const { drawSprite, drawBackdrop } = __require(21);
 const { Particles } = __require(22);
 const { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, DIFFICULTIES, DIFFICULTY_BY_ID, BALLS } = __require(7);
@@ -3099,7 +3102,9 @@ class Home {
     ctx.lineWidth = 1;
     ctx.stroke();
     if (!drawSprite(ctx, this.app.assets, 'hammer_' + ball.id, bx + 20 * s, by, 26 * s)) {
-      drawIcon(ctx, 'ball', bx + 20 * s, by, 12 * s, ball.core);
+      if (!drawCustomHammerIcon(ctx, ball, bx + 20 * s, by, 10.5 * s, this.t)) {
+        drawIcon(ctx, 'ball', bx + 20 * s, by, 12 * s, ball.core);
+      }
     }
     ctx.textAlign = 'left';
     ctx.fillStyle = C.cream;
@@ -4487,6 +4492,41 @@ function drawRelicIcon(ctx, relicId, x, y, s, rarityColor) {
   ctx.restore();
 }
 
+// 专属无贴图/兜底链锤图标（黑洞锤漩涡 / 血月镰锤双月刃），供链锤页与主页装备栏共用
+function drawCustomHammerIcon(ctx, ballOrEffect, x, y, r, t) {
+  const eff = typeof ballOrEffect === 'string' ? ballOrEffect : (ballOrEffect && ballOrEffect.effect) || 'none';
+  const tt = typeof t === 'number' && Number.isFinite(t) ? t : 0;
+  if (eff === 'void') {
+    ctx.save(); ctx.translate(x, y);
+    ctx.strokeStyle = 'rgba(180,136,255,0.85)'; ctx.lineWidth = Math.max(1.2, r * 0.12);
+    for (let i = 0; i < 2; i++) {
+      const a0 = tt * 3.6 + i * Math.PI;
+      ctx.beginPath(); ctx.arc(0, 0, r * 1.18, a0, a0 + 1.8); ctx.stroke();
+    }
+    const vg = ctx.createRadialGradient(-r * 0.2, -r * 0.2, r * 0.1, 0, 0, r * 0.9);
+    vg.addColorStop(0, '#140826'); vg.addColorStop(0.7, '#4d2298'); vg.addColorStop(1, '#c89bff');
+    ctx.fillStyle = vg; ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#efe2ff'; ctx.lineWidth = Math.max(1, r * 0.08); ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+  if (eff === 'reaper') {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(tt * 1.8);
+    ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = Math.max(1.8, r * 0.19); ctx.lineCap = 'round';
+    for (let i = 0; i < 2; i++) {
+      const a0 = i * Math.PI;
+      ctx.beginPath(); ctx.arc(0, 0, r * 1.12, a0, a0 + 1.55); ctx.stroke();
+    }
+    const rg = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 0.85);
+    rg.addColorStop(0, '#ffd8de'); rg.addColorStop(0.45, '#ff3a5e'); rg.addColorStop(1, '#4a0818');
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#20040c'; ctx.lineWidth = Math.max(1, r * 0.09); ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+  return false;
+}
+
 // widgets 不能直接引用这里的图标（会形成循环依赖），所以在加载时把图标函数交过去
 bindChipIcon(drawIcon);
 
@@ -4494,6 +4534,7 @@ exports.setIconAssets = setIconAssets;
 exports.hasIconTexture = hasIconTexture;
 exports.drawIcon = drawIcon;
 exports.drawRelicIcon = drawRelicIcon;
+exports.drawCustomHammerIcon = drawCustomHammerIcon;
 };
 
 // ---- src/ui/sprites.js ----
@@ -5179,8 +5220,10 @@ class Swing {
     this.pending = 0;                     // 待领取的升级次数
     this.rerolls = SWING.rerolls + Math.floor((this.talents.fury || 0) / 5); // 升级界面刷新次数（战意每 5 级 +1，击杀僵尸王 +1）
     this.adRerollsLeft = SWING.adRerolls; // 每局升级界面看广告额外刷新次数
-    // 起始生命：天赋每 5 级加 1 点生命，每日词条可以增减，但至少留 1 点
-    this.lives = Math.max(1, SWING.lives + Math.floor((this.talents.life || 0) / 5) + (this.mods.life || 0));
+    // 起始生命：天赋每 5 级加 1 点生命，满级突破每阶额外 +1 点，每日词条可以增减，但至少留 1 点
+    const lifeLv = this.talents.life || 0;
+    const lifeTier = lifeLv >= 10 ? ((this.talentTiers && this.talentTiers.life) || 0) : 0;
+    this.lives = Math.max(1, SWING.lives + Math.floor(lifeLv / 5) + lifeTier + (this.mods.life || 0));
     this.maxLives = this.lives;
     this.relics = {};
     this.bossRelics = [];
@@ -5422,7 +5465,8 @@ class Swing {
   }
   get critMult() { return SWING.critMult + 0.30 * this.lv('heavy') + 0.06 * this.tp('crit') + this.contractAdd('critMult'); }
   get luck() { return 0.02 * this.tp('luck') + (this.mods.luck || 0); }
-  get goldMult() { return (1 + 0.20 * this.lv('magnet') + 0.10 * this.tp('gold') + (this.mods.gold || 0) + 0.8 * this.bossCount('boss_magnet')) * (1 + this.resEcon) * this.contractMult('coinMult', 1); }
+  // 局内金币倍率：拾荒天赋与财运共鸣统一在结算 finishRun() 中乘算，避免双重平方膨胀
+  get goldMult() { return (1 + 0.20 * this.lv('magnet') + (this.mods.gold || 0) + 0.8 * this.bossCount('boss_magnet')) * this.contractMult('coinMult', 1); }
   // 爆炸波及半径：连锁强化、爆破天赋、进化加成、每日词条、暴走都会放大它
   get blastRadius() {
     return SWING.chainRadius * (1 + 0.25 * this.lv('chain') + 0.03 * this.tp('blast') + this.heroForm.blast * this.evolveScale + (this.mods.chain || 0)) * (this.overdrive > 0 ? SWING.overdriveChain : 1);
@@ -7722,7 +7766,7 @@ exports.Swing = Swing;
 
 // ---- src/game/stages.js ----
 __modules[26] = function(exports) {
-// 关卡：每 5 波算一关，每关换一张场地背景。只影响画面，不影响数值。
+// 关卡：每 5 波算一关，每关换一张场地背景与专属关卡机制。
 // 第 1~15 波正好三关；无尽模式从第 4 关起，四张背景轮着用。
 
 const STAGES = [
@@ -7739,7 +7783,7 @@ function stageOf(wave) {
   const w = typeof wave === 'number' && isFinite(wave) && wave >= 1 ? Math.floor(wave) : 1;
   const no = Math.floor((w - 1) / WAVES_PER_STAGE) + 1;
   const stage = STAGES[(no - 1) % STAGES.length];
-  return { no, key: stage.key, name: stage.name, first: (w - 1) % WAVES_PER_STAGE === 0 };
+  return { no, key: stage.key, name: stage.name, mechanic: stage.mechanic, mechanicName: stage.mechanicName, first: (w - 1) % WAVES_PER_STAGE === 0 };
 }
 
 exports.stageOf = stageOf;
@@ -8758,13 +8802,14 @@ const Z_BOSS = { skin: '#93b07e', dark: '#151f10', cloth: '#3b2a52', headK: 0.52
 // 贴图：每种僵尸用哪一张图，以及整张图的高度是碰撞半径的多少倍
 const SPRITE_H = {
   zombie_basic: 2.7, zombie_pot: 2.7, zombie_bag: 2.9, zombie_twin: 2.7,
-  zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6,
+  zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6, zombie_ghost: 2.7,
 };
 function zombieKey(sh, kind) {
   if (sh.boss) return 'zombie_king';
   if (kind === 'gold') return 'zombie_bag';
   if (kind === 'split') return 'zombie_twin';
   if (kind === 'dash') return 'zombie_runner';
+  if (kind === 'ghost') return 'zombie_ghost';
   if (kind === 'shard' || sh.minion) return 'zombie_small';
   // 铁锅僵尸：壳还在的时候戴锅，壳碎了露出本来的样子
   return num(sh.shell, 0) > 0 ? 'zombie_pot' : 'zombie_basic';
@@ -8925,8 +8970,8 @@ function drawShot(ctx, scene, sh) {
     : sh.minion ? Z_MINION
     : Z_BASIC;
   const key = zombieKey(sh, kind);
-  // 新特殊僵尸均用专属程序化造型，一眼能和普通僵尸区分开
-  const custom = kind === 'bomber' || kind === 'spitter' || kind === 'shielder' || kind === 'healer' || kind === 'jumper' || kind === 'ghost';
+  // 尚未配贴图的特殊僵尸走专属程序化造型，已配贴图（如幽灵）优先画贴图
+  const custom = kind === 'bomber' || kind === 'spitter' || kind === 'shielder' || kind === 'healer' || kind === 'jumper';
   const img = custom ? null : assetOf(scene, key);
   const jumpZ = kind === 'jumper' ? Math.max(0, num(sh.jumpZ, 0)) : 0;
   ctx.save();
@@ -9648,8 +9693,34 @@ function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor, effect) {
     ctx.beginPath(); ctx.arc(c.x, c.y, gr, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
-  if (effect === 'void') {
-    // 黑洞锤专属漩涡球芯 + 吸积光环
+  if (hammer) {
+    // 若为黑洞锤/血月镰锤，在贴图外围叠一圈动态引力/血月光弧
+    if (effect === 'void') {
+      ctx.save(); ctx.translate(c.x, c.y);
+      ctx.strokeStyle = 'rgba(180,136,255,0.75)'; ctx.lineWidth = 2.2 * s;
+      for (let i = 0; i < 2; i++) { const a0 = t * 4.5 + i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.46, a0, a0 + 1.65); ctx.stroke(); }
+      ctx.restore();
+    } else if (effect === 'reaper') {
+      ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(t * 2.2);
+      ctx.strokeStyle = 'rgba(255,77,109,0.78)'; ctx.lineWidth = 3.0 * s; ctx.lineCap = 'round';
+      for (let i = 0; i < 2; i++) { const a0 = i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.5, a0, a0 + 1.35); ctx.stroke(); }
+      ctx.restore();
+    }
+    // 表情始终朝上，随速度微倾（±0.26 rad），按原图比例绘制避免压扁宽型双月刃
+    const maxD = effect === 'reaper' ? r * 3.1 : r * 2.7;
+    const hw = hammer.width || 1, hh = hammer.height || 1;
+    const k = maxD / Math.max(hw, hh);
+    const dw = hw * k, dh = hh * k;
+    const tilt = Math.max(-0.26, Math.min(0.26, num(c.vx, 0) / 3400));
+    const stretch = 1 + hot * 0.08;
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(tilt);
+    ctx.scale(stretch, 1 / Math.sqrt(stretch));
+    ctx.drawImage(hammer, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+  } else if (effect === 'void') {
+    // 黑洞锤兜底漩涡球芯 + 吸积光环
     ctx.save();
     ctx.translate(c.x, c.y);
     ctx.strokeStyle = 'rgba(180,136,255,0.75)'; ctx.lineWidth = 2.4 * s;
@@ -9664,7 +9735,7 @@ function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor, effect) {
     ctx.strokeStyle = '#efe2ff'; ctx.lineWidth = 1.6 * s; ctx.stroke();
     ctx.restore();
   } else if (effect === 'reaper') {
-    // 血月镰锤专属猩红双弯刃刺球
+    // 血月镰锤兜底猩红双弯刃刺球
     ctx.save();
     ctx.translate(c.x, c.y);
     ctx.rotate(t * 2.2);
@@ -9678,17 +9749,6 @@ function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor, effect) {
     ctx.fillStyle = rg;
     ctx.beginPath(); ctx.arc(0, 0, r * 0.98, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#20040c'; ctx.lineWidth = 2 * s; ctx.stroke();
-    ctx.restore();
-  } else if (hammer) {
-    // 表情始终朝上，随速度微倾（±0.26 rad），不再倒着转圈
-    const d = r * 2.7;
-    const tilt = Math.max(-0.26, Math.min(0.26, num(c.vx, 0) / 3400));
-    const stretch = 1 + hot * 0.08;
-    ctx.save();
-    ctx.translate(c.x, c.y);
-    ctx.rotate(tilt);
-    ctx.scale(stretch, 1 / Math.sqrt(stretch));
-    ctx.drawImage(hammer, -d / 2, -d / 2, d, d);
     ctx.restore();
   } else {
     drawHammerBall(ctx, c, r);
@@ -10936,7 +10996,7 @@ class SwingScene {
           const st = stageOf(e.wave);
           const evMap = { barrels: ' · 油桶补给', doubleGold: ' · 双倍钱袋', swarm: ' · 尸潮狂欢' };
           const evTxt = evMap[e.waveEvent] || '';
-          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name + evTxt, '#f3cf6d', true);
+          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name + (st.mechanicName ? '（' + st.mechanicName + '）' : '') + evTxt, '#f3cf6d', true);
           else this.showToast('第 ' + e.wave + ' 波' + evTxt, e.waveEvent === 'doubleGold' ? '#ffe27a' : e.waveEvent === 'swarm' ? '#ff9a8a' : '#fff3d6');
           break;
         }
@@ -11253,11 +11313,6 @@ class SwingScene {
       if (g.bossRushWon) st.bossrushCleared = true;
       if (extraGems > 0) app.save.addGems(extraGems);
       lines.push({ icon: 'trophy', color: g.bossRushWon ? '#6fd66b' : '#ffe27a', text: (g.bossRushWon ? '首领讨伐全通！' : '击败 ' + slain + '/4 首领') + ' · 奖励 +' + extraGems + ' 钻' });
-    } else if (this.mode === 'goldrush') {
-      const st = app.meta.modeState(Date.now());
-      const hauled = Math.round(g.coinCount);
-      if (hauled > (st.goldrushBest || 0)) st.goldrushBest = hauled;
-      lines.push({ icon: 'coin', color: '#ffe27a', text: '淘金狂潮结束 · 累计搜刮 ' + hauled + ' 金币' });
     }
     const res = app.meta.finishRun({
       wave: g.wave, kills: g.stats.kills, crits: g.stats.crits, bounces: g.stats.bounces,
@@ -11270,6 +11325,12 @@ class SwingScene {
       zombiesSeen: Object.keys(g.seenZombies || {}),
       bossesSeen: Object.keys(g.seenBosses || {}),
     });
+    if (this.mode === 'goldrush') {
+      const st = app.meta.modeState(Date.now());
+      const hauled = Math.round(res.coins);
+      if (hauled > (st.goldrushBest || 0)) { st.goldrushBest = hauled; app.save.mark(); app.save.save(); }
+      lines.push({ icon: 'coin', color: '#ffe27a', text: '淘金狂潮结束 · 累计搜刮 ' + hauled + ' 金币' });
+    }
     this.particles.clear();
     const isNewBest = this.mode === 'normal' && g.wave > prevBest && g.wave >= 2;
     this.result = {
@@ -12322,7 +12383,10 @@ class Talents {
     const lv = app.meta.talentLevel(p);
     if (lv >= r.t.max) {
       const br = app.meta.breakthroughTalent(p);
-      if (br.ok) { app.sound.levelUp(); app.vibrate('heavy'); this.pulse[p] = 0; this.toast = { text: r.t.name + ' 突破至 ★' + br.tier + '（效果再提升 25%）', t: 0 }; }
+      if (br.ok) {
+        app.sound.levelUp(); app.vibrate('heavy'); this.pulse[p] = 0;
+        this.toast = { text: p === 'life' ? r.t.name + ' 突破至 ★' + br.tier + '（起始生命额外 +1）' : r.t.name + ' 突破至 ★' + br.tier + '（效果再提升 25%）', t: 0 };
+      }
       else if (br.reason === 'no-gems') { app.sound.uiBack(); this.toast = { text: '钻石不够，需要 ' + br.cost.gems + ' 钻石', t: 0 }; }
       else if (br.reason === 'poor') { app.sound.uiBack(); this.toast = { text: '金币不够，需要 ' + br.cost.coins + ' 金币', t: 0 }; }
       else if (br.reason === 'max-tier') { app.sound.uiBack(); this.toast = { text: '这项天赋已经满破 ★3', t: 0 }; }
@@ -12465,8 +12529,10 @@ class Talents {
       ctx.fillStyle = canBreak ? '#fff8ff' : 'rgba(217,195,155,0.68)';
       ctx.font = font(11 * s, 900);
       ctx.fillText('突破 ★' + (tier + 1), btn.x + btn.w / 2, btn.y + 12 * s - oy);
-      ctx.font = font(10 * s, 800);
-      ctx.fillText(bCost.gems + '钻 ' + bCost.coins + '金', btn.x + btn.w / 2, btn.y + 27 * s - oy);
+      const cTxt = bCost.coins >= 1000 ? (bCost.coins / 1000) + 'k' : String(bCost.coins);
+      const costLine = bCost.gems + '钻 ' + cTxt + '金';
+      ctx.font = font(fitText(ctx, costLine, btn.w - 10 * s, 10, 800, s), 800, s);
+      ctx.fillText(costLine, btn.x + btn.w / 2, btn.y + 27 * s - oy);
     } else {
       const afford = app.save.data.coins >= cost;
       const oy = pressed ? 3 : 0;
@@ -12498,7 +12564,10 @@ class Talents {
     switch (t.id) {
       case 'sharp': return Talents.lineText('链锤伤害', 8, eff, t.max, lv);
       case 'balls': return Talents.lineText('锤头变大', 2, eff, t.max, lv);
-      case 'life': return Talents.tierText('起始生命', 5, 1, ' 点', lv, t.max);
+      case 'life': {
+        const base = Talents.tierText('起始生命', 5, 1, ' 点', lv, t.max);
+        return tier > 0 ? base + '（突破额外 +' + tier + ' 点）' : (lv >= t.max ? base + '（突破每阶额外 +1 点）' : base);
+      }
       case 'gold': return Talents.lineText('金币获取', 10, eff, t.max, lv);
       case 'bounce': return Talents.lineText('手臂发力', 4, eff, t.max, lv);
       case 'luck': return Talents.lineText('高稀有概率', 2, eff, t.max, lv);
@@ -12700,7 +12769,7 @@ __modules[34] = function(exports) {
 
 const { C, font, scaleOf } = __require(16);
 const { woodPanel, brassButton, woodButton, roundRect, fitText, medallion } = __require(19);
-const { drawIcon } = __require(20);
+const { drawIcon, drawCustomHammerIcon } = __require(20);
 const { drawSprite } = __require(21);
 const { PageFrame } = __require(33);
 const { BALLS, BALL_EFFECT_INFO, BALL_MAX_STAR } = __require(7);
@@ -12835,27 +12904,7 @@ class Balls {
     const bob = equipped ? Math.sin(this.t * 3) * 3 * s : 0;
     medallion(ctx, x + 46 * s, y + 46 * s, 28 * s, owned ? ball.core : C.panelEdge, owned ? ball.core + '4d' : null);
     if (!drawSprite(ctx, app.assets, 'hammer_' + ball.id, x + 46 * s, y + 46 * s + bob, 46 * s)) {
-      if (ball.effect === 'void') {
-        const cx = x + 46 * s, cy = y + 46 * s + bob, r = 19 * s;
-        ctx.save(); ctx.translate(cx, cy);
-        ctx.strokeStyle = 'rgba(180,136,255,0.85)'; ctx.lineWidth = 2.2 * s;
-        for (let i = 0; i < 2; i++) { const a0 = this.t * 3.6 + i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.18, a0, a0 + 1.8); ctx.stroke(); }
-        const vg = ctx.createRadialGradient(-r * 0.2, -r * 0.2, r * 0.1, 0, 0, r * 0.9);
-        vg.addColorStop(0, '#140826'); vg.addColorStop(0.7, '#4d2298'); vg.addColorStop(1, '#c89bff');
-        ctx.fillStyle = vg; ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = '#efe2ff'; ctx.lineWidth = 1.4 * s; ctx.stroke();
-        ctx.restore();
-      } else if (ball.effect === 'reaper') {
-        const cx = x + 46 * s, cy = y + 46 * s + bob, r = 19 * s;
-        ctx.save(); ctx.translate(cx, cy); ctx.rotate(this.t * 1.8);
-        ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = 3.6 * s; ctx.lineCap = 'round';
-        for (let i = 0; i < 2; i++) { const a0 = i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.12, a0, a0 + 1.55); ctx.stroke(); }
-        const rg = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 0.85);
-        rg.addColorStop(0, '#ffd8de'); rg.addColorStop(0.45, '#ff3a5e'); rg.addColorStop(1, '#4a0818');
-        ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = '#20040c'; ctx.lineWidth = 1.8 * s; ctx.stroke();
-        ctx.restore();
-      } else {
+      if (!drawCustomHammerIcon(ctx, ball, x + 46 * s, y + 46 * s + bob, 19 * s, this.t)) {
         drawIcon(ctx, 'ball', x + 46 * s, y + 46 * s + bob, (owned ? 23 : 20) * s, ball.core);
       }
     }
@@ -14946,7 +14995,7 @@ class Codex {
     } else if (e.tab === 'bosses') {
       if (!drawSprite(ctx, app.assets, 'zombie_king', ix, iy, 28 * s)) drawIcon(ctx, 'trophy', ix, iy, 10 * s, e.color);
     } else {
-      const zMap = { basic: 'zombie_basic', pot: 'zombie_pot', gold: 'zombie_bag', split: 'zombie_twin', dash: 'zombie_runner' };
+      const zMap = { basic: 'zombie_basic', pot: 'zombie_pot', gold: 'zombie_bag', split: 'zombie_twin', dash: 'zombie_runner', ghost: 'zombie_ghost' };
       const sk = zMap[e.id];
       if (!sk || !drawSprite(ctx, app.assets, sk, ix, iy, 28 * s)) {
         const ico = e.id === 'bomber' ? 'bolt' : e.id === 'healer' ? 'heart' : e.id.indexOf('e_') === 0 ? 'trophy' : 'star';

@@ -398,3 +398,15 @@ test('每日活跃度宝箱与末日图鉴批量领钻', () => {
   assert.equal(all.gems, 20);
   assert.equal(codexList(save.data, 'bosses').find(x => x.id === 'tyrant').claimed, true);
 });
+
+test('链锤成就覆盖 6 种与全部 8 种链锤', () => {
+  const { meta, save } = fresh();
+  const list0 = meta.achievementList();
+  const b2 = list0.find(a => a.id === 'a_ball2');
+  const b3 = list0.find(a => a.id === 'a_ball3');
+  assert.ok(b2 && b2.target === 6 && !b2.desc.includes('全部 6'));
+  assert.ok(b3 && b3.target === 8 && b3.gems === 80);
+  save.data.balls = ['amber', 'jade', 'ocean', 'crimson', 'stardust', 'sol', 'void', 'reaper'];
+  const got = meta.claimAchievements().map(a => a.id);
+  assert.ok(got.includes('a_ball2') && got.includes('a_ball3'));
+});

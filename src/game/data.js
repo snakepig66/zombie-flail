@@ -43,14 +43,14 @@ export const TALENTS = [
   { id: 'break', cat: 'atk', name: '破甲', desc: '破壳增伤 +{v}%，每 5 级砸锅 +1', per: 5, max: 10, base: 130, grow: 1.58 },
   { id: 'bossbane', cat: 'atk', name: '屠王', desc: '对 Boss/精英伤害 +{v}%', per: 6, max: 10, base: 150, grow: 1.6 },
   // ---- 生存 ----
-  { id: 'life', cat: 'surv', name: '续命', desc: '每 5 级起始生命 +1', per: 0, max: 10, base: 160, grow: 1.6 },
+  { id: 'life', cat: 'surv', name: '续命', desc: '每 5 级起始生命 +1，突破每阶 +1', per: 0, max: 10, base: 160, grow: 1.6 },
   { id: 'evolve', cat: 'surv', name: '血脉', desc: '进化属性 +{v}%，每 3 级提前进化', per: 6, max: 10, base: 140, grow: 1.6 },
   { id: 'aegis', cat: 'surv', name: '圣盾', desc: '开局保护 +{v}%，每 5 级开局护盾 +1', per: 6, max: 10, base: 130, grow: 1.58 },
   { id: 'revive_hp', cat: 'surv', name: '坚韧', desc: '受击震退 +{v}%，无敌 +{v}%', per: 8, max: 10, base: 120, grow: 1.55 },
   { id: 'leech', cat: 'surv', name: '嗜血', desc: '每 10% 嗜血进度累计击杀回血', per: 10, max: 10, base: 170, grow: 1.6 },
   // ---- 操控 ----
   { id: 'balls', cat: 'ctrl', name: '大锤', desc: '锤头变大 +{v}%', per: 2, max: 10, base: 160, grow: 1.6 },
-  { id: 'bounce', cat: 'ctrl', name: '麒麟臂', desc: '手臂发力 +{v}%', per: 4, max: 10, max2: 10, base: 130, grow: 1.56 },
+  { id: 'bounce', cat: 'ctrl', name: '麒麟臂', desc: '手臂发力 +{v}%', per: 4, max: 10, base: 130, grow: 1.56 },
   { id: 'whip', cat: 'ctrl', name: '鞭艺', desc: '甩鞭伤害 +{v}%，窗口延长', per: 6, max: 10, base: 120, grow: 1.56 },
   { id: 'knock', cat: 'ctrl', name: '重击', desc: '撞击与撞墙伤害 +{v}%', per: 8, max: 10, base: 110, grow: 1.55 },
   { id: 'fury', cat: 'ctrl', name: '战意', desc: '暴走充能 +{v}%，每 5 级刷新 +1', per: 5, max: 10, base: 120, grow: 1.58 },
@@ -207,7 +207,8 @@ export const ACHIEVEMENTS = [
   { id: 'a_boss3', name: '尸潮清扫者', desc: '累计打倒 60 只僵尸王', stat: 'bosses', target: 60, gems: 40 },
   { id: 'a_combo', name: '连锁反应', desc: '单局打出 20 连击', stat: 'maxCombo', target: 20, coins: 200 },
   { id: 'a_ball1', name: '军火库', desc: '解锁 3 种链锤', stat: 'ballCount', target: 3, coins: 300 },
-  { id: 'a_ball2', name: '链锤大全', desc: '解锁全部 6 种链锤', stat: 'ballCount', target: 6, gems: 50 },
+  { id: 'a_ball2', name: '链锤大全', desc: '收集 6 种链锤', stat: 'ballCount', target: 6, gems: 50 },
+  { id: 'a_ball3', name: '神兵阁主', desc: '解锁全部 8 种链锤', stat: 'ballCount', target: 8, gems: 80 },
   { id: 'a_coin', name: '小有积蓄', desc: '累计获得 10000 金币', stat: 'coinsEarned', target: 10000, coins: 500 },
   { id: 'a_talent', name: '精益求精', desc: '任意天赋升到 10 级', stat: 'maxTalent', target: 10, coins: 400 },
   { id: 'a_win', name: '通关！', desc: '撑过全部 15 波', stat: 'runsWon', target: 1, gems: 60 },
@@ -493,5 +494,4 @@ export const SWING = {
   ghostPhaseDur: 1.1,
   eliteHpMult: 5.5,
   godPulseGap: 10,
-  goldRushTime: 60,
 };

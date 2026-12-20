@@ -134,7 +134,10 @@ export class Talents {
     const lv = app.meta.talentLevel(p);
     if (lv >= r.t.max) {
       const br = app.meta.breakthroughTalent(p);
-      if (br.ok) { app.sound.levelUp(); app.vibrate('heavy'); this.pulse[p] = 0; this.toast = { text: r.t.name + ' 突破至 ★' + br.tier + '（效果再提升 25%）', t: 0 }; }
+      if (br.ok) {
+        app.sound.levelUp(); app.vibrate('heavy'); this.pulse[p] = 0;
+        this.toast = { text: p === 'life' ? r.t.name + ' 突破至 ★' + br.tier + '（起始生命额外 +1）' : r.t.name + ' 突破至 ★' + br.tier + '（效果再提升 25%）', t: 0 };
+      }
       else if (br.reason === 'no-gems') { app.sound.uiBack(); this.toast = { text: '钻石不够，需要 ' + br.cost.gems + ' 钻石', t: 0 }; }
       else if (br.reason === 'poor') { app.sound.uiBack(); this.toast = { text: '金币不够，需要 ' + br.cost.coins + ' 金币', t: 0 }; }
       else if (br.reason === 'max-tier') { app.sound.uiBack(); this.toast = { text: '这项天赋已经满破 ★3', t: 0 }; }
@@ -277,8 +280,10 @@ export class Talents {
       ctx.fillStyle = canBreak ? '#fff8ff' : 'rgba(217,195,155,0.68)';
       ctx.font = font(11 * s, 900);
       ctx.fillText('突破 ★' + (tier + 1), btn.x + btn.w / 2, btn.y + 12 * s - oy);
-      ctx.font = font(10 * s, 800);
-      ctx.fillText(bCost.gems + '钻 ' + bCost.coins + '金', btn.x + btn.w / 2, btn.y + 27 * s - oy);
+      const cTxt = bCost.coins >= 1000 ? (bCost.coins / 1000) + 'k' : String(bCost.coins);
+      const costLine = bCost.gems + '钻 ' + cTxt + '金';
+      ctx.font = font(fitText(ctx, costLine, btn.w - 10 * s, 10, 800, s), 800, s);
+      ctx.fillText(costLine, btn.x + btn.w / 2, btn.y + 27 * s - oy);
     } else {
       const afford = app.save.data.coins >= cost;
       const oy = pressed ? 3 : 0;
@@ -310,7 +315,10 @@ export class Talents {
     switch (t.id) {
       case 'sharp': return Talents.lineText('链锤伤害', 8, eff, t.max, lv);
       case 'balls': return Talents.lineText('锤头变大', 2, eff, t.max, lv);
-      case 'life': return Talents.tierText('起始生命', 5, 1, ' 点', lv, t.max);
+      case 'life': {
+        const base = Talents.tierText('起始生命', 5, 1, ' 点', lv, t.max);
+        return tier > 0 ? base + '（突破额外 +' + tier + ' 点）' : (lv >= t.max ? base + '（突破每阶额外 +1 点）' : base);
+      }
       case 'gold': return Talents.lineText('金币获取', 10, eff, t.max, lv);
       case 'bounce': return Talents.lineText('手臂发力', 4, eff, t.max, lv);
       case 'luck': return Talents.lineText('高稀有概率', 2, eff, t.max, lv);
