@@ -161,7 +161,7 @@ export class Codex {
     if (e.tab === 'relics') {
       drawRelicIcon(ctx, e.id, ix, iy, 10.5 * s, e.color);
     } else if (e.tab === 'bosses') {
-      const bMap = { tyrant: 'zombie_king', lich: 'boss_lich', matriarch: 'boss_matriarch', lord: 'boss_lord' };
+      const bMap = { tyrant: 'zombie_king', lich: 'boss_lich', matriarch: 'boss_matriarch', lord: 'boss_lord', frost: 'boss_frost', mecha: 'boss_mecha' };
       const bk = bMap[e.id] || 'zombie_king';
       if (!drawSprite(ctx, app.assets, bk, ix, iy, 29 * s)) drawIcon(ctx, 'trophy', ix, iy, 10 * s, e.color);
     } else {

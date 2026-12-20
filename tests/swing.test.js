@@ -1299,20 +1299,20 @@ test('主线三难度倍率、首领讨伐连战四Boss通关、淘金狂潮限�
   assert.equal(br.state, 'bossChoice', '选完 2 次开局强化后应当弹出 Boss 强化二选一');
   br.pickBossRelic(br.choices[0]);
   assert.equal(br.state, 'aim');
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < br.bossRushTotal; i++) {
     const b = br.shots.find(s => s.boss && !s.dead);
     assert.ok(b, '第 ' + (i + 1) + ' 只首领应当存在');
     b.hp = 0; br.explode(b, 0);
     br.shots = br.shots.filter(s => !s.dead);
     br.endWave();
-    if (i < 3) {
+    if (i < br.bossRushTotal - 1) {
       assert.equal(br.state, 'levelup');
       br.pickRelic(br.choices[0].id);
-      br.pickBossRelic(br.choices[0]);
+      if (br.state === 'bossChoice') br.pickBossRelic(br.choices[0]);
     }
   }
   assert.equal(br.bossRushWon, true);
-  assert.equal(br.state, 'won', '击败第 4 只首领后应当胜利结算');
+  assert.equal(br.state, 'won', '击败全部 ' + br.bossRushTotal + ' 只首领后应当胜利结算');
 
   // 淘金狂潮：不扣血，60 秒结束胜利
   const gr = new Swing({ seed: 503, field: SCREEN, world: { seed: 1 }, mode: 'goldrush' });
@@ -1404,4 +1404,28 @@ test('修复验证：局内 goldMult 不重复乘算拾荒天赋与财运共鸣�
   assert.equal(l1.lives, SWING.lives + 3);
   assert.equal(l3.lives, SWING.lives + 5);
   assert.equal(lLow.lives, SWING.lives + 1, '未满 10 级时不吃突破加命');
+});
+
+test('六大首领扩展：冰霜泰坦冰晶弹幕、废土机甲魔冲撞爆弹与女角属性加成', () => {
+  const gr = new Swing({ seed: 801, field: SCREEN, world: { seed: 1 }, mode: 'bossrush', heroSkin: 'valkyrie', heroBonus: { shieldBonus: 0.1, xpBonus: 0.1 } });
+  assert.equal(gr.bossRushTotal, 6);
+  assert.ok(Math.abs(gr.xpMult - 1.1) < 1e-6);
+  assert.ok(Math.abs(gr.hitShieldDur - SWING.hitShield * 1.1) < 1e-6);
+  // 冰霜泰坦
+  const frost = gr.spawnRushBoss(4);
+  assert.equal(frost.bossId, 'frost');
+  frost.skillCd = 0;
+  gr.enemyShots = [];
+  gr.updateBossSkill(frost, 0.016);
+  assert.ok(gr.enemyShots.some(e => e.kind === 'ice'), '冰霜泰坦应当发射冰晶弹');
+  // 废土机甲魔
+  const mecha = gr.spawnRushBoss(5);
+  assert.equal(mecha.bossId, 'mecha');
+  mecha.skillCd = 0;
+  gr.updateBossSkill(mecha, 0.016);
+  assert.equal(mecha.skillPhase, 'chargeWindup', '废土机甲魔首次技能应当蓄力冲撞');
+  mecha.skillPhase = 'idle'; mecha.skillCd = 0;
+  gr.enemyShots = [];
+  gr.updateBossSkill(mecha, 0.016);
+  assert.ok(gr.enemyShots.some(e => e.kind === 'rock'), '废土机甲魔第二次技能应当齐射熔岩爆弹');
 });

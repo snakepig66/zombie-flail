@@ -2,7 +2,7 @@
 // 只操作存档，不涉及绘制。
 
 import { Save } from '../core/save.js';
-import { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES, BALL_MAX_STAR, BALL_STAR_COSTS } from './data.js';
+import { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES, BALL_MAX_STAR, BALL_STAR_COSTS, HERO_SKIN_BY_ID } from './data.js';
 import { talentCost, talentPower } from './metaValues.js';
 
 export class Meta {
@@ -237,5 +237,44 @@ export class Meta {
   ballEffect() {
     const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
     return b.effect || 'none';
+  }
+
+  // ---- 主角形象（脑核进化 / 女性主角皮肤） ----
+  ownHero(id) {
+    if (!HERO_SKIN_BY_ID[id]) return false;
+    return Array.isArray(this.data.heroSkins) && this.data.heroSkins.indexOf(id) >= 0;
+  }
+
+  equipHero(id) {
+    if (!this.ownHero(id)) return false;
+    this.data.heroSkin = id;
+    this.save.mark();
+    this.save.save();
+    return true;
+  }
+
+  buyHero(id) {
+    const h = HERO_SKIN_BY_ID[id];
+    if (!h) return { ok: false, reason: 'no-hero' };
+    if (this.ownHero(id)) return { ok: false, reason: 'owned' };
+    if (h.costGems && this.data.gems < h.costGems) return { ok: false, reason: 'no-gems', costGems: h.costGems };
+    if (this.data.coins < h.cost) return { ok: false, reason: 'poor', cost: h.cost };
+    if (h.costGems) this.save.addGems(-h.costGems);
+    this.save.addCoins(-h.cost);
+    if (!Array.isArray(this.data.heroSkins)) this.data.heroSkins = ['classic', 'valkyrie'];
+    this.data.heroSkins.push(id);
+    this.save.mark();
+    this.save.save();
+    return { ok: true };
+  }
+
+  heroMods() {
+    const h = HERO_SKIN_BY_ID[this.data.heroSkin] || HERO_SKIN_BY_ID.classic;
+    return h.mods || {};
+  }
+
+  heroBonus() {
+    const h = HERO_SKIN_BY_ID[this.data.heroSkin] || HERO_SKIN_BY_ID.classic;
+    return { shieldBonus: h.shieldBonus || 0, xpBonus: h.xpBonus || 0 };
   }
 }

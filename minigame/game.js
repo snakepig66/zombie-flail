@@ -885,7 +885,7 @@ exports.Music = Music;
 __modules[6] = function(exports) {
 // 本地存档：记录玩家的长期进度。带版本号与字段补全，旧存档在新增字段后也能正常读取。
 
-const { BALLS, BALL_BY_ID, DIFFICULTY_BY_ID } = __require(7);
+const { BALLS, BALL_BY_ID, DIFFICULTY_BY_ID, HERO_SKIN_BY_ID } = __require(7);
 
 const KEY = 'marble_realm_save_v1';
 const SAVE_VERSION = 5;
@@ -922,6 +922,9 @@ function defaultSave() {
     balls: [FIRST_BALL],
     ball: FIRST_BALL,
     ballStars: {},
+    // 可选主角形象（默认脑核进化；圣辉女武神免费开放）
+    heroSkins: ['classic', 'valkyrie'],
+    heroSkin: 'classic',
     // 末日图鉴：已遇见的强化/僵尸/首领与已领钻条目
     relicsSeen: [],
     zombiesSeen: [],
@@ -988,6 +991,10 @@ function migrate(raw) {
       if (Number.isFinite(v) && v > 0) out.ballStars[id] = Math.min(5, v);
     }
   }
+  out.heroSkins = Array.isArray(raw.heroSkins) ? raw.heroSkins.filter(id => HERO_SKIN_BY_ID[id]) : [];
+  if (out.heroSkins.indexOf('classic') < 0) out.heroSkins.unshift('classic');
+  if (out.heroSkins.indexOf('valkyrie') < 0) out.heroSkins.push('valkyrie');
+  out.heroSkin = out.heroSkins.indexOf(raw.heroSkin) >= 0 ? raw.heroSkin : 'classic';
   if (!Array.isArray(out.relicsSeen)) out.relicsSeen = [];
   if (!Array.isArray(out.zombiesSeen)) out.zombiesSeen = [];
   if (!Array.isArray(out.bossesSeen)) out.bossesSeen = [];
@@ -1166,7 +1173,7 @@ const SPECIAL_MODES = {
   bossrush: {
     id: 'bossrush',
     name: '首领讨伐',
-    desc: '连战四大关底首领，开局赠构筑，通关赢大量钻石',
+    desc: '连战六大关底首领，开局赠构筑，通关赢大量钻石',
     color: '#ff6b5e',
     freeTries: 2,
     extraGemCost: 15,
@@ -1196,12 +1203,24 @@ const HERO_FORMS = [
   { stage: 4, minLevel: 15, name: '链锤战神', color: '#ffe27a', atk: 0.38, hand: 0.28, crit: 0.15, blast: 0.25 },
 ];
 
-// 四大关底专属主题 Boss（每 5 波按关卡循环登场，半血进入二阶段狂暴）
+// 可选主角形象（默认「脑核进化」支持 5 阶变身；另含 3 位独立女性主角，圣辉女武神免费开放）
+const HERO_SKINS = [
+  { id: 'classic', name: '脑核进化', tag: '经典', color: '#ff9fbc', cost: 0, costGems: 0, passive: '按局内等级 5 阶进化变身', mods: {} },
+  { id: 'valkyrie', name: '圣辉女武神', tag: '女主', color: '#78d8ff', cost: 0, costGems: 0, passive: '伤害 +5% · 无敌/护盾时长 +10%', mods: { atk: 0.05 }, shieldBonus: 0.10 },
+  { id: 'witch', name: '星穹魔女', tag: '女主', color: '#c89bff', cost: 8000, costGems: 20, passive: '爆炸 +10% · 经验 +10%', mods: { chain: 0.10 }, xpBonus: 0.10 },
+  { id: 'cyber', name: '霓虹特工', tag: '女主', color: '#ff6eb4', cost: 18000, costGems: 35, passive: '暴击 +6% · 发力 +8%', mods: { crit: 0.06, hand: 0.08 } },
+];
+const HERO_SKIN_BY_ID = {};
+for (const h of HERO_SKINS) HERO_SKIN_BY_ID[h.id] = h;
+
+// 六大关底专属主题 Boss（每 5 波按关卡循环登场，半血进入二阶段狂暴）
 const BOSS_DEFS = [
   { id: 'tyrant', name: '荒原暴君', sub: '蛮牛重踏冲锋', color: '#ff7a45', hpMult: 1.0, speedMult: 1.0, skillGap: 4.4 },
   { id: 'lich', name: '死灵尸王', sub: '冥骨护盾与魂火', color: '#c47bff', hpMult: 1.08, speedMult: 0.95, skillGap: 5.0 },
   { id: 'matriarch', name: '毒液母体', sub: '扇形酸液弹幕', color: '#8dff5e', hpMult: 1.15, speedMult: 0.92, skillGap: 3.9 },
   { id: 'lord', name: '猩红领主', sub: '暗影闪现与血月斩', color: '#ff4d6d', hpMult: 1.22, speedMult: 1.05, skillGap: 4.5 },
+  { id: 'frost', name: '冰霜泰坦', sub: '极寒冰环与冰晶弹幕', color: '#68d4ff', hpMult: 1.28, speedMult: 0.90, skillGap: 4.3 },
+  { id: 'mecha', name: '废土机甲魔', sub: '重装冲撞与熔岩爆弹', color: '#ff9e4a', hpMult: 1.35, speedMult: 0.96, skillGap: 4.0 },
 ];
 
 // 普通波中期穿插的精英小头目（第 3、8、13... 波登场，必掉补给）
@@ -1597,6 +1616,8 @@ exports.DIFFICULTIES = DIFFICULTIES;
 exports.DIFFICULTY_BY_ID = DIFFICULTY_BY_ID;
 exports.SPECIAL_MODES = SPECIAL_MODES;
 exports.HERO_FORMS = HERO_FORMS;
+exports.HERO_SKINS = HERO_SKINS;
+exports.HERO_SKIN_BY_ID = HERO_SKIN_BY_ID;
 exports.BOSS_DEFS = BOSS_DEFS;
 exports.ELITE_DEFS = ELITE_DEFS;
 exports.BALL_MAX_STAR = BALL_MAX_STAR;
@@ -1693,9 +1714,11 @@ const ASSET_FILES = {
   "bg_menu": "bg_menu.jpg",
   "bg_street": "bg_street.jpg",
   "bg_wasteland": "bg_wasteland.jpg",
+  "boss_frost": "boss_frost.png",
   "boss_lich": "boss_lich.png",
   "boss_lord": "boss_lord.png",
   "boss_matriarch": "boss_matriarch.png",
+  "boss_mecha": "boss_mecha.png",
   "brain": "brain.png",
   "hammer": "hammer.png",
   "hammer_amber": "hammer_amber.png",
@@ -1710,6 +1733,9 @@ const ASSET_FILES = {
   "hero_2": "hero_2.png",
   "hero_3": "hero_3.png",
   "hero_4": "hero_4.png",
+  "hero_cyber": "hero_cyber.png",
+  "hero_valkyrie": "hero_valkyrie.png",
+  "hero_witch": "hero_witch.png",
   "home_poster": "home_poster.jpg",
   "icon_boss_magnet": "icon_boss_magnet.png",
   "icon_boss_nova": "icon_boss_nova.png",
@@ -1751,7 +1777,7 @@ __modules[11] = function(exports) {
 // 只操作存档，不涉及绘制。
 
 const { Save } = __require(6);
-const { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES, BALL_MAX_STAR, BALL_STAR_COSTS } = __require(7);
+const { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES, BALL_MAX_STAR, BALL_STAR_COSTS, HERO_SKIN_BY_ID } = __require(7);
 const { talentCost, talentPower } = __require(12);
 
 class Meta {
@@ -1986,6 +2012,45 @@ class Meta {
   ballEffect() {
     const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
     return b.effect || 'none';
+  }
+
+  // ---- 主角形象（脑核进化 / 女性主角皮肤） ----
+  ownHero(id) {
+    if (!HERO_SKIN_BY_ID[id]) return false;
+    return Array.isArray(this.data.heroSkins) && this.data.heroSkins.indexOf(id) >= 0;
+  }
+
+  equipHero(id) {
+    if (!this.ownHero(id)) return false;
+    this.data.heroSkin = id;
+    this.save.mark();
+    this.save.save();
+    return true;
+  }
+
+  buyHero(id) {
+    const h = HERO_SKIN_BY_ID[id];
+    if (!h) return { ok: false, reason: 'no-hero' };
+    if (this.ownHero(id)) return { ok: false, reason: 'owned' };
+    if (h.costGems && this.data.gems < h.costGems) return { ok: false, reason: 'no-gems', costGems: h.costGems };
+    if (this.data.coins < h.cost) return { ok: false, reason: 'poor', cost: h.cost };
+    if (h.costGems) this.save.addGems(-h.costGems);
+    this.save.addCoins(-h.cost);
+    if (!Array.isArray(this.data.heroSkins)) this.data.heroSkins = ['classic', 'valkyrie'];
+    this.data.heroSkins.push(id);
+    this.save.mark();
+    this.save.save();
+    return { ok: true };
+  }
+
+  heroMods() {
+    const h = HERO_SKIN_BY_ID[this.data.heroSkin] || HERO_SKIN_BY_ID.classic;
+    return h.mods || {};
+  }
+
+  heroBonus() {
+    const h = HERO_SKIN_BY_ID[this.data.heroSkin] || HERO_SKIN_BY_ID.classic;
+    return { shieldBonus: h.shieldBonus || 0, xpBonus: h.xpBonus || 0 };
   }
 }
 
@@ -2479,7 +2544,7 @@ const { woodPanel, brassButton, woodButton, glassButton, arcText, chip, medallio
 const { drawIcon, drawCustomHammerIcon } = __require(20);
 const { drawSprite, drawBackdrop } = __require(21);
 const { Particles } = __require(22);
-const { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, DIFFICULTIES, DIFFICULTY_BY_ID, BALLS } = __require(7);
+const { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, HERO_SKINS, HERO_SKIN_BY_ID, DIFFICULTIES, DIFFICULTY_BY_ID, BALLS } = __require(7);
 const { campPending, claimCamp } = __require(23);
 const { codexUnclaimedCount } = __require(24);
 const { Swing } = __require(25);
@@ -2972,7 +3037,8 @@ class Home {
         const c = this.app.meta.ballStarCost && this.app.meta.ballStarCost(bid);
         return c && d.coins >= c.coins && (d.ore || 0) >= c.ore;
       });
-      return canBuy || canStar;
+      const canHero = HERO_SKINS.some(h => this.app.meta.ownHero && !this.app.meta.ownHero(h.id) && d.coins >= h.cost && (!h.costGems || d.gems >= h.costGems));
+      return canBuy || canStar || canHero;
     }
     return false;
   }
@@ -3088,18 +3154,20 @@ class Home {
       ctx.font = font(14 * s, 700);
       ctx.fillText(best > 0 ? '最高纪录 第 ' + best + ' 波' : '第一局，看看你能撑到第几波', x + w / 2, ty + 52 * s);
     }
-    // 当前起始进化形态（受局外「血脉」天赋影响）
+    // 当前主角角色 / 起始进化形态（受局外「血脉」天赋影响）
+    const hSkin = this.app.save.data.heroSkin && this.app.save.data.heroSkin !== 'classic' ? HERO_SKIN_BY_ID[this.app.save.data.heroSkin] : null;
     const evolveLv = (this.app.save.data.talents && this.app.save.data.talents.evolve) || 0;
     const startStage = Math.min(HERO_FORMS.length - 1, Math.floor(evolveLv / 3));
     const form = HERO_FORMS[startStage] || HERO_FORMS[0];
-    const fLabel = '起始形态：' + form.name + (startStage > 0 ? ' (★' + startStage + ')' : '');
+    const fLabel = hSkin ? ('当前角色：' + hSkin.name + '（' + hSkin.tag + '）') : ('起始形态：' + form.name + (startStage > 0 ? ' (★' + startStage + ')' : ''));
+    const fCol = hSkin ? hSkin.color : form.color;
     ctx.font = font(10.5 * s, 800);
     const ftw = ctx.measureText(fLabel).width + 18 * s;
     const ftx = x + (w - ftw) / 2, fty = ty + 73 * s;
     ctx.fillStyle = 'rgba(8,10,32,0.72)';
     roundRect(ctx, ftx, fty - 10 * s, ftw, 20 * s, 10 * s); ctx.fill();
-    ctx.strokeStyle = form.color + 'bb'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.fillStyle = form.color;
+    ctx.strokeStyle = fCol + 'bb'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = fCol;
     ctx.textAlign = 'center';
     ctx.fillText(fLabel, x + w / 2, fty + 0.5);
     // 底部：当前装备的链锤和它的被动
@@ -5223,6 +5291,9 @@ class Swing {
     this.diffDef = DIFFICULTY_BY_ID[this.difficulty];
     this.mods = o.mods || {};
     this.effect = o.effect || 'none';     // 装备链锤的元素特效（每日/好友挑战为 'none'）
+    this.heroSkin = o.heroSkin || 'classic';
+    this.heroShieldBonus = (o.heroBonus && o.heroBonus.shieldBonus) || 0;
+    this.heroXpBonus = (o.heroBonus && o.heroBonus.xpBonus) || 0;
     this.ballStar = Math.max(0, Math.min(5, Math.floor(o.ballStar || 0)));
     this.overdriveMode = o.overdriveMode === 'manual' ? 'manual' : 'auto';
     this.overdriveReadySent = false;
@@ -5340,14 +5411,14 @@ class Swing {
   get resCtrl() { return talentResonance(this.talents, 'ctrl').bonus; }
   get resEcon() { return talentResonance(this.talents, 'econ').bonus; }
   get overdriveDur() { return SWING.overdriveTime + this.resSurv; }
-  get xpMult() { return (1 + 0.05 * this.tp('xp')) * this.contractMult('xpMult', 1); }
+  get xpMult() { return (1 + 0.05 * this.tp('xp') + this.heroXpBonus) * this.contractMult('xpMult', 1); }
   get whipMult() { return SWING.whipMult * (1 + 0.06 * this.tp('whip')) * (this.effect === 'none' && this.ballStar >= 3 ? 1.15 : 1); }
   get whipWin() { return SWING.whipWindow * (1 + 0.04 * this.tp('whip')); }
   get knockDmgMult() { return (1 + 0.08 * this.tp('knock')) * (this.hasSynergy('bowling_fury') ? 1.55 : 1); }
   get bossDmgMult() { return 1 + 0.06 * this.tp('bossbane'); }
   get breakDmgMult() { return 1 + 0.05 * this.tp('break'); }
   get extraBreak() { return Math.floor((this.talents.break || 0) / 5); }
-  get hitShieldDur() { return SWING.hitShield * (1 + 0.08 * this.tp('revive_hp')) * (this.contracts && this.contracts.berserk ? 0.5 : 1); }
+  get hitShieldDur() { return SWING.hitShield * (1 + 0.08 * this.tp('revive_hp') + this.heroShieldBonus) * (this.contracts && this.contracts.berserk ? 0.5 : 1); }
   get pickupLifeDur() { return SWING.pickupLife * (1 + 0.08 * this.tp('magnet')); }
   get discountMult() { return 1 + 0.10 * this.tp('discount'); }
   contractMult(key, def) {
@@ -6241,12 +6312,20 @@ class Swing {
       if (s.bossId === 'lich') {
         s.boneShield = Math.min(3, (s.boneShield || 0) + 1);
         this.blinkBoss(s, 270);
-      } else if (s.bossId === 'matriarch') {
+      } else if (s.bossId === 'matriarch' || s.bossId === 'mecha') {
         const a = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x) + 0.6;
         const b = this.spawnShot('bomber', a);
         b.x = s.x + Math.cos(a) * 52; b.y = s.y + Math.sin(a) * 52;
         if (this.world) this.clampPoint(b, b.r + 16);
         b.fresh = 0.45;
+      } else if (s.bossId === 'frost') {
+        // 冰霜泰坦半血狂暴：爆发极寒冰晶弹环
+        const cnt = 8, spd = SWING.acidSpeed * 0.92;
+        for (let i = 0; i < cnt; i++) {
+          const ea = i * (Math.PI * 2 / cnt);
+          this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 11, kind: 'ice', deflected: false, life: 4.5, dead: false });
+        }
+        this.events.push({ type: 'spit', x: s.x, y: s.y });
       }
     }
     const aim = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x);
@@ -6329,6 +6408,34 @@ class Swing {
         this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 11, kind: 'crescent', deflected: false, life: 4.4, dead: false });
       }
       this.events.push({ type: 'spit', x: s.x, y: s.y });
+    } else if (s.bossId === 'frost') {
+      // 冰霜泰坦：释放环形极寒冰晶弹
+      s.skillCd = s.skillGap * (s.enraged ? 0.8 : 1);
+      const cnt = s.enraged ? 7 : 5;
+      const spd = SWING.acidSpeed * 0.95;
+      for (let i = 0; i < cnt; i++) {
+        const ea = aim + (i - (cnt - 1) / 2) * 0.42;
+        this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 11, kind: 'ice', deflected: false, life: 4.6, dead: false });
+      }
+      this.events.push({ type: 'spit', x: s.x, y: s.y });
+    } else if (s.bossId === 'mecha') {
+      // 废土机甲魔：交替触发重装冲撞与熔岩爆弹齐射
+      s.mechaStep = ((s.mechaStep || 0) + 1) % 2;
+      if (s.mechaStep === 1) {
+        s.skillPhase = 'chargeWindup';
+        s.skillTimer = 0.78;
+        s.aim = aim; s.vx = 0; s.vy = 0;
+        this.events.push({ type: 'dashWarn', x: s.x, y: s.y });
+      } else {
+        s.skillCd = s.skillGap * (s.enraged ? 0.78 : 1);
+        const cnt = s.enraged ? 5 : 3;
+        const spd = SWING.acidSpeed * 1.15;
+        for (let i = 0; i < cnt; i++) {
+          const ea = aim + (i - (cnt - 1) / 2) * 0.25;
+          this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 12, kind: 'rock', deflected: false, life: 4.6, dead: false });
+        }
+        this.events.push({ type: 'spit', x: s.x, y: s.y });
+      }
     }
   }
 
@@ -8026,7 +8133,7 @@ __modules[28] = function(exports) {
 const { C, font } = __require(16);
 const { roundRect, outlinedText, progressBar, glassButton, woodPanel } = __require(19);
 const { drawIcon } = __require(20);
-const { SWING, BALL_EFFECT_INFO, CONTRACT_BY_ID } = __require(7);
+const { SWING, BALL_EFFECT_INFO, CONTRACT_BY_ID, HERO_SKIN_BY_ID } = __require(7);
 const { xpNeed } = __require(25);
 const { stageOf } = __require(26);
 const { pauseRect, playScale, overdriveBtnRect, contractRects } = __require(29);
@@ -8530,7 +8637,32 @@ function drawGuard(ctx, scene) {
     ctx.beginPath(); ctx.arc(p.x, p.y, R + 7 * s, 0, Math.PI * 2); ctx.stroke();
   }
   const stage = Math.max(0, Math.min(4, Math.floor(num(g.heroStage, 0))));
-  if (stage <= 0) {
+  const skinId = g.heroSkin && g.heroSkin !== 'classic' && HERO_SKIN_BY_ID[g.heroSkin] ? g.heroSkin : '';
+  const skinImg = skinId ? assetOf(scene, 'hero_' + skinId) : null;
+  if (skinImg && skinImg.width > 0 && skinImg.height > 0) {
+    const hDef = HERO_SKIN_BY_ID[skinId];
+    const vx = num(p.vx, 0), vy = num(p.vy, 0);
+    const moving = Math.hypot(vx, vy) > 25;
+    const faceX = vx > 20 ? 1 : vx < -20 ? -1 : (g.core ? (g.core.x >= p.x ? 1 : -1) : 1);
+    const bob = moving ? Math.abs(Math.sin(t * 14)) * 2.5 * s : Math.sin(t * 3.5) * 1.6 * s;
+    const breath = 1 + Math.sin(t * 4) * 0.03;
+    const tilt = moving ? Math.max(-0.14, Math.min(0.14, vx / 1200)) : 0;
+    const targetH = (50 + stage * 2.5) * s;
+    const dw = targetH * skinImg.width / skinImg.height;
+    // 脚下光环（随等级阶段升级更华丽）
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.strokeStyle = hDef.color + '88';
+    ctx.lineWidth = (1.6 + stage * 0.25) * s;
+    ctx.beginPath(); ctx.arc(0, 0, (19 + stage * 1.5) * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.36)';
+    ctx.beginPath(); ctx.ellipse(0, 16 * s, 14 * s, 4.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.translate(0, -bob);
+    ctx.rotate(tilt);
+    ctx.scale(faceX * breath, breath);
+    ctx.drawImage(skinImg, -dw / 2, -targetH * 0.62, dw, targetH);
+    ctx.restore();
+  } else if (stage <= 0) {
     // 觉醒脑核：保留原始贴图/矢量脑子，加一圈若隐若现的精神光晕预示进化
     ctx.strokeStyle = 'rgba(255,159,188,' + (0.25 + Math.sin(t * 5) * 0.12).toFixed(2) + ')';
     ctx.lineWidth = 1.6 * s;
@@ -8831,13 +8963,15 @@ const SPRITE_H = {
   zombie_basic: 2.7, zombie_pot: 2.7, zombie_bag: 2.9, zombie_twin: 2.7,
   zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6, zombie_ghost: 2.7,
   zombie_bomber: 2.75, zombie_shielder: 2.8, zombie_healer: 2.9, zombie_spitter: 2.75, zombie_jumper: 2.95,
-  boss_lich: 2.75, boss_matriarch: 2.7, boss_lord: 2.75,
+  boss_lich: 2.75, boss_matriarch: 2.7, boss_lord: 2.75, boss_frost: 2.8, boss_mecha: 2.85,
 };
 function zombieKey(sh, kind) {
   if (sh.boss) {
     if (sh.bossId === 'lich') return 'boss_lich';
     if (sh.bossId === 'matriarch') return 'boss_matriarch';
     if (sh.bossId === 'lord') return 'boss_lord';
+    if (sh.bossId === 'frost') return 'boss_frost';
+    if (sh.bossId === 'mecha') return 'boss_mecha';
     return 'zombie_king';
   }
   if (kind === 'gold') return 'zombie_bag';
@@ -10116,8 +10250,8 @@ function drawPickup(ctx, scene, p, s) {
 function drawAcidShot(ctx, e, s, t) {
   const r = num(e.r, 10);
   const kind = e.kind || 'acid';
-  const defCol = kind === 'orb' ? '#c47bff' : kind === 'crescent' ? '#ff4d6d' : kind === 'rock' ? '#ff9644' : '#8dff5e';
-  const defRim = kind === 'orb' ? '#4a1b88' : kind === 'crescent' ? '#66081d' : kind === 'rock' ? '#5e2408' : '#246c18';
+  const defCol = kind === 'orb' ? '#c47bff' : kind === 'crescent' ? '#ff4d6d' : kind === 'rock' ? '#ff9644' : kind === 'ice' ? '#68d4ff' : '#8dff5e';
+  const defRim = kind === 'orb' ? '#4a1b88' : kind === 'crescent' ? '#66081d' : kind === 'rock' ? '#5e2408' : kind === 'ice' ? '#0c4a78' : '#246c18';
   const col = e.deflected ? '#ffe27a' : defCol;
   const rim = e.deflected ? '#ff8a2a' : defRim;
   ctx.save();
@@ -10137,6 +10271,19 @@ function drawAcidShot(ctx, e, s, t) {
     ctx.arc(0, 0, r * 1.15, -1.15, 1.15);
     ctx.quadraticCurveTo(r * 0.2, 0, r * 1.15 * Math.cos(-1.15), r * 1.15 * Math.sin(-1.15));
     ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (kind === 'ice') {
+    const ang = Math.atan2(num(e.vy, 0), num(e.vx, 1));
+    ctx.translate(e.x, e.y);
+    ctx.rotate(ang);
+    ctx.fillStyle = col; ctx.strokeStyle = rim; ctx.lineWidth = 2 * s;
+    ctx.beginPath();
+    ctx.moveTo(r * 1.45, 0);
+    ctx.lineTo(0, r * 0.72);
+    ctx.lineTo(-r * 1.25, 0);
+    ctx.lineTo(0, -r * 0.72);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.beginPath(); ctx.moveTo(r * 0.9, 0); ctx.lineTo(0, -r * 0.35); ctx.lineTo(-r * 0.35, 0); ctx.closePath(); ctx.fill();
   } else if (kind === 'rock') {
     ctx.translate(e.x, e.y);
     ctx.rotate(t * 7);
@@ -10851,6 +10998,11 @@ class SwingScene {
     // 装备的链锤决定锤头用哪张皮肤；每日挑战和好友挑战不用链锤，一律用最初的那把
     const useMeta = this.mode === 'normal' || this.mode === 'bossrush' || this.mode === 'goldrush';
     this.ball = useMeta ? d.ball : 'amber';
+    this.heroSkin = useMeta ? (d.heroSkin || 'classic') : 'classic';
+    const bMods = useMeta ? app.meta.ballMods() : (p.mods || {});
+    const hMods = useMeta && app.meta.heroMods ? app.meta.heroMods() : {};
+    const mergedMods = Object.assign({}, bMods);
+    for (const k of Object.keys(hMods)) mergedMods[k] = (mergedMods[k] || 0) + hMods[k];
     this.touch = null;       // 手指按住时的位置；没按住时为 null
     this.control = d.settings && d.settings.control === 'direct' ? 'direct' : 'stick';
     this.stick = null;
@@ -10868,8 +11020,10 @@ class SwingScene {
       // 每日挑战和好友挑战不用天赋、不用链锤：所有人面对的是同一局僵尸
       talents: useMeta ? d.talents : {},
       talentTiers: useMeta ? (d.talentTiers || {}) : {},
-      mods: useMeta ? app.meta.ballMods() : (p.mods || {}),
+      mods: mergedMods,
       effect: useMeta && app.meta.ballEffect ? app.meta.ballEffect() : 'none',
+      heroSkin: this.heroSkin,
+      heroBonus: useMeta && app.meta.heroBonus ? app.meta.heroBonus() : null,
       ballStar: useMeta && app.meta.ballStarLevel ? app.meta.ballStarLevel() : 0,
       overdriveMode: (d.settings && d.settings.overdriveMode) || 'auto',
     });
@@ -11350,7 +11504,7 @@ class SwingScene {
       if (slain > (st.bossrushBest || 0)) st.bossrushBest = slain;
       if (g.bossRushWon) st.bossrushCleared = true;
       if (extraGems > 0) app.save.addGems(extraGems);
-      lines.push({ icon: 'trophy', color: g.bossRushWon ? '#6fd66b' : '#ffe27a', text: (g.bossRushWon ? '首领讨伐全通！' : '击败 ' + slain + '/4 首领') + ' · 奖励 +' + extraGems + ' 钻' });
+      lines.push({ icon: 'trophy', color: g.bossRushWon ? '#6fd66b' : '#ffe27a', text: (g.bossRushWon ? '首领讨伐全通！' : '击败 ' + slain + '/' + g.bossRushTotal + ' 首领') + ' · 奖励 +' + extraGems + ' 钻' });
     }
     const res = app.meta.finishRun({
       wave: g.wave, kills: g.stats.kills, crits: g.stats.crits, bounces: g.stats.bounces,
@@ -12803,16 +12957,17 @@ exports.PageFrame = PageFrame;
 
 // ---- src/scenes/balls.js ----
 __modules[34] = function(exports) {
-// 链锤页：解锁、装备与 1~5 星锻造升星（消耗金币 + 锻造矿石）。
+// 链锤与角色页：双页签切换「链锤」（8 把链锤解锁、装备与 1~5 星锻造）与「角色」（脑核进化 + 3 位女性主角皮肤）。
 
 const { C, font, scaleOf } = __require(16);
 const { woodPanel, brassButton, woodButton, roundRect, fitText, medallion } = __require(19);
 const { drawIcon, drawCustomHammerIcon } = __require(20);
 const { drawSprite } = __require(21);
 const { PageFrame } = __require(33);
-const { BALLS, BALL_EFFECT_INFO, BALL_MAX_STAR } = __require(7);
+const { BALLS, BALL_EFFECT_INFO, BALL_MAX_STAR, HERO_SKINS } = __require(7);
 
 const ROW_H = 142;
+const HERO_ROW_H = 112;
 const GAP = 11;
 const SLOT = 'rgba(6,8,26,0.6)';
 
@@ -12824,18 +12979,39 @@ function coinOnBrass(ctx, cx, cy, r, dim) {
 class Balls {
   constructor() {
     this.frame = new PageFrame('链锤');
+    this.tab = 'balls';
     this.press = null;
     this.t = 0;
     this.toast = null;
   }
 
-  enter() { this.press = null; this.toast = null; this.t = 0; this.frame.scroll = 0; }
+  enter(params) {
+    this.press = null;
+    this.toast = null;
+    this.t = 0;
+    this.tab = params && params.tab === 'heroes' ? 'heroes' : 'balls';
+    this.frame.title = this.tab === 'heroes' ? '主角角色' : '链锤';
+    this.frame.scroll = 0;
+  }
 
-  rows(app) {
+  layout(app) {
     const b = this.frame.body(app);
     const s = scaleOf(app.w, app.h);
+    const tGap = 8 * s, tW = (b.w - tGap) / 2, tH = 34 * s;
+    const tabs = [
+      { id: 'balls', name: '链锤 (' + BALLS.length + ')', color: '#ffe27a', x: b.x, y: b.y, w: tW, h: tH },
+      { id: 'heroes', name: '角色 (' + HERO_SKINS.length + ')', color: '#ff8ec8', x: b.x + tW + tGap, y: b.y, w: tW, h: tH },
+    ];
+    const listTop = b.y + tH + 8 * s;
+    const listH = Math.max(120 * s, b.y + b.h - listTop);
+    return { b, s, tabs, listTop, listH };
+  }
+
+  rows(app) {
+    const L = this.layout(app);
+    const { b, s } = L;
     const h = ROW_H * s;
-    const y0 = b.y + 30 * s;
+    const y0 = L.listTop + 30 * s;
     return BALLS.map((ball, i) => {
       const y = y0 + i * (h + GAP * s);
       return {
@@ -12846,6 +13022,21 @@ class Balls {
     });
   }
 
+  heroRows(app) {
+    const L = this.layout(app);
+    const { b, s } = L;
+    const h = HERO_ROW_H * s;
+    return HERO_SKINS.map((hero, i) => {
+      const y = L.listTop + i * (h + GAP * s);
+      return {
+        hero, x: b.x, y, w: b.w, h,
+        btn: { x: b.x + b.w - 116 * s, y: y + h - 48 * s, w: 104 * s, h: 38 * s },
+      };
+    });
+  }
+
+  hit(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
+
   update(dt) {
     this.t += dt;
     if (this.toast) { this.toast.t += dt; if (this.toast.t > 1.8) this.toast = null; }
@@ -12855,7 +13046,21 @@ class Balls {
     const app = this.app;
     if (this.frame.onDown(app, x, y)) { this.press = 'back'; return; }
     this.press = null;
+    const L = this.layout(app);
+    for (const tb of L.tabs) {
+      if (this.hit(tb, x, y)) { this.press = 'tab:' + tb.id; return; }
+    }
+    if (y < L.listTop || y > L.listTop + L.listH) return;
     const dy = this.frame.scroll;
+    if (this.tab === 'heroes') {
+      for (const r of this.heroRows(app)) {
+        const by = r.btn.y - dy;
+        if (x >= r.btn.x && x <= r.btn.x + r.btn.w && y >= by && y <= by + r.btn.h) {
+          this.press = 'hero:' + r.hero.id; return;
+        }
+      }
+      return;
+    }
     for (const r of this.rows(app)) {
       const by = r.btn.y - dy;
       if (x >= r.btn.x && x <= r.btn.x + r.btn.w && y >= by && y <= by + r.btn.h) { this.press = r.ball.id; return; }
@@ -12877,6 +13082,35 @@ class Balls {
     const back = this.frame.onUp();
     if (back && p === 'back') { app.sound.uiBack(); app.go('home'); return; }
     if (!p || this.frame.moved) return;
+    const L = this.layout(app);
+    if (p.indexOf('tab:') === 0) {
+      const next = p.slice(4);
+      const tb = L.tabs.find(o => o.id === next);
+      if (tb && this.hit(tb, x, y)) {
+        app.sound.uiTap();
+        this.tab = next;
+        this.frame.title = next === 'heroes' ? '主角角色' : '链锤';
+        this.frame.scroll = 0;
+      }
+      return;
+    }
+    if (y < L.listTop || y > L.listTop + L.listH) return;
+    if (p.indexOf('hero:') === 0) {
+      const id = p.slice(5);
+      const r = this.heroRows(app).find(row => row.hero.id === id);
+      if (!r) return;
+      const by = r.btn.y - this.frame.scroll;
+      if (x < r.btn.x || x > r.btn.x + r.btn.w || y < by || y > by + r.btn.h) return;
+      if (app.meta.ownHero(id)) {
+        if (app.meta.equipHero(id)) { app.sound.pick(); app.vibrate('light'); this.toast = { text: '已切换角色「' + r.hero.name + '」', t: 0 }; }
+      } else {
+        const res = app.meta.buyHero(id);
+        if (res.ok) { app.sound.levelUp(); app.vibrate('medium'); app.meta.equipHero(id); this.toast = { text: '解锁并切换「' + r.hero.name + '」！', t: 0 }; }
+        else if (res.reason === 'no-gems') { app.sound.uiBack(); this.toast = { text: '钻石不够，需要 ' + res.costGems + ' 钻石', t: 0 }; }
+        else if (res.reason === 'poor') { app.sound.uiBack(); this.toast = { text: '金币不够，还差 ' + (res.cost - app.save.data.coins), t: 0 }; }
+      }
+      return;
+    }
     if (p.indexOf('star:') === 0) {
       const id = p.slice(5);
       const r = this.rows(app).find(row => row.ball.id === id);
@@ -12907,29 +13141,113 @@ class Balls {
 
   draw(ctx) {
     const app = this.app;
-    const s = scaleOf(app.w, app.h);
+    const L = this.layout(app);
+    const { s, b, tabs, listTop, listH } = L;
     this.frame.drawTop(ctx, app);
-    const b = this.frame.body(app);
-    const rows = this.rows(app);
-    this.frame.setContentHeight(30 * s + rows.length * (ROW_H * s + GAP * s) + 8 * s, app);
-    this.frame.beginClip(ctx, app);
-    ctx.save();
-    ctx.translate(0, -this.frame.scroll);
-    // 矿石资源条
-    ctx.fillStyle = 'rgba(14,12,42,0.78)';
-    roundRect(ctx, b.x, b.y, b.w, 24 * s, 8 * s); ctx.fill();
-    ctx.strokeStyle = 'rgba(168,110,255,0.45)'; ctx.lineWidth = 1; ctx.stroke();
-    drawIcon(ctx, 'ore', b.x + 15 * s, b.y + 12 * s, 7 * s, '#c89bff');
-    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#e5beff'; ctx.font = font(11.5 * s, 800);
-    ctx.fillText('锻造矿石：' + (app.save.data.ore || 0), b.x + 26 * s, b.y + 12.5 * s);
-    ctx.textAlign = 'right'; ctx.fillStyle = C.creamDim; ctx.font = font(10 * s, 500);
-    ctx.fillText('营地补给箱 / 空投 / 活跃宝箱获取', b.x + b.w - 10 * s, b.y + 12.5 * s);
 
-    for (const r of rows) this.row(ctx, r, app, s);
+    // 双页签：链锤 / 角色
+    for (const tb of tabs) {
+      const active = tb.id === this.tab;
+      ctx.save();
+      ctx.fillStyle = active ? tb.color + '30' : 'rgba(12,16,44,0.78)';
+      roundRect(ctx, tb.x, tb.y, tb.w, tb.h, 10 * s); ctx.fill();
+      ctx.strokeStyle = active ? tb.color : 'rgba(201,150,46,0.35)';
+      ctx.lineWidth = active ? 2 : 1;
+      roundRect(ctx, tb.x, tb.y, tb.w, tb.h, 10 * s); ctx.stroke();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = active ? '#fff8e8' : C.creamDim;
+      ctx.font = font(13.5 * s, active ? 900 : 700);
+      ctx.fillText(tb.name, tb.x + tb.w / 2, tb.y + tb.h / 2 + 0.5);
+      ctx.restore();
+    }
+
+    const total = this.tab === 'heroes'
+      ? HERO_SKINS.length * (HERO_ROW_H * s + GAP * s) + 12 * s
+      : 30 * s + BALLS.length * (ROW_H * s + GAP * s) + 8 * s;
+    this.frame.maxScroll = Math.max(0, total - listH);
+    this.frame.scroll = Math.min(this.frame.scroll, this.frame.maxScroll);
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(b.x - 4, listTop - 2, b.w + 8, listH + 4); ctx.clip();
+    ctx.translate(0, -this.frame.scroll);
+    if (this.tab === 'heroes') {
+      for (const r of this.heroRows(app)) this.drawHeroRow(ctx, r, app, s);
+    } else {
+      // 矿石资源条
+      ctx.fillStyle = 'rgba(14,12,42,0.78)';
+      roundRect(ctx, b.x, listTop, b.w, 24 * s, 8 * s); ctx.fill();
+      ctx.strokeStyle = 'rgba(168,110,255,0.45)'; ctx.lineWidth = 1; ctx.stroke();
+      drawIcon(ctx, 'ore', b.x + 15 * s, listTop + 12 * s, 7 * s, '#c89bff');
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#e5beff'; ctx.font = font(11.5 * s, 800);
+      ctx.fillText('锻造矿石：' + (app.save.data.ore || 0), b.x + 26 * s, listTop + 12.5 * s);
+      ctx.textAlign = 'right'; ctx.fillStyle = C.creamDim; ctx.font = font(10 * s, 500);
+      ctx.fillText('营地补给箱 / 空投 / 活跃宝箱获取', b.x + b.w - 10 * s, listTop + 12.5 * s);
+      for (const r of this.rows(app)) this.row(ctx, r, app, s);
+    }
     ctx.restore();
-    this.frame.endClip(ctx);
     if (this.toast) this.drawToast(ctx, app, s);
+  }
+
+  drawHeroRow(ctx, r, app, s) {
+    const { hero, x, y, w, h, btn } = r;
+    const owned = app.meta.ownHero(hero.id);
+    const equipped = (app.save.data.heroSkin || 'classic') === hero.id;
+    woodPanel(ctx, x, y, w, h, { radius: 14, shadow: false, top: equipped ? '#3a2b5c' : undefined, bottom: equipped ? '#1a1438' : undefined });
+    const bob = equipped ? Math.sin(this.t * 3) * 2.5 * s : 0;
+    const ix = x + 48 * s, iy = y + h / 2;
+    medallion(ctx, ix, iy, 32 * s, owned ? hero.color : C.panelEdge, owned ? hero.color + '44' : null);
+    const spriteKey = hero.id === 'classic' ? 'hero_4' : ('hero_' + hero.id);
+    if (!drawSprite(ctx, app.assets, spriteKey, ix, iy + bob, 56 * s)) {
+      drawIcon(ctx, 'hero', ix, iy + bob, 22 * s, hero.color);
+    }
+    if (!owned) {
+      ctx.fillStyle = 'rgba(6,8,26,0.58)';
+      ctx.beginPath(); ctx.arc(ix, iy, 30 * s, 0, Math.PI * 2); ctx.fill();
+      drawIcon(ctx, 'lock', ix, iy, 12 * s);
+    }
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    if (equipped) {
+      ctx.fillStyle = C.brassLight; ctx.font = font(10 * s, 800);
+      ctx.fillText('出战中', x + 90 * s, y + 18 * s);
+    }
+    ctx.fillStyle = owned ? C.cream : C.creamDim;
+    ctx.font = font(17 * s, 900);
+    ctx.fillText(hero.name, x + 90 * s, y + 36 * s);
+    const nw = ctx.measureText(hero.name).width;
+    ctx.font = font(9.5 * s, 800);
+    const tw = ctx.measureText(hero.tag).width + 10 * s;
+    ctx.fillStyle = 'rgba(8,10,32,0.75)';
+    roundRect(ctx, x + 96 * s + nw, y + 28 * s, tw, 16 * s, 8 * s); ctx.fill();
+    ctx.strokeStyle = hero.color; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = hero.color; ctx.textAlign = 'center';
+    ctx.fillText(hero.tag, x + 96 * s + nw + tw / 2, y + 36.5 * s);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = owned ? C.creamDim : '#8f8ab0';
+    ctx.font = font(fitText(ctx, hero.passive, w - 106 * s, 11.5, 400, s), 400, s);
+    ctx.fillText(hero.passive, x + 90 * s, y + 58 * s);
+
+    const pressed = this.press === 'hero:' + hero.id ? 1 : 0;
+    if (equipped) {
+      ctx.fillStyle = SLOT;
+      roundRect(ctx, btn.x, btn.y, btn.w, btn.h, 10 * s); ctx.fill();
+      ctx.strokeStyle = 'rgba(201,150,46,0.55)'; ctx.lineWidth = 1.2;
+      roundRect(ctx, btn.x + 0.6, btn.y + 0.6, btn.w - 1.2, btn.h - 1.2, 10 * s); ctx.stroke();
+      ctx.fillStyle = C.brassLight; ctx.font = font(13 * s, 800); ctx.textAlign = 'center';
+      ctx.fillText('出战中', btn.x + btn.w / 2, btn.y + btn.h / 2 + 1);
+    } else if (owned) {
+      woodButton(ctx, btn.x, btn.y, btn.w, btn.h, '切换', pressed, { size: 14 * s });
+    } else {
+      const oy = pressed ? 3 : 0;
+      const afford = app.save.data.coins >= hero.cost && (!hero.costGems || app.save.data.gems >= hero.costGems);
+      const btnOpts = afford ? { textColor: C.ink } : { top: '#3c4370', bottom: '#222748', side: '#13162e' };
+      brassButton(ctx, btn.x, btn.y, btn.w, btn.h, null, pressed, btnOpts);
+      const txt = hero.costGems ? (hero.cost + '金+' + hero.costGems + '钻') : String(hero.cost);
+      ctx.fillStyle = afford ? C.ink : 'rgba(217,195,155,0.62)';
+      ctx.font = font(fitText(ctx, txt, btn.w - 10 * s, 11, 900, s), 900, s);
+      ctx.textAlign = 'center';
+      ctx.fillText(txt, btn.x + btn.w / 2, btn.y + btn.h / 2 + 1 - oy);
+    }
   }
 
   row(ctx, r, app, s) {
@@ -14277,7 +14595,7 @@ const { C, font, scaleOf } = __require(16);
 const { woodPanel, brassButton, woodButton, roundRect, medallion, wrapText, drawLines, fitText } = __require(19);
 const { drawIcon } = __require(20);
 const { PageFrame, showToast, updateToast, drawToast } = __require(33);
-const { SPECIAL_MODES } = __require(7);
+const { SPECIAL_MODES, BOSS_DEFS } = __require(7);
 
 const MODE_LIST = ['bossrush', 'goldrush'];
 
@@ -14419,8 +14737,9 @@ class Modes {
     roundRect(ctx, x + 18 * s, y + 96 * s, w - 36 * s, 50 * s, 10 * s); ctx.fill();
     ctx.strokeStyle = def.color + '55'; ctx.lineWidth = 1; ctx.stroke();
 
+    const totalB = BOSS_DEFS.length;
     const bestTxt = c.id === 'bossrush'
-      ? (st.bossrushCleared ? '最高纪录：已全通 4/4 首领' : '最高纪录：击败 ' + (st.bossrushBest || 0) + '/4 首领')
+      ? (st.bossrushCleared ? '最高纪录：已全通 ' + totalB + '/' + totalB + ' 首领' : '最高纪录：击败 ' + (st.bossrushBest || 0) + '/' + totalB + ' 首领')
       : '最高纪录：单局 +' + (st.goldrushBest || 0) + ' 金币';
     const rewardTxt = c.id === 'bossrush'
       ? '奖励：每首领 +' + def.bossCoins + '金 +' + def.bossGems + '钻 · 全通 +' + def.clearCoins + '金 +' + def.clearGems + '钻'
@@ -14697,10 +15016,11 @@ class Camp {
     ctx.strokeStyle = '#757d8a'; ctx.lineWidth = 2.5 * s;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(hx, hy); ctx.stroke();
 
-    // 脑核/英雄进化贴图（按「血脉」天赋展示当前起始进化形态）
+    // 脑核/英雄进化/女性主角贴图
+    const skinId = app.save.data.heroSkin && app.save.data.heroSkin !== 'classic' ? app.save.data.heroSkin : '';
     const evolveLv = (app.save.data.talents && app.save.data.talents.evolve) || 0;
     const startStage = Math.min(4, Math.floor(evolveLv / 3));
-    const heroImg = app.assets && (startStage > 0 ? app.assets.get('hero_' + startStage) : null);
+    const heroImg = app.assets && (skinId ? app.assets.get('hero_' + skinId) : (startStage > 0 ? app.assets.get('hero_' + startStage) : null));
     const brain = heroImg || (app.assets && app.assets.get('brain'));
     if (brain) {
       const maxH = heroImg ? 38 * s : 24 * s;
@@ -15036,7 +15356,7 @@ class Codex {
     if (e.tab === 'relics') {
       drawRelicIcon(ctx, e.id, ix, iy, 10.5 * s, e.color);
     } else if (e.tab === 'bosses') {
-      const bMap = { tyrant: 'zombie_king', lich: 'boss_lich', matriarch: 'boss_matriarch', lord: 'boss_lord' };
+      const bMap = { tyrant: 'zombie_king', lich: 'boss_lich', matriarch: 'boss_matriarch', lord: 'boss_lord', frost: 'boss_frost', mecha: 'boss_mecha' };
       const bk = bMap[e.id] || 'zombie_king';
       if (!drawSprite(ctx, app.assets, bk, ix, iy, 29 * s)) drawIcon(ctx, 'trophy', ix, iy, 10 * s, e.color);
     } else {

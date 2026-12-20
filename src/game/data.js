@@ -78,7 +78,7 @@ export const SPECIAL_MODES = {
   bossrush: {
     id: 'bossrush',
     name: '首领讨伐',
-    desc: '连战四大关底首领，开局赠构筑，通关赢大量钻石',
+    desc: '连战六大关底首领，开局赠构筑，通关赢大量钻石',
     color: '#ff6b5e',
     freeTries: 2,
     extraGemCost: 15,
@@ -108,12 +108,24 @@ export const HERO_FORMS = [
   { stage: 4, minLevel: 15, name: '链锤战神', color: '#ffe27a', atk: 0.38, hand: 0.28, crit: 0.15, blast: 0.25 },
 ];
 
-// 四大关底专属主题 Boss（每 5 波按关卡循环登场，半血进入二阶段狂暴）
+// 可选主角形象（默认「脑核进化」支持 5 阶变身；另含 3 位独立女性主角，圣辉女武神免费开放）
+export const HERO_SKINS = [
+  { id: 'classic', name: '脑核进化', tag: '经典', color: '#ff9fbc', cost: 0, costGems: 0, passive: '按局内等级 5 阶进化变身', mods: {} },
+  { id: 'valkyrie', name: '圣辉女武神', tag: '女主', color: '#78d8ff', cost: 0, costGems: 0, passive: '伤害 +5% · 无敌/护盾时长 +10%', mods: { atk: 0.05 }, shieldBonus: 0.10 },
+  { id: 'witch', name: '星穹魔女', tag: '女主', color: '#c89bff', cost: 8000, costGems: 20, passive: '爆炸 +10% · 经验 +10%', mods: { chain: 0.10 }, xpBonus: 0.10 },
+  { id: 'cyber', name: '霓虹特工', tag: '女主', color: '#ff6eb4', cost: 18000, costGems: 35, passive: '暴击 +6% · 发力 +8%', mods: { crit: 0.06, hand: 0.08 } },
+];
+export const HERO_SKIN_BY_ID = {};
+for (const h of HERO_SKINS) HERO_SKIN_BY_ID[h.id] = h;
+
+// 六大关底专属主题 Boss（每 5 波按关卡循环登场，半血进入二阶段狂暴）
 export const BOSS_DEFS = [
   { id: 'tyrant', name: '荒原暴君', sub: '蛮牛重踏冲锋', color: '#ff7a45', hpMult: 1.0, speedMult: 1.0, skillGap: 4.4 },
   { id: 'lich', name: '死灵尸王', sub: '冥骨护盾与魂火', color: '#c47bff', hpMult: 1.08, speedMult: 0.95, skillGap: 5.0 },
   { id: 'matriarch', name: '毒液母体', sub: '扇形酸液弹幕', color: '#8dff5e', hpMult: 1.15, speedMult: 0.92, skillGap: 3.9 },
   { id: 'lord', name: '猩红领主', sub: '暗影闪现与血月斩', color: '#ff4d6d', hpMult: 1.22, speedMult: 1.05, skillGap: 4.5 },
+  { id: 'frost', name: '冰霜泰坦', sub: '极寒冰环与冰晶弹幕', color: '#68d4ff', hpMult: 1.28, speedMult: 0.90, skillGap: 4.3 },
+  { id: 'mecha', name: '废土机甲魔', sub: '重装冲撞与熔岩爆弹', color: '#ff9e4a', hpMult: 1.35, speedMult: 0.96, skillGap: 4.0 },
 ];
 
 // 普通波中期穿插的精英小头目（第 3、8、13... 波登场，必掉补给）

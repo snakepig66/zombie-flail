@@ -4,7 +4,7 @@ import { C, font, scaleOf } from '../ui/theme.js';
 import { woodPanel, brassButton, woodButton, roundRect, medallion, wrapText, drawLines, fitText } from '../ui/widgets.js';
 import { drawIcon } from '../ui/icons.js';
 import { PageFrame, showToast, updateToast, drawToast } from './pageFrame.js';
-import { SPECIAL_MODES } from '../game/data.js';
+import { SPECIAL_MODES, BOSS_DEFS } from '../game/data.js';
 
 const MODE_LIST = ['bossrush', 'goldrush'];
 
@@ -146,8 +146,9 @@ export class Modes {
     roundRect(ctx, x + 18 * s, y + 96 * s, w - 36 * s, 50 * s, 10 * s); ctx.fill();
     ctx.strokeStyle = def.color + '55'; ctx.lineWidth = 1; ctx.stroke();
 
+    const totalB = BOSS_DEFS.length;
     const bestTxt = c.id === 'bossrush'
-      ? (st.bossrushCleared ? '最高纪录：已全通 4/4 首领' : '最高纪录：击败 ' + (st.bossrushBest || 0) + '/4 首领')
+      ? (st.bossrushCleared ? '最高纪录：已全通 ' + totalB + '/' + totalB + ' 首领' : '最高纪录：击败 ' + (st.bossrushBest || 0) + '/' + totalB + ' 首领')
       : '最高纪录：单局 +' + (st.goldrushBest || 0) + ' 金币';
     const rewardTxt = c.id === 'bossrush'
       ? '奖励：每首领 +' + def.bossCoins + '金 +' + def.bossGems + '钻 · 全通 +' + def.clearCoins + '金 +' + def.clearGems + '钻'

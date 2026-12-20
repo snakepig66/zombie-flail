@@ -46,6 +46,9 @@ export class Swing {
     this.diffDef = DIFFICULTY_BY_ID[this.difficulty];
     this.mods = o.mods || {};
     this.effect = o.effect || 'none';     // 装备链锤的元素特效（每日/好友挑战为 'none'）
+    this.heroSkin = o.heroSkin || 'classic';
+    this.heroShieldBonus = (o.heroBonus && o.heroBonus.shieldBonus) || 0;
+    this.heroXpBonus = (o.heroBonus && o.heroBonus.xpBonus) || 0;
     this.ballStar = Math.max(0, Math.min(5, Math.floor(o.ballStar || 0)));
     this.overdriveMode = o.overdriveMode === 'manual' ? 'manual' : 'auto';
     this.overdriveReadySent = false;
@@ -163,14 +166,14 @@ export class Swing {
   get resCtrl() { return talentResonance(this.talents, 'ctrl').bonus; }
   get resEcon() { return talentResonance(this.talents, 'econ').bonus; }
   get overdriveDur() { return SWING.overdriveTime + this.resSurv; }
-  get xpMult() { return (1 + 0.05 * this.tp('xp')) * this.contractMult('xpMult', 1); }
+  get xpMult() { return (1 + 0.05 * this.tp('xp') + this.heroXpBonus) * this.contractMult('xpMult', 1); }
   get whipMult() { return SWING.whipMult * (1 + 0.06 * this.tp('whip')) * (this.effect === 'none' && this.ballStar >= 3 ? 1.15 : 1); }
   get whipWin() { return SWING.whipWindow * (1 + 0.04 * this.tp('whip')); }
   get knockDmgMult() { return (1 + 0.08 * this.tp('knock')) * (this.hasSynergy('bowling_fury') ? 1.55 : 1); }
   get bossDmgMult() { return 1 + 0.06 * this.tp('bossbane'); }
   get breakDmgMult() { return 1 + 0.05 * this.tp('break'); }
   get extraBreak() { return Math.floor((this.talents.break || 0) / 5); }
-  get hitShieldDur() { return SWING.hitShield * (1 + 0.08 * this.tp('revive_hp')) * (this.contracts && this.contracts.berserk ? 0.5 : 1); }
+  get hitShieldDur() { return SWING.hitShield * (1 + 0.08 * this.tp('revive_hp') + this.heroShieldBonus) * (this.contracts && this.contracts.berserk ? 0.5 : 1); }
   get pickupLifeDur() { return SWING.pickupLife * (1 + 0.08 * this.tp('magnet')); }
   get discountMult() { return 1 + 0.10 * this.tp('discount'); }
   contractMult(key, def) {
@@ -1064,12 +1067,20 @@ export class Swing {
       if (s.bossId === 'lich') {
         s.boneShield = Math.min(3, (s.boneShield || 0) + 1);
         this.blinkBoss(s, 270);
-      } else if (s.bossId === 'matriarch') {
+      } else if (s.bossId === 'matriarch' || s.bossId === 'mecha') {
         const a = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x) + 0.6;
         const b = this.spawnShot('bomber', a);
         b.x = s.x + Math.cos(a) * 52; b.y = s.y + Math.sin(a) * 52;
         if (this.world) this.clampPoint(b, b.r + 16);
         b.fresh = 0.45;
+      } else if (s.bossId === 'frost') {
+        // 冰霜泰坦半血狂暴：爆发极寒冰晶弹环
+        const cnt = 8, spd = SWING.acidSpeed * 0.92;
+        for (let i = 0; i < cnt; i++) {
+          const ea = i * (Math.PI * 2 / cnt);
+          this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 11, kind: 'ice', deflected: false, life: 4.5, dead: false });
+        }
+        this.events.push({ type: 'spit', x: s.x, y: s.y });
       }
     }
     const aim = Math.atan2(this.pivot.y - s.y, this.pivot.x - s.x);
@@ -1152,6 +1163,34 @@ export class Swing {
         this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 11, kind: 'crescent', deflected: false, life: 4.4, dead: false });
       }
       this.events.push({ type: 'spit', x: s.x, y: s.y });
+    } else if (s.bossId === 'frost') {
+      // 冰霜泰坦：释放环形极寒冰晶弹
+      s.skillCd = s.skillGap * (s.enraged ? 0.8 : 1);
+      const cnt = s.enraged ? 7 : 5;
+      const spd = SWING.acidSpeed * 0.95;
+      for (let i = 0; i < cnt; i++) {
+        const ea = aim + (i - (cnt - 1) / 2) * 0.42;
+        this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 11, kind: 'ice', deflected: false, life: 4.6, dead: false });
+      }
+      this.events.push({ type: 'spit', x: s.x, y: s.y });
+    } else if (s.bossId === 'mecha') {
+      // 废土机甲魔：交替触发重装冲撞与熔岩爆弹齐射
+      s.mechaStep = ((s.mechaStep || 0) + 1) % 2;
+      if (s.mechaStep === 1) {
+        s.skillPhase = 'chargeWindup';
+        s.skillTimer = 0.78;
+        s.aim = aim; s.vx = 0; s.vy = 0;
+        this.events.push({ type: 'dashWarn', x: s.x, y: s.y });
+      } else {
+        s.skillCd = s.skillGap * (s.enraged ? 0.78 : 1);
+        const cnt = s.enraged ? 5 : 3;
+        const spd = SWING.acidSpeed * 1.15;
+        for (let i = 0; i < cnt; i++) {
+          const ea = aim + (i - (cnt - 1) / 2) * 0.25;
+          this.enemyShots.push({ x: s.x + Math.cos(ea) * s.r, y: s.y + Math.sin(ea) * s.r, px: s.x, py: s.y, vx: Math.cos(ea) * spd, vy: Math.sin(ea) * spd, r: 12, kind: 'rock', deflected: false, life: 4.6, dead: false });
+        }
+        this.events.push({ type: 'spit', x: s.x, y: s.y });
+      }
     }
   }
 

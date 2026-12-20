@@ -4,7 +4,7 @@
 import { C, font } from '../ui/theme.js';
 import { roundRect, outlinedText, progressBar, glassButton, woodPanel } from '../ui/widgets.js';
 import { drawIcon } from '../ui/icons.js';
-import { SWING, BALL_EFFECT_INFO, CONTRACT_BY_ID } from '../game/data.js';
+import { SWING, BALL_EFFECT_INFO, CONTRACT_BY_ID, HERO_SKIN_BY_ID } from '../game/data.js';
 import { xpNeed } from '../game/swing.js';
 import { stageOf } from '../game/stages.js';
 import { pauseRect, playScale, overdriveBtnRect, contractRects } from './playLayout.js';
@@ -508,7 +508,32 @@ function drawGuard(ctx, scene) {
     ctx.beginPath(); ctx.arc(p.x, p.y, R + 7 * s, 0, Math.PI * 2); ctx.stroke();
   }
   const stage = Math.max(0, Math.min(4, Math.floor(num(g.heroStage, 0))));
-  if (stage <= 0) {
+  const skinId = g.heroSkin && g.heroSkin !== 'classic' && HERO_SKIN_BY_ID[g.heroSkin] ? g.heroSkin : '';
+  const skinImg = skinId ? assetOf(scene, 'hero_' + skinId) : null;
+  if (skinImg && skinImg.width > 0 && skinImg.height > 0) {
+    const hDef = HERO_SKIN_BY_ID[skinId];
+    const vx = num(p.vx, 0), vy = num(p.vy, 0);
+    const moving = Math.hypot(vx, vy) > 25;
+    const faceX = vx > 20 ? 1 : vx < -20 ? -1 : (g.core ? (g.core.x >= p.x ? 1 : -1) : 1);
+    const bob = moving ? Math.abs(Math.sin(t * 14)) * 2.5 * s : Math.sin(t * 3.5) * 1.6 * s;
+    const breath = 1 + Math.sin(t * 4) * 0.03;
+    const tilt = moving ? Math.max(-0.14, Math.min(0.14, vx / 1200)) : 0;
+    const targetH = (50 + stage * 2.5) * s;
+    const dw = targetH * skinImg.width / skinImg.height;
+    // 脚下光环（随等级阶段升级更华丽）
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.strokeStyle = hDef.color + '88';
+    ctx.lineWidth = (1.6 + stage * 0.25) * s;
+    ctx.beginPath(); ctx.arc(0, 0, (19 + stage * 1.5) * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.36)';
+    ctx.beginPath(); ctx.ellipse(0, 16 * s, 14 * s, 4.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.translate(0, -bob);
+    ctx.rotate(tilt);
+    ctx.scale(faceX * breath, breath);
+    ctx.drawImage(skinImg, -dw / 2, -targetH * 0.62, dw, targetH);
+    ctx.restore();
+  } else if (stage <= 0) {
     // 觉醒脑核：保留原始贴图/矢量脑子，加一圈若隐若现的精神光晕预示进化
     ctx.strokeStyle = 'rgba(255,159,188,' + (0.25 + Math.sin(t * 5) * 0.12).toFixed(2) + ')';
     ctx.lineWidth = 1.6 * s;
@@ -809,13 +834,15 @@ const SPRITE_H = {
   zombie_basic: 2.7, zombie_pot: 2.7, zombie_bag: 2.9, zombie_twin: 2.7,
   zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6, zombie_ghost: 2.7,
   zombie_bomber: 2.75, zombie_shielder: 2.8, zombie_healer: 2.9, zombie_spitter: 2.75, zombie_jumper: 2.95,
-  boss_lich: 2.75, boss_matriarch: 2.7, boss_lord: 2.75,
+  boss_lich: 2.75, boss_matriarch: 2.7, boss_lord: 2.75, boss_frost: 2.8, boss_mecha: 2.85,
 };
 function zombieKey(sh, kind) {
   if (sh.boss) {
     if (sh.bossId === 'lich') return 'boss_lich';
     if (sh.bossId === 'matriarch') return 'boss_matriarch';
     if (sh.bossId === 'lord') return 'boss_lord';
+    if (sh.bossId === 'frost') return 'boss_frost';
+    if (sh.bossId === 'mecha') return 'boss_mecha';
     return 'zombie_king';
   }
   if (kind === 'gold') return 'zombie_bag';
@@ -2094,8 +2121,8 @@ function drawPickup(ctx, scene, p, s) {
 function drawAcidShot(ctx, e, s, t) {
   const r = num(e.r, 10);
   const kind = e.kind || 'acid';
-  const defCol = kind === 'orb' ? '#c47bff' : kind === 'crescent' ? '#ff4d6d' : kind === 'rock' ? '#ff9644' : '#8dff5e';
-  const defRim = kind === 'orb' ? '#4a1b88' : kind === 'crescent' ? '#66081d' : kind === 'rock' ? '#5e2408' : '#246c18';
+  const defCol = kind === 'orb' ? '#c47bff' : kind === 'crescent' ? '#ff4d6d' : kind === 'rock' ? '#ff9644' : kind === 'ice' ? '#68d4ff' : '#8dff5e';
+  const defRim = kind === 'orb' ? '#4a1b88' : kind === 'crescent' ? '#66081d' : kind === 'rock' ? '#5e2408' : kind === 'ice' ? '#0c4a78' : '#246c18';
   const col = e.deflected ? '#ffe27a' : defCol;
   const rim = e.deflected ? '#ff8a2a' : defRim;
   ctx.save();
@@ -2115,6 +2142,19 @@ function drawAcidShot(ctx, e, s, t) {
     ctx.arc(0, 0, r * 1.15, -1.15, 1.15);
     ctx.quadraticCurveTo(r * 0.2, 0, r * 1.15 * Math.cos(-1.15), r * 1.15 * Math.sin(-1.15));
     ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (kind === 'ice') {
+    const ang = Math.atan2(num(e.vy, 0), num(e.vx, 1));
+    ctx.translate(e.x, e.y);
+    ctx.rotate(ang);
+    ctx.fillStyle = col; ctx.strokeStyle = rim; ctx.lineWidth = 2 * s;
+    ctx.beginPath();
+    ctx.moveTo(r * 1.45, 0);
+    ctx.lineTo(0, r * 0.72);
+    ctx.lineTo(-r * 1.25, 0);
+    ctx.lineTo(0, -r * 0.72);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.beginPath(); ctx.moveTo(r * 0.9, 0); ctx.lineTo(0, -r * 0.35); ctx.lineTo(-r * 0.35, 0); ctx.closePath(); ctx.fill();
   } else if (kind === 'rock') {
     ctx.translate(e.x, e.y);
     ctx.rotate(t * 7);

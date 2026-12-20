@@ -1,6 +1,6 @@
 // 本地存档：记录玩家的长期进度。带版本号与字段补全，旧存档在新增字段后也能正常读取。
 
-import { BALLS, BALL_BY_ID, DIFFICULTY_BY_ID } from '../game/data.js';
+import { BALLS, BALL_BY_ID, DIFFICULTY_BY_ID, HERO_SKIN_BY_ID } from '../game/data.js';
 
 const KEY = 'marble_realm_save_v1';
 export const SAVE_VERSION = 5;
@@ -37,6 +37,9 @@ export function defaultSave() {
     balls: [FIRST_BALL],
     ball: FIRST_BALL,
     ballStars: {},
+    // 可选主角形象（默认脑核进化；圣辉女武神免费开放）
+    heroSkins: ['classic', 'valkyrie'],
+    heroSkin: 'classic',
     // 末日图鉴：已遇见的强化/僵尸/首领与已领钻条目
     relicsSeen: [],
     zombiesSeen: [],
@@ -103,6 +106,10 @@ export function migrate(raw) {
       if (Number.isFinite(v) && v > 0) out.ballStars[id] = Math.min(5, v);
     }
   }
+  out.heroSkins = Array.isArray(raw.heroSkins) ? raw.heroSkins.filter(id => HERO_SKIN_BY_ID[id]) : [];
+  if (out.heroSkins.indexOf('classic') < 0) out.heroSkins.unshift('classic');
+  if (out.heroSkins.indexOf('valkyrie') < 0) out.heroSkins.push('valkyrie');
+  out.heroSkin = out.heroSkins.indexOf(raw.heroSkin) >= 0 ? raw.heroSkin : 'classic';
   if (!Array.isArray(out.relicsSeen)) out.relicsSeen = [];
   if (!Array.isArray(out.zombiesSeen)) out.zombiesSeen = [];
   if (!Array.isArray(out.bossesSeen)) out.bossesSeen = [];

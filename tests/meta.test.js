@@ -410,3 +410,20 @@ test('链锤成就覆盖 6 种与全部 8 种链锤', () => {
   const got = meta.claimAchievements().map(a => a.id);
   assert.ok(got.includes('a_ball2') && got.includes('a_ball3'));
 });
+
+test('女性主角皮肤：默认开放圣辉女武神，支持购买与切换并生效加成', () => {
+  const { meta, save } = fresh();
+  assert.equal(meta.ownHero('classic'), true);
+  assert.equal(meta.ownHero('valkyrie'), true);
+  assert.equal(meta.ownHero('witch'), false);
+  assert.equal(meta.equipHero('valkyrie'), true);
+  assert.equal(save.data.heroSkin, 'valkyrie');
+  assert.equal(meta.heroMods().atk, 0.05);
+  assert.equal(meta.heroBonus().shieldBonus, 0.10);
+  assert.equal(meta.buyHero('witch').reason, 'no-gems');
+  save.addGems(20);
+  save.addCoins(8000);
+  assert.equal(meta.buyHero('witch').ok, true);
+  assert.equal(meta.equipHero('witch'), true);
+  assert.equal(meta.heroBonus().xpBonus, 0.10);
+});

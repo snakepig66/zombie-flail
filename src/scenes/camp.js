@@ -249,10 +249,11 @@ export class Camp {
     ctx.strokeStyle = '#757d8a'; ctx.lineWidth = 2.5 * s;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(hx, hy); ctx.stroke();
 
-    // 脑核/英雄进化贴图（按「血脉」天赋展示当前起始进化形态）
+    // 脑核/英雄进化/女性主角贴图
+    const skinId = app.save.data.heroSkin && app.save.data.heroSkin !== 'classic' ? app.save.data.heroSkin : '';
     const evolveLv = (app.save.data.talents && app.save.data.talents.evolve) || 0;
     const startStage = Math.min(4, Math.floor(evolveLv / 3));
-    const heroImg = app.assets && (startStage > 0 ? app.assets.get('hero_' + startStage) : null);
+    const heroImg = app.assets && (skinId ? app.assets.get('hero_' + skinId) : (startStage > 0 ? app.assets.get('hero_' + startStage) : null));
     const brain = heroImg || (app.assets && app.assets.get('brain'));
     if (brain) {
       const maxH = heroImg ? 38 * s : 24 * s;

@@ -8,7 +8,7 @@ import { woodPanel, brassButton, woodButton, glassButton, arcText, chip, medalli
 import { drawIcon, drawCustomHammerIcon } from '../ui/icons.js';
 import { drawSprite, drawBackdrop } from '../ui/sprites.js';
 import { Particles } from '../core/particles.js';
-import { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, DIFFICULTIES, DIFFICULTY_BY_ID, BALLS } from '../game/data.js';
+import { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, HERO_SKINS, HERO_SKIN_BY_ID, DIFFICULTIES, DIFFICULTY_BY_ID, BALLS } from '../game/data.js';
 import { campPending, claimCamp } from '../game/idle.js';
 import { codexUnclaimedCount } from '../game/codex.js';
 import { Swing } from '../game/swing.js';
@@ -501,7 +501,8 @@ export class Home {
         const c = this.app.meta.ballStarCost && this.app.meta.ballStarCost(bid);
         return c && d.coins >= c.coins && (d.ore || 0) >= c.ore;
       });
-      return canBuy || canStar;
+      const canHero = HERO_SKINS.some(h => this.app.meta.ownHero && !this.app.meta.ownHero(h.id) && d.coins >= h.cost && (!h.costGems || d.gems >= h.costGems));
+      return canBuy || canStar || canHero;
     }
     return false;
   }
@@ -617,18 +618,20 @@ export class Home {
       ctx.font = font(14 * s, 700);
       ctx.fillText(best > 0 ? '最高纪录 第 ' + best + ' 波' : '第一局，看看你能撑到第几波', x + w / 2, ty + 52 * s);
     }
-    // 当前起始进化形态（受局外「血脉」天赋影响）
+    // 当前主角角色 / 起始进化形态（受局外「血脉」天赋影响）
+    const hSkin = this.app.save.data.heroSkin && this.app.save.data.heroSkin !== 'classic' ? HERO_SKIN_BY_ID[this.app.save.data.heroSkin] : null;
     const evolveLv = (this.app.save.data.talents && this.app.save.data.talents.evolve) || 0;
     const startStage = Math.min(HERO_FORMS.length - 1, Math.floor(evolveLv / 3));
     const form = HERO_FORMS[startStage] || HERO_FORMS[0];
-    const fLabel = '起始形态：' + form.name + (startStage > 0 ? ' (★' + startStage + ')' : '');
+    const fLabel = hSkin ? ('当前角色：' + hSkin.name + '（' + hSkin.tag + '）') : ('起始形态：' + form.name + (startStage > 0 ? ' (★' + startStage + ')' : ''));
+    const fCol = hSkin ? hSkin.color : form.color;
     ctx.font = font(10.5 * s, 800);
     const ftw = ctx.measureText(fLabel).width + 18 * s;
     const ftx = x + (w - ftw) / 2, fty = ty + 73 * s;
     ctx.fillStyle = 'rgba(8,10,32,0.72)';
     roundRect(ctx, ftx, fty - 10 * s, ftw, 20 * s, 10 * s); ctx.fill();
-    ctx.strokeStyle = form.color + 'bb'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.fillStyle = form.color;
+    ctx.strokeStyle = fCol + 'bb'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = fCol;
     ctx.textAlign = 'center';
     ctx.fillText(fLabel, x + w / 2, fty + 0.5);
     // 底部：当前装备的链锤和它的被动

@@ -59,6 +59,11 @@ export class SwingScene {
     // 装备的链锤决定锤头用哪张皮肤；每日挑战和好友挑战不用链锤，一律用最初的那把
     const useMeta = this.mode === 'normal' || this.mode === 'bossrush' || this.mode === 'goldrush';
     this.ball = useMeta ? d.ball : 'amber';
+    this.heroSkin = useMeta ? (d.heroSkin || 'classic') : 'classic';
+    const bMods = useMeta ? app.meta.ballMods() : (p.mods || {});
+    const hMods = useMeta && app.meta.heroMods ? app.meta.heroMods() : {};
+    const mergedMods = Object.assign({}, bMods);
+    for (const k of Object.keys(hMods)) mergedMods[k] = (mergedMods[k] || 0) + hMods[k];
     this.touch = null;       // 手指按住时的位置；没按住时为 null
     this.control = d.settings && d.settings.control === 'direct' ? 'direct' : 'stick';
     this.stick = null;
@@ -76,8 +81,10 @@ export class SwingScene {
       // 每日挑战和好友挑战不用天赋、不用链锤：所有人面对的是同一局僵尸
       talents: useMeta ? d.talents : {},
       talentTiers: useMeta ? (d.talentTiers || {}) : {},
-      mods: useMeta ? app.meta.ballMods() : (p.mods || {}),
+      mods: mergedMods,
       effect: useMeta && app.meta.ballEffect ? app.meta.ballEffect() : 'none',
+      heroSkin: this.heroSkin,
+      heroBonus: useMeta && app.meta.heroBonus ? app.meta.heroBonus() : null,
       ballStar: useMeta && app.meta.ballStarLevel ? app.meta.ballStarLevel() : 0,
       overdriveMode: (d.settings && d.settings.overdriveMode) || 'auto',
     });
@@ -558,7 +565,7 @@ export class SwingScene {
       if (slain > (st.bossrushBest || 0)) st.bossrushBest = slain;
       if (g.bossRushWon) st.bossrushCleared = true;
       if (extraGems > 0) app.save.addGems(extraGems);
-      lines.push({ icon: 'trophy', color: g.bossRushWon ? '#6fd66b' : '#ffe27a', text: (g.bossRushWon ? '首领讨伐全通！' : '击败 ' + slain + '/4 首领') + ' · 奖励 +' + extraGems + ' 钻' });
+      lines.push({ icon: 'trophy', color: g.bossRushWon ? '#6fd66b' : '#ffe27a', text: (g.bossRushWon ? '首领讨伐全通！' : '击败 ' + slain + '/' + g.bossRushTotal + ' 首领') + ' · 奖励 +' + extraGems + ' 钻' });
     }
     const res = app.meta.finishRun({
       wave: g.wave, kills: g.stats.kills, crits: g.stats.crits, bounces: g.stats.bounces,
