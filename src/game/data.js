@@ -123,14 +123,24 @@ export const ELITE_DEFS = [
   { id: 'e_bomber', kind: 'bomber', name: '爆裂督军', color: '#ff9e4a' },
 ];
 
-// 链锤（玩家装备的武器）：id、名称、解锁价、锤头色、元素特效、被动说明、数值修正
+// 链锤（玩家装备的武器）：id、名称、解锁价（含可选钻石价）、锤头色、元素特效、被动说明、★3 觉醒说明、数值修正
+export const BALL_MAX_STAR = 5;
+export const BALL_STAR_COSTS = [
+  { coins: 600, ore: 5 },
+  { coins: 1500, ore: 12 },
+  { coins: 3200, ore: 24 },
+  { coins: 6500, ore: 42 },
+  { coins: 12000, ore: 70 },
+];
 export const BALLS = [
-  { id: 'amber', name: '生锈铁锤', cost: 0, core: '#ffb03a', effect: 'none', passive: '扎实沉重，击飞与甩鞭稳定', mods: {} },
-  { id: 'jade', name: '青铜锤', cost: 800, core: '#58d68d', effect: 'shock', passive: '伤害 +10% · 雷霆连锁闪电', mods: { atk: 0.10 } },
-  { id: 'ocean', name: '寒冰锤', cost: 3000, core: '#4fb3ff', effect: 'frost', passive: '爆炸 +12% · 霜冻减速打断', mods: { chain: 0.12 } },
-  { id: 'crimson', name: '赤焰锤', cost: 8000, core: '#ff5a4e', effect: 'burn', passive: '暴击 +8% · 烈焰灼烧引爆', mods: { crit: 0.08 } },
-  { id: 'stardust', name: '轻羽锤', cost: 20000, core: '#e6d6ff', effect: 'gale', passive: '发力 +20% · 疾风强甩击飞', mods: { hand: 0.2 } },
-  { id: 'sol', name: '黄金锤', cost: 50000, core: '#ffe27a', effect: 'gold', passive: '金币 +25% · 点金震荡收割', mods: { gold: 0.25, atk: 0.06 } },
+  { id: 'amber', name: '生锈铁锤', cost: 0, core: '#ffb03a', effect: 'none', passive: '扎实沉重，击飞与甩鞭稳定', star3Desc: '★3觉醒：甩鞭额外伤害 +15%', mods: {} },
+  { id: 'jade', name: '青铜锤', cost: 800, core: '#58d68d', effect: 'shock', passive: '伤害 +10% · 雷霆连锁闪电', star3Desc: '★3觉醒：闪电链额外多跳 1 只', mods: { atk: 0.10 } },
+  { id: 'ocean', name: '寒冰锤', cost: 3000, core: '#4fb3ff', effect: 'frost', passive: '爆炸 +12% · 霜冻减速打断', star3Desc: '★3觉醒：18% 概率冻结目标 0.9s', mods: { chain: 0.12 } },
+  { id: 'crimson', name: '赤焰锤', cost: 8000, core: '#ff5a4e', effect: 'burn', passive: '暴击 +8% · 烈焰灼烧引爆', star3Desc: '★3觉醒：灼烧死亡触发范围火环', mods: { crit: 0.08 } },
+  { id: 'stardust', name: '轻羽锤', cost: 20000, core: '#e6d6ff', effect: 'gale', passive: '发力 +20% · 疾风强甩击飞', star3Desc: '★3觉醒：击飞初速度 +25%', mods: { hand: 0.2 } },
+  { id: 'sol', name: '黄金锤', cost: 50000, core: '#ffe27a', effect: 'gold', passive: '金币 +25% · 点金震荡收割', star3Desc: '★3觉醒：触发点金额外掉 2 金币', mods: { gold: 0.25, atk: 0.06 } },
+  { id: 'void', name: '黑洞锤', cost: 28000, costGems: 40, core: '#a06eff', effect: 'void', passive: '伤害 +12% · 黑洞引力聚怪', star3Desc: '★3觉醒：引力范围 +40% 且持续灼伤', mods: { atk: 0.12 } },
+  { id: 'reaper', name: '血月镰锤', cost: 60000, costGems: 80, core: '#ff4d6d', effect: 'reaper', passive: '暴击 +12% · 血月斩击穿透', star3Desc: '★3觉醒：暴击触发猩红冲击波并无视盾牌', mods: { crit: 0.12 } },
 ];
 export const BALL_BY_ID = {};
 for (const b of BALLS) BALL_BY_ID[b.id] = b;
@@ -143,7 +153,16 @@ export const BALL_EFFECT_INFO = {
   burn: { tag: '烈焰', color: '#ff6e42' },
   gale: { tag: '疾风', color: '#d8bfff' },
   gold: { tag: '点金', color: '#ffe27a' },
+  void: { tag: '引力', color: '#b488ff' },
+  reaper: { tag: '血月', color: '#ff5277' },
 };
+
+// 每日活跃度宝箱
+export const ACTIVITY_CHESTS = [
+  { pts: 30, coins: 150, ore: 3 },
+  { pts: 60, coins: 300, gems: 8, ore: 6 },
+  { pts: 100, coins: 600, gems: 15, ore: 12, tickets: 1 },
+];
 
 // 每日任务：id、名称、统计字段、目标数量、奖励金币
 export const DAILY_QUESTS = [
@@ -226,12 +245,42 @@ export const SWING_RELICS = [
 export const SWING_RELIC_BY_ID = {};
 for (const r of SWING_RELICS) SWING_RELIC_BY_ID[r.id] = r;
 
-// 流派组合共鸣：拿齐指定强化后自动觉醒，改变战斗体验
+// 流派组合共鸣（超武）：拿齐指定强化后自动觉醒，改变战斗体验
 export const SYNERGIES = [
   { id: 'thunder_twin', name: '雷霆双锤', desc: '双锤同时释放强化雷弧，闪电伤害 +40%', color: '#6effb8', need: g => g.twin && g.lv('arc') >= 2 },
   { id: 'melt', name: '冰火两重天', desc: '冰霜与灼烧叠加引发融化，伤害 +50%', color: '#ff8a5a', need: g => g.lv('frost') >= 2 && g.lv('fire') >= 2 },
   { id: 'blast_master', name: '爆破狂徒', desc: '炸药桶与炸弹尸范围 +25%，并直接震碎铁锅', color: '#ffe27a', need: g => g.lv('chain') >= 2 && g.lv('break') >= 1 },
+  { id: 'mag_storm', name: '磁暴收割', desc: '吸附范围 +60%，雷弧击杀额外掉落金币', color: '#78e8ff', need: g => g.lv('magnet') >= 2 && g.lv('arc') >= 2 },
+  { id: 'shatter', name: '寒冰碎甲', desc: '对减速目标暴击率 +20%，并额外破壳 1 层', color: '#8fd8ff', need: g => g.lv('frost') >= 2 && g.lv('break') >= 1 },
+  { id: 'bowling_fury', name: '保龄风暴', desc: '击飞保龄球与撞墙伤害 +55%', color: '#d8bfff', need: g => g.lv('giant') >= 2 && g.lv('wind') >= 2 },
+  { id: 'blood_god', name: '血怒战神', desc: '暴走击杀延长时间(上限+3s)，暴走伤害 +20%', color: '#ff6b7a', need: g => g.lv('leech') >= 2 && g.lv('sharp') >= 3 },
+  { id: 'crit_inferno', name: '爆炎裁决', desc: '暴击引爆周围灼烧僵尸，造成 180% 爆燃', color: '#ff9e4a', need: g => g.lv('scope') >= 2 && g.lv('fire') >= 2 },
 ];
+
+// 检查若再拿 1 级 relicId（或双锤），是否立刻解锁新的流派共鸣；用于升级选卡「⚡觉醒」提示
+export function synergyHint(game, relicId) {
+  if (!game || !relicId) return null;
+  const active = game.synergies || {};
+  const fake = {
+    twin: !!game.twin || relicId === 'twin',
+    lv: id => (game.lv ? game.lv(id) : ((game.relics && game.relics[id]) || 0)) + (id === relicId ? 1 : 0),
+  };
+  for (const sy of SYNERGIES) {
+    if (active[sy.id]) continue;
+    if (sy.need(fake)) return sy;
+  }
+  return null;
+}
+
+// 局内黑市契约（高风险高回报赌局，每次随机抽 2 项作为非阻塞限时横幅）
+export const CONTRACTS = [
+  { id: 'greed', name: '贪婪血约', desc: '金币 +60% · 僵尸移速 +15%', color: '#ffe27a', coinMult: 1.6, spdMult: 1.15 },
+  { id: 'berserk', name: '狂战契约', desc: '伤害 +35% · 护盾/无敌减半', color: '#ff6b5e', atkMult: 1.35, shieldPenalty: true },
+  { id: 'glass', name: '玻璃战神', desc: '暴击+18% 暴伤+40% · 生命上限-1', color: '#c47bff', crit: 0.18, critMult: 0.4, lifeDelta: -1 },
+  { id: 'frenzy', name: '尸潮悬赏', desc: '经验+45% 金币+35% · 僵尸血量+22%', color: '#68d4ff', xpMult: 1.45, coinMult: 1.35, hpMult: 1.22 },
+];
+export const CONTRACT_BY_ID = {};
+for (const c of CONTRACTS) CONTRACT_BY_ID[c.id] = c;
 
 // 僵尸王强化：每打完第 5 的倍数波，从还没拿满的里面抽两项二选一。
 // max 是同一局里最多能拿几层；超过一层时效果递减（见 swing.js 的 bossCount 用法）。

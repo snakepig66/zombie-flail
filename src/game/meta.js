@@ -2,7 +2,7 @@
 // 只操作存档，不涉及绘制。
 
 import { Save } from '../core/save.js';
-import { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES } from './data.js';
+import { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES, BALL_MAX_STAR, BALL_STAR_COSTS } from './data.js';
 import { talentCost, talentPower } from './metaValues.js';
 
 export class Meta {
@@ -29,6 +29,7 @@ export class Meta {
       const tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
     }
     d.questsOrder = pool.slice(0, 3).map(q => q.id);
+    d.activity = { day: today, pts: 0, claimed: [] };
     this.save.mark();
     return true;
   }
@@ -182,7 +183,9 @@ export class Meta {
     const b = BALL_BY_ID[id];
     if (!b) return { ok: false, reason: 'no-ball' };
     if (this.ownBall(id)) return { ok: false, reason: 'owned' };
+    if (b.costGems && this.data.gems < b.costGems) return { ok: false, reason: 'no-gems', costGems: b.costGems };
     if (this.data.coins < b.cost) return { ok: false, reason: 'poor', cost: b.cost };
+    if (b.costGems) this.save.addGems(-b.costGems);
     this.save.addCoins(-b.cost);
     this.data.balls.push(id);
     this.save.mark();
@@ -190,10 +193,44 @@ export class Meta {
     return { ok: true };
   }
 
-  // 开局时使用的弹珠被动
+  ballStar(id) {
+    const v = (this.data.ballStars && this.data.ballStars[id]) || 0;
+    return Math.max(0, Math.min(BALL_MAX_STAR, Math.floor(v)));
+  }
+
+  ballStarLevel() { return this.ballStar(this.data.ball); }
+
+  ballStarCost(id) {
+    const star = this.ballStar(id);
+    return star >= BALL_MAX_STAR ? null : BALL_STAR_COSTS[star];
+  }
+
+  upgradeBallStar(id) {
+    if (!BALL_BY_ID[id]) return { ok: false, reason: 'no-ball' };
+    if (!this.ownBall(id)) return { ok: false, reason: 'locked' };
+    const star = this.ballStar(id);
+    if (star >= BALL_MAX_STAR) return { ok: false, reason: 'maxed' };
+    const cost = BALL_STAR_COSTS[star];
+    if ((this.data.ore || 0) < cost.ore) return { ok: false, reason: 'no-ore', cost };
+    if (this.data.coins < cost.coins) return { ok: false, reason: 'poor', cost };
+    this.save.addCoins(-cost.coins);
+    this.save.addOre(-cost.ore);
+    if (!this.data.ballStars) this.data.ballStars = {};
+    this.data.ballStars[id] = star + 1;
+    this.save.mark();
+    this.save.save();
+    return { ok: true, star: star + 1 };
+  }
+
+  // 开局时使用的弹珠被动：0 星直接返回原对象（兼容单测）；升星后原属性 ×(1+15%×星) 并额外追加伤害 +6%×星
   ballMods() {
     const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
-    return b.mods;
+    const star = this.ballStar(b.id);
+    if (star <= 0) return b.mods;
+    const out = {};
+    for (const k of Object.keys(b.mods || {})) out[k] = b.mods[k] * (1 + 0.15 * star);
+    out.atk = (out.atk || 0) + 0.06 * star;
+    return out;
   }
 
   // 开局时使用的链锤元素特效

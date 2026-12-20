@@ -5,8 +5,8 @@ import { TAU } from '../core/math.js';
 import { C, font } from '../ui/theme.js';
 import { woodPanel, brassButton, woodButton, roundRect, clipRound, outlinedText, fitText, wrapText, drawLines, medallion, titleText, shade } from '../ui/widgets.js';
 import { drawIcon, drawRelicIcon } from '../ui/icons.js';
-import { SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, SYNERGIES, BALL_EFFECT_INFO } from '../game/data.js';
-import { choiceRects, overlayRects, attrMaxScroll, playScale, rerollRect } from './playLayout.js';
+import { SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, SYNERGIES, BALL_EFFECT_INFO, CONTRACT_BY_ID, synergyHint } from '../game/data.js';
+import { choiceRects, overlayRects, attrMaxScroll, playScale, rerollRect, pauseOverdriveRect } from './playLayout.js';
 // 把面板后面的对局压暗
 function dim(ctx, scene, alpha) {
   const app = scene.app;
@@ -84,6 +84,37 @@ function drawAttrs(ctx, scene) {
   b.choices.forEach((c, i) => { if (rects[i]) drawChoiceHalo(ctx, scene, rects[i], c, s); });
   b.choices.forEach((c, i) => { if (rects[i]) drawChoiceCard(ctx, scene, rects[i], c, s, i); });
   ctx.restore();
+  // 卡片上方或下方空隙充足时，展示一行紧凑「已选构筑栏」
+  if (attrMaxScroll(scene) === 0 && b.relics) {
+    const owned = Object.keys(b.relics).filter(id => b.relics[id] > 0 && SWING_RELIC_BY_ID[id]);
+    if (b.twin) owned.unshift('twin');
+    if (owned.length) {
+      const lowest = Math.max(...rects.map(r => r.y + r.h));
+      if (clipBottom - lowest >= 34 * s) {
+        const sy = lowest + (clipBottom - lowest) / 2;
+        const maxShow = Math.min(owned.length, 8);
+        const step = 30 * s;
+        const x0 = app.w / 2 - ((maxShow - 1) * step) / 2;
+        for (let k = 0; k < maxShow; k++) {
+          const rid = owned[k];
+          const px = x0 + k * step;
+          ctx.fillStyle = 'rgba(10,14,42,0.85)';
+          ctx.beginPath(); ctx.arc(px, sy, 12 * s, 0, TAU); ctx.fill();
+          ctx.strokeStyle = rid === 'twin' ? '#ffe27a' : 'rgba(243,207,109,0.55)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          drawRelicIcon(ctx, rid, px, sy, 7 * s, '#ffe27a');
+          if (rid !== 'twin') {
+            ctx.fillStyle = '#ffe27a';
+            ctx.font = font(8 * s, 900);
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(String(b.relics[rid]), px + 11 * s, sy + 12 * s);
+          }
+        }
+      }
+    }
+  }
   // 内容比一屏长时，在底部提示可以滑动；否则若还有刷新次数，显示刷新强化按钮
   if (attrMaxScroll(scene) > 0) {
     ctx.textAlign = 'center';
@@ -297,6 +328,22 @@ function drawChoiceCard(ctx, scene, r, c, s, i) {
     ctx.font = font(10 * s, 800);
     ctx.fillText(lineTag, r.x + 20 * s, r.y + 22.5 * s);
   }
+  // 流派共鸣提示：若再拿这一张就能立刻觉醒超武共鸣，在卡片内顶部打上醒目金色标记
+  const syn = synergyHint(scene.battle, c.id);
+  if (syn) {
+    const pulse = 0.72 + Math.sin(t * 7) * 0.28;
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = '#ffe27a';
+    roundRect(ctx, r.x + 33 * s, r.y + 14 * s, 44 * s, 15 * s, 7.5 * s);
+    ctx.fill();
+    ctx.fillStyle = '#1d1204';
+    ctx.font = font(8.5 * s, 900);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⚡觉醒', r.x + 55 * s, r.y + 22 * s);
+    ctx.restore();
+  }
   // 等级：这次选择会到达的等级。高稀有度可能一次就把它点满，这时明确写出「已满级」；双锤没有等级
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
@@ -389,6 +436,7 @@ export function drawPause(ctx, scene) {
 
     // 已激活共鸣 & 强化清单
     const synNames = SYNERGIES.filter(sy => g.synergies && g.synergies[sy.id]).map(sy => sy.name);
+    const contractNames = Object.keys(g.contracts || {}).map(id => CONTRACT_BY_ID[id] && CONTRACT_BY_ID[id].name).filter(Boolean);
     const relics = [];
     for (const id of Object.keys(g.relics || {})) {
       const def = SWING_RELIC_BY_ID[id];
@@ -399,17 +447,21 @@ export function drawPause(ctx, scene) {
       if (cnt > 0) relics.push('★' + b.name + (cnt > 1 ? '×' + cnt : ''));
     }
     ctx.textAlign = 'left';
-    ctx.font = font(11 * s, 400);
     ctx.fillStyle = synNames.length ? '#ffe27a' : C.creamDim;
-    const synTxt = synNames.length ? '共鸣：' + synNames.join(' · ') : '共鸣：双锤+雷弧 / 冰环+爆燃 / 炸飞+砸锅';
+    const synTxt = '共鸣(' + synNames.length + '/' + SYNERGIES.length + ')：' + (synNames.length ? synNames.join(' · ') : '双锤+雷弧 / 冰环+爆燃 / 拾荒+雷弧等');
     ctx.font = font(fitText(ctx, synTxt, boxW - 20 * s, 11, 600, s), 600, s);
     ctx.fillText(synTxt, x0 + 10 * s, y0 + 40 * s);
 
     ctx.fillStyle = C.cream;
-    ctx.font = font(11 * s, 400);
     const rTxt = relics.length ? relics.join('  ') : '暂未获得强化';
     const rLines = wrapText(ctx, rTxt, boxW - 20 * s, 2);
     drawLines(ctx, rLines, x0 + 10 * s, y0 + 62 * s, 16 * s, 'left');
+
+    if (contractNames.length) {
+      ctx.fillStyle = '#c47bff';
+      ctx.font = font(fitText(ctx, '契约：' + contractNames.join(' · '), boxW - 20 * s, 10.5, 700, s), 700, s);
+      ctx.fillText('契约：' + contractNames.join(' · '), x0 + 10 * s, y0 + 95 * s);
+    }
 
     // 实战统计
     const st = g.stats;
@@ -417,7 +469,18 @@ export function drawPause(ctx, scene) {
     ctx.fillStyle = C.creamDim;
     const statTxt = '击杀 ' + (st.kills || 0) + ' · 甩鞭 ' + (st.whips || 0) + ' · 反杀 ' + (st.deflects || 0) + ' · 爆桶 ' + (st.barrels || 0);
     ctx.font = font(fitText(ctx, statTxt, boxW - 16 * s, 11, 700, s), 700, s);
-    ctx.fillText(statTxt, cx, y0 + 112 * s);
+    ctx.fillText(statTxt, cx, y0 + 116 * s);
+
+    // 暴走释放方式切换胶囊（自动 / 手动）
+    const odr = pauseOverdriveRect(scene);
+    const manual = g.overdriveMode === 'manual';
+    ctx.fillStyle = manual ? 'rgba(104,212,255,0.22)' : 'rgba(243,207,109,0.16)';
+    roundRect(ctx, odr.x, odr.y, odr.w, odr.h, 12 * s); ctx.fill();
+    ctx.strokeStyle = manual ? '#68d4ff' : 'rgba(243,207,109,0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.fillStyle = manual ? '#8fe3ff' : C.brassLight;
+    ctx.font = font(11 * s, 800);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('暴走：' + (manual ? '手动释放' : '自动释放'), odr.x + odr.w / 2, odr.y + odr.h / 2 + 0.5);
   }
   button(ctx, scene, R.resume, '继续游戏', 'brass', scene.press === 'resume', s);
   button(ctx, scene, R.home, '回到主页', 'wood', scene.press === 'home', s);
@@ -468,11 +531,20 @@ export function drawResult(ctx, scene) {
   ctx.font = font(13 * s, 400);
   ctx.fillText(scene.doubled ? '获得金币（已翻倍）' : '获得金币', cx, top + 218 * s);
   iconLine(ctx, scene, 'coin', C.brassLight, '+' + res.coins, cx, top + 244 * s, s, 24);
+  // 战报亮点条（最高单锤 / 连锁炸飞 / 到达形态）
+  const hlTxt = '单锤最高 ' + (res.maxHit || 0) + ' · 连锁炸飞 ' + (res.chainKills || 0) + ' · ' + (res.heroFormName || '觉醒脑核');
+  ctx.fillStyle = 'rgba(243,207,109,0.10)';
+  roundRect(ctx, R.panel.x + 24 * s, top + 262 * s, R.panel.w - 48 * s, 22 * s, 7 * s); ctx.fill();
+  ctx.fillStyle = C.creamDim;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = font(fitText(ctx, hlTxt, R.panel.w - 60 * s, 10.5, 700, s), 700, s);
+  ctx.fillText(hlTxt, cx, top + 273 * s + 0.5);
   // 金币下面的一行行结果：成就、每日挑战成绩、好友挑战结果。文字太长时缩小字号，保证不被面板边缘截掉
   const lines = res.lines || [];
   const stripW = R.panel.w - 56 * s;
   lines.forEach((ln, i) => {
-    const y = top + 270 * s + i * 32 * s;
+    const y = top + 294 * s + i * 32 * s;
     ctx.fillStyle = ln.color === '#6fd66b' ? 'rgba(111,214,107,0.14)' : 'rgba(243,207,109,0.12)';
     roundRect(ctx, R.panel.x + 28 * s, y, stripW, 30 * s, 8 * s);
     ctx.fill();

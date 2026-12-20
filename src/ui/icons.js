@@ -297,6 +297,30 @@ export function drawIcon(ctx, name, x, y, s, color) {
       ctx.strokeStyle = ink; ctx.lineWidth = s * 0.1; ctx.stroke();
       break;
     }
+    case 'ore': {
+      // 锻造矿石：紫金晶簇
+      const g = ctx.createLinearGradient(-s, -s, s, s);
+      g.addColorStop(0, '#e8c4ff'); g.addColorStop(0.55, '#a86eff'); g.addColorStop(1, '#5828a8');
+      ctx.fillStyle = g;
+      path(ctx, [[-s * 0.2, -s * 0.96], [s * 0.45, -s * 0.4], [s * 0.72, s * 0.52], [0, s * 0.88], [-s * 0.72, s * 0.52], [-s * 0.56, -s * 0.28]]);
+      ctx.fill();
+      ctx.strokeStyle = ink; ctx.lineWidth = s * 0.12; ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,248,255,0.72)'; ctx.lineWidth = s * 0.09;
+      path(ctx, [[-s * 0.2, -s * 0.82], [-s * 0.02, -s * 0.05], [-s * 0.45, s * 0.35]], false); ctx.stroke();
+      break;
+    }
+    case 'book': {
+      // 末日图鉴：深色硬皮书卷 + 金边书脊
+      ctx.fillStyle = color || '#ffe27a';
+      roundRect(ctx, -s * 0.76, -s * 0.88, s * 1.52, s * 1.76, s * 0.18); ctx.fill();
+      ctx.strokeStyle = ink; ctx.lineWidth = s * 0.13; ctx.stroke();
+      ctx.fillStyle = '#2d3670';
+      roundRect(ctx, -s * 0.52, -s * 0.78, s * 1.18, s * 1.56, s * 0.1); ctx.fill();
+      ctx.strokeStyle = color || '#ffe27a'; ctx.lineWidth = s * 0.1;
+      path(ctx, [[-s * 0.22, -s * 0.28], [s * 0.38, -s * 0.28]], false); ctx.stroke();
+      path(ctx, [[-s * 0.22, s * 0.12], [s * 0.26, s * 0.12]], false); ctx.stroke();
+      break;
+    }
     case 'camp': {
       // 营地篝火：交叉柴火 + 两层暖色火焰
       ctx.strokeStyle = '#8b5a2b'; ctx.lineWidth = s * 0.24;

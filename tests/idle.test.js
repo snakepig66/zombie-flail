@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Save, migrate } from '../src/core/save.js';
 import {
-  CAMP_MAX_CHESTS, CAMP_QUICK_GEM_COST,
-  campCost, campPending, campStats, claimCamp, quickPatrol, upgradeCamp,
+  CAMP_MAX_CHESTS, CAMP_QUICK_GEM_COST, CAMP_AIRDROP_CD,
+  campCost, campPending, campStats, campAirdropState, claimCamp, claimCampAirdrop, quickPatrol, upgradeCamp,
 } from '../src/game/idle.js';
 
 function makePlatform() {
@@ -109,4 +109,29 @@ test('upgradeCamp 扣除金币并提升建筑产出与上限', () => {
   assert.equal(save.data.coins, 1000 - cTower - campCost('forge', 0) - campCost('depot', 0));
   assert.equal(upgradeCamp(save, 'tower', t0).ok, true);
   assert.equal(upgradeCamp(save, 'bad_id', t0).reason, 'no-building');
+});
+
+test('营地驻守加成放大产出、开箱与快速巡逻产出矿石、定时空投冷却生效', () => {
+  const t0 = new Date('2026-12-20T00:00:00Z').getTime();
+  const sBase = makeSave({ bestWave: 10, balls: ['amber'], ballStars: {} }, t0);
+  const sGar = makeSave({ bestWave: 10, balls: ['amber', 'jade', 'ocean'], ballStars: { amber: 2, jade: 3 } }, t0);
+  const bSt = campStats(sBase.data);
+  const gSt = campStats(sGar.data);
+  assert.ok(gSt.garrisonMult > bSt.garrisonMult);
+  assert.ok(gSt.coinsPerMin > bSt.coinsPerMin);
+  assert.equal(gSt.totalStars, 5);
+
+  const q = quickPatrol(sGar, 'free', t0);
+  assert.ok(q.ore >= 2);
+  const claimed = claimCamp(sGar, t0 + 12 * 3600 * 1000, 1);
+  assert.ok(claimed.ore > 0);
+  assert.ok((sGar.data.ore || 0) >= q.ore + claimed.ore);
+
+  // 荒原空投首次可领，之后进入 2 小时冷却
+  assert.equal(campAirdropState(sGar, t0).ready, true);
+  const a1 = claimCampAirdrop(sGar, t0, 1);
+  assert.equal(a1.ok, true);
+  assert.ok(a1.coins > 0 && a1.ore >= 3);
+  assert.equal(claimCampAirdrop(sGar, t0 + 60 * 1000, 1).reason, 'cooldown');
+  assert.equal(campAirdropState(sGar, t0 + CAMP_AIRDROP_CD * 1000).ready, true);
 });

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Swing, xpNeed, waveHpMult } from '../src/game/swing.js';
-import { SWING, SWING_RELICS, SWING_BOSS_RELICS } from '../src/game/data.js';
+import { SWING, SWING_RELICS, SWING_BOSS_RELICS, SYNERGIES, synergyHint } from '../src/game/data.js';
 
 const FIELD = { left: 14, right: 361, top: 70, bottom: 640 };
 
@@ -1322,4 +1322,54 @@ test('主线三难度倍率、首领讨伐连战四Boss通关、淘金狂潮限�
   gr.rushTimer = 0.01;
   gr.update(0.02);
   assert.equal(gr.state, 'won', '淘金狂潮倒计时归零应当正常结算');
+});
+
+test('8 条流派共鸣与 synergyHint、4 关专属机制、黑市契约、手动暴走与神锤觉醒', () => {
+  assert.equal(SYNERGIES.length, 8, '流派共鸣应当扩充至 8 条');
+  const g = new Swing({ seed: 601, field: SCREEN, world: { seed: 1 }, effect: 'reaper', ballStar: 3, overdriveMode: 'manual' });
+  g.relics.magnet = 2; g.relics.arc = 1;
+  const hint = synergyHint(g, 'arc');
+  assert.ok(hint && hint.id === 'mag_storm', '再升 1 级雷弧应当提示磁暴收割即将觉醒');
+  g.relics.arc = 2;
+  g.relics.frost = 2; g.relics.break = 1;
+  g.relics.giant = 2; g.relics.wind = 2;
+  g.relics.leech = 2; g.relics.sharp = 3;
+  g.relics.scope = 2; g.relics.fire = 2;
+  g.checkSynergies();
+  assert.ok(g.hasSynergy('mag_storm') && g.hasSynergy('shatter') && g.hasSynergy('bowling_fury') && g.hasSynergy('blood_god') && g.hasSynergy('crit_inferno'));
+
+  // 手动暴走：攒满 100 不自动触发，调用 triggerOverdrive 才释放
+  g.addCharge(100);
+  assert.equal(g.overdrive, 0, '手动模式下满能量不应自动开暴走');
+  assert.equal(g.charge, 100);
+  assert.equal(g.triggerOverdrive(), true);
+  assert.ok(g.overdrive > 0);
+
+  // ★3 血月镰锤无视盾牌僵尸正面减伤，并统计 maxHit
+  g.events.length = 0;
+  const sh = putShot(g, 0, 0, 5000);
+  sh.kind = 'shielder'; sh.frontShield = true; sh.facing = 0; sh.hitCd = 0;
+  g.core.x = 12; g.core.y = 0; g.core.px = 20; g.core.py = 0;
+  g.collideHead(g.core, 1600, 1);
+  assert.ok(!g.events.some(e => e.type === 'shieldBlock'), '★3 血月镰锤应当无视正面盾牌');
+  assert.ok(g.stats.maxHit > 0);
+
+  // 4 关专属场地机关：墓地墓碑 / 废街电网 / 古堡石柱
+  g.startWave(6); // 第 2 关：墓地
+  g.spawnTomb();
+  assert.ok(g.stageObjs.some(o => o.kind === 'tomb'));
+  g.startWave(11); // 第 3 关：废街
+  assert.ok(g.stageObjs.some(o => o.kind === 'tesla'));
+  g.startWave(16); // 第 4 关：古堡
+  assert.ok(g.stageObjs.some(o => o.kind === 'pillar'));
+
+  // 黑市契约：第 4 波非阻塞弹出（状态仍为 aim），接受后生效
+  const gc = new Swing({ seed: 602, field: SCREEN, world: { seed: 1 } });
+  gc.startWave(4);
+  assert.equal(gc.state, 'aim');
+  assert.ok(gc.contractOffer && gc.contractOffer.choices.length === 2);
+  const pickId = gc.contractOffer.choices[0];
+  assert.equal(gc.acceptContract(pickId), true);
+  assert.equal(gc.contractOffer, null);
+  assert.equal(gc.contracts[pickId], true);
 });

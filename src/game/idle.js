@@ -19,6 +19,7 @@ export const CAMP_MAX_CHESTS = 3;
 export const CAMP_QUICK_HOURS = 2;
 export const CAMP_QUICK_GEM_COST = 15;
 export const CAMP_QUICK_AD_LIMIT = 2;
+export const CAMP_AIRDROP_CD = 7200;       // 每 2 小时刷新一次荒原空投/哥布林小偷
 
 export function campCost(id, level) {
   const b = CAMP_BUILDING_BY_ID[id];
@@ -39,6 +40,7 @@ export function ensureCamp(save, now) {
   for (const b of CAMP_BUILDINGS) {
     if (typeof c[b.id] !== 'number' || !Number.isFinite(c[b.id]) || c[b.id] < 0) c[b.id] = 0;
   }
+  if (typeof c.lastAirdrop !== 'number' || !Number.isFinite(c.lastAirdrop) || c.lastAirdrop < 0) c.lastAirdrop = 0;
   if (c.quickDay !== today) {
     c.quickDay = today;
     c.quickUsed = 0;
@@ -55,14 +57,24 @@ export function campStats(data) {
   const bestW = Math.max(1, (data && data.bestWave) || 1);
   const goldTp = talentPower(data && data.talents, data && data.talentTiers, 'gold');
   const discTp = talentPower(data && data.talents, data && data.talentTiers, 'discount');
-  // 基础金币/分钟：保底 2 + 历史波次 * 0.45，乘以哨塔与财运天赋
-  const coinsPerMin = (2 + Math.min(35, bestW) * 0.45) * (1 + 0.20 * tower) * (1 + 0.08 * goldTp + 0.10 * discTp);
+  const ownedBalls = Array.isArray(data && data.balls) ? data.balls.length : 1;
+  let totalStars = 0;
+  if (data && data.ballStars && typeof data.ballStars === 'object' && Array.isArray(data.balls)) {
+    for (const id of data.balls) totalStars += Math.max(0, Math.min(5, Math.floor(data.ballStars[id] || 0)));
+  }
+  const garrisonMult = 1 + 0.06 * Math.max(0, ownedBalls - 1) + 0.03 * totalStars;
+  // 基础金币/分钟：保底 2 + 历史波次 * 0.45，乘以哨塔、驻守加成与财运天赋
+  const coinsPerMin = (2 + Math.min(35, bestW) * 0.45) * (1 + 0.20 * tower) * garrisonMult * (1 + 0.08 * goldTp + 0.10 * discTp);
   const maxHours = CAMP_BASE_HOURS + forge;
   const gemMinutes = CAMP_GEM_BASE_MIN / (1 + 0.12 * forge);
   const chestMinutes = CAMP_CHEST_BASE_MIN / (1 + 0.10 * depot);
   const chestMult = 1 + 0.15 * depot;
   return {
     tower, forge, depot,
+    ownedBalls,
+    totalStars,
+    garrisonMult,
+    garrisonBonusPct: Math.round((garrisonMult - 1) * 100),
     coinsPerMin,
     coinsPerHour: Math.round(coinsPerMin * 60),
     maxHours,
@@ -86,6 +98,9 @@ export function campPending(save, now) {
   const chests = Math.min(CAMP_MAX_CHESTS, Math.floor(mins / st.chestMinutes));
   const nextGemIn = Math.max(0, Math.round((st.gemMinutes - (mins % st.gemMinutes)) * 60));
   const nextChestIn = chests >= CAMP_MAX_CHESTS ? 0 : Math.max(0, Math.round((st.chestMinutes - (mins % st.chestMinutes)) * 60));
+  const bestW = Math.max(1, (save.data && save.data.bestWave) || 1);
+  const estOre = chests > 0 ? chests * Math.round((4 + Math.floor(bestW / 5)) * st.chestMult * st.garrisonMult) : 0;
+  const airdrop = campAirdropState(save, ts);
   return {
     seconds: sec,
     maxSeconds: st.maxSeconds,
@@ -93,21 +108,61 @@ export function campPending(save, now) {
     coins,
     gems,
     chests,
+    estOre,
     nextGemIn,
     nextChestIn,
-    ready: sec >= 300 || gems > 0 || chests > 0,
+    ready: sec >= 300 || gems > 0 || chests > 0 || airdrop.ready,
+    airdropReady: airdrop.ready,
     stats: st,
     quickFreeLeft: Math.max(0, 1 - (c.quickUsed || 0)),
     quickAdLeft: Math.max(0, CAMP_QUICK_AD_LIMIT - (c.quickAdUsed || 0)),
   };
 }
 
-// 开宝箱：固定给大量金币 + 钻石，并有机会送 1 张特色模式额外挑战券
-function openChests(save, count, chestMult, bestWave) {
-  let coins = 0, gems = 0, tickets = 0;
+// 荒原空投/哥布林小偷状态：每 2 小时刷新一次（首次可立刻领取）
+export function campAirdropState(save, now) {
+  const ts = typeof now === 'number' && Number.isFinite(now) ? now : Date.now();
+  const c = ensureCamp(save, ts);
+  const last = c.lastAirdrop || 0;
+  const leftSec = last <= 0 ? 0 : Math.max(0, Math.ceil(CAMP_AIRDROP_CD - (ts - last) / 1000));
+  return { ready: leftSec <= 0, leftSec };
+}
+
+function addCampActivity(save, pts, now) {
+  const d = save.data;
+  const today = Save.dayKey(now);
+  if (!d.activity || typeof d.activity !== 'object') d.activity = { day: today, pts: 0, claimed: [] };
+  if (d.activity.day !== today) { d.activity.day = today; d.activity.pts = 0; d.activity.claimed = []; }
+  d.activity.pts = Math.min(100, (d.activity.pts || 0) + pts);
+}
+
+export function claimCampAirdrop(save, now, mult) {
+  const ts = typeof now === 'number' && Number.isFinite(now) ? now : Date.now();
+  const st = campAirdropState(save, ts);
+  if (!st.ready) return { ok: false, reason: 'cooldown', leftSec: st.leftSec };
+  const cs = campStats(save.data);
+  const k = mult && mult > 1 ? mult : 1;
+  const bestW = Math.max(1, save.data.bestWave || 1);
+  const coins = Math.round((80 + Math.min(25, bestW) * 12) * cs.garrisonMult * k);
+  const ore = Math.max(3, Math.round((3 + Math.floor(bestW / 6)) * cs.garrisonMult * k));
+  save.addCoins(coins);
+  if (save.addOre) save.addOre(ore);
+  else save.data.ore = (save.data.ore || 0) + ore;
+  save.data.camp.lastAirdrop = ts;
+  addCampActivity(save, 10, ts);
+  save.mark();
+  save.save();
+  return { ok: true, coins, ore, doubled: k > 1 };
+}
+
+// 开宝箱：固定给大量金币 + 钻石 + 锻造矿石，并送「首领讨伐」挑战券
+function openChests(save, count, chestMult, bestWave, garrisonMult) {
+  let coins = 0, gems = 0, ore = 0, tickets = 0;
+  const gm = garrisonMult || 1;
   for (let i = 0; i < count; i++) {
     coins += Math.round((90 + Math.min(30, bestWave) * 14) * chestMult);
     gems += Math.round((3 + Math.floor(bestWave / 8)) * (chestMult >= 1.6 ? 1.4 : 1));
+    ore += Math.round((4 + Math.floor(bestWave / 5)) * chestMult * gm);
     if (i === 0 || (i % 2 === 1)) tickets += 1;
   }
   if (tickets > 0) {
@@ -117,7 +172,7 @@ function openChests(save, count, chestMult, bestWave) {
     }
     d.modes.bossrushBonus = (d.modes.bossrushBonus || 0) + tickets;
   }
-  return { coins, gems, tickets };
+  return { coins, gems, ore, tickets };
 }
 
 export function claimCamp(save, now, mult) {
@@ -125,18 +180,24 @@ export function claimCamp(save, now, mult) {
   const p = campPending(save, ts);
   if (p.coins <= 0 && p.gems <= 0 && p.chests <= 0) return { ok: false, reason: 'empty' };
   const k = mult && mult > 1 ? mult : 1;
-  const chestBonus = p.chests > 0 ? openChests(save, p.chests, p.stats.chestMult, save.data.bestWave || 1) : { coins: 0, gems: 0, tickets: 0 };
+  const chestBonus = p.chests > 0 ? openChests(save, p.chests, p.stats.chestMult, save.data.bestWave || 1, p.stats.garrisonMult) : { coins: 0, gems: 0, ore: 0, tickets: 0 };
   const coins = Math.round(p.coins * k) + chestBonus.coins;
   const gems = p.gems + chestBonus.gems;
+  const ore = chestBonus.ore;
   if (coins > 0) save.addCoins(coins);
   if (gems > 0) save.addGems(gems);
+  if (ore > 0) {
+    if (save.addOre) save.addOre(ore);
+    else save.data.ore = (save.data.ore || 0) + ore;
+  }
   save.data.camp.lastClaim = ts;
+  addCampActivity(save, 15, ts);
   save.mark();
   save.save();
-  return { ok: true, coins, gems, chests: p.chests, tickets: chestBonus.tickets, doubled: k > 1 };
+  return { ok: true, coins, gems, ore, chests: p.chests, tickets: chestBonus.tickets, doubled: k > 1 };
 }
 
-// 快速巡逻：立刻获得 2 小时挂机收益（每天 1 次免费，之后可用广告或 15 钻）
+// 快速巡逻：立刻获得 2 小时挂机收益与锻造矿石（每天 1 次免费，之后可用广告或 15 钻）
 export function quickPatrol(save, source, now) {
   const ts = typeof now === 'number' && Number.isFinite(now) ? now : Date.now();
   const c = ensureCamp(save, ts);
@@ -156,11 +217,14 @@ export function quickPatrol(save, source, now) {
   const mins = CAMP_QUICK_HOURS * 60;
   const coins = Math.round(mins * st.coinsPerMin);
   const gems = Math.floor(mins / st.gemMinutes + 1e-9);
+  const ore = Math.max(2, Math.round(2 * st.garrisonMult));
   if (coins > 0) save.addCoins(coins);
   if (gems > 0) save.addGems(gems);
+  if (save.addOre) save.addOre(ore);
+  else save.data.ore = (save.data.ore || 0) + ore;
   save.mark();
   save.save();
-  return { ok: true, coins, gems };
+  return { ok: true, coins, gems, ore };
 }
 
 export function upgradeCamp(save, id, now) {

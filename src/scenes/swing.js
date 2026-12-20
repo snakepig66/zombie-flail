@@ -2,7 +2,7 @@
 // 一次对局从 enter() 开始，到结算弹层里的「再来一局」或「回到主页」结束。
 
 import { Swing } from '../game/swing.js';
-import { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand, playScale, rerollRect } from './playLayout.js';
+import { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand, playScale, rerollRect, overdriveBtnRect, contractRects, pauseOverdriveRect } from './playLayout.js';
 import { Particles } from '../core/particles.js';
 import { Save } from '../core/save.js';
 import { SWING, DIFFICULTY_BY_ID, SPECIAL_MODES } from '../game/data.js';
@@ -78,6 +78,8 @@ export class SwingScene {
       talentTiers: useMeta ? (d.talentTiers || {}) : {},
       mods: useMeta ? app.meta.ballMods() : (p.mods || {}),
       effect: useMeta && app.meta.ballEffect ? app.meta.ballEffect() : 'none',
+      ballStar: useMeta && app.meta.ballStarLevel ? app.meta.ballStarLevel() : 0,
+      overdriveMode: (d.settings && d.settings.overdriveMode) || 'auto',
     });
     this.game.walkScale = s;
     this.game.events.length = 0;
@@ -439,6 +441,30 @@ export class SwingScene {
           this.showToast('首领降临 · ' + e.name, e.color || '#ff6b5e', true);
           this.shake = Math.max(this.shake, 8);
           break;
+        case 'critInferno':
+          P.ring(e.x, e.y, '#ff6e3a', 120, 0.35);
+          P.burst(e.x, e.y, { count: 14, colors: ['#ff5a36', '#ffe27a', '#ffffff'], speed: 240, size: 4, life: 0.42 });
+          if (app.sound.burn) app.sound.burn();
+          break;
+        case 'stageObjBreak':
+          P.ring(e.x, e.y, '#c47bff', 95, 0.4);
+          P.burst(e.x, e.y, { count: 18, colors: ['#dcd3c0', '#c47bff', '#ffe27a'], speed: 260, size: 4.5, life: 0.55 });
+          this.showToast('墓碑已摧毁！+6 金币', '#ffe27a');
+          app.sound.clank(true);
+          app.vibrate('light');
+          break;
+        case 'contractOffer':
+          app.sound.bossWarn();
+          break;
+        case 'contract':
+          this.showToast('签下契约 · ' + e.name, e.color || '#c47bff', true);
+          app.sound.levelUp();
+          app.vibrate('medium');
+          break;
+        case 'overdriveReady':
+          this.showToast('暴走就绪！点右下角释放', '#8fe3ff');
+          app.sound.pickup && app.sound.pickup();
+          break;
         case 'bossEnrage':
           this.showToast(e.name + ' 狂暴！', '#ff5a4e', true);
           P.ring(e.x, e.y, '#ff4d4d', 220, 0.55);
@@ -544,6 +570,9 @@ export class SwingScene {
       bosses: g.stats.bosses, maxCombo: g.maxCombo, coins: g.coinCount + extraCoins, won: g.cleared,
       relics: g.stats.relics, pickups: g.stats.pickups, shells: g.stats.shells,
       seed: this.seed, fair: this.mode !== 'normal', difficulty: this.difficulty,
+      relicsSeen: Object.keys(g.seenRelics || {}),
+      zombiesSeen: Object.keys(g.seenZombies || {}),
+      bossesSeen: Object.keys(g.seenBosses || {}),
     });
     this.particles.clear();
     const isNewBest = this.mode === 'normal' && g.wave > prevBest && g.wave >= 2;
@@ -551,6 +580,9 @@ export class SwingScene {
       won: g.cleared, wave: g.wave, kills: g.stats.kills, level: g.level,
       coins: res.coins, maxCombo: g.maxCombo, achievements: res.achievements,
       mode: this.mode, difficulty: this.difficulty, seed: this.seed, isNewBest,
+      maxHit: g.stats.maxHit || 0,
+      chainKills: g.stats.chainKills || 0,
+      heroFormName: (g.heroForm && g.heroForm.name) || '觉醒脑核',
       bossRushSlain: g.bossRushWon ? g.bossRushTotal : g.bossRushIdx,
       bossRushWon: !!g.bossRushWon,
     };
@@ -663,7 +695,11 @@ export class SwingScene {
     this.press = null;
     // 升级界面里的列表：记下按下时的位置，用来区分「滑动列表」和「点选卡片」
     this.drag = null;
-    if (this.overlay) { this.press = hitOverlay(this, x, y); return; }
+    if (this.overlay) {
+      if (this.overlay === 'pause' && g && g.stats && inside(pauseOverdriveRect(this), x, y)) { this.press = 'toggleOd'; return; }
+      this.press = hitOverlay(this, x, y);
+      return;
+    }
     if (g.state === 'levelup' || g.state === 'bossChoice') {
       const canAdReroll = g.state === 'levelup' && g.rerolls === 0 && g.adRerollsLeft > 0 && app.platform.hasRewardedAd();
       if (g.state === 'levelup' && (g.rerolls > 0 || canAdReroll) && inside(rerollRect(this), x, y)) {
@@ -677,6 +713,19 @@ export class SwingScene {
     }
     const pause = pauseRect(this);
     if (inside(pause, x, y)) { this.press = 'pause'; return; }
+    // 手动暴走按钮
+    if (g.overdriveMode === 'manual' && g.overdrive <= 0 && g.charge >= 100 && inside(overdriveBtnRect(this), x, y)) {
+      this.press = 'overdrive';
+      return;
+    }
+    // 非阻塞黑市契约横幅点击判定
+    const cr = contractRects(this);
+    if (cr) {
+      if (inside(cr.close, x, y)) { this.press = 'contractClose'; return; }
+      for (const card of cr.cards) {
+        if (inside(card, x, y)) { this.press = 'contract:' + card.id; return; }
+      }
+    }
     // 其余任何位置：按住就是握住支点
     this.started = true;
     this.touch = { x, y };
@@ -726,6 +775,15 @@ export class SwingScene {
     g.release();
 
     if (this.overlay) {
+      if (p === 'toggleOd' && this.overlay === 'pause' && inside(pauseOverdriveRect(this), x, y)) {
+        const next = g.overdriveMode === 'manual' ? 'auto' : 'manual';
+        g.overdriveMode = next;
+        app.save.data.settings.overdriveMode = next;
+        app.save.mark(); app.save.save();
+        app.sound.uiTap();
+        this.showToast(next === 'manual' ? '暴走已切换为手动释放' : '暴走已切换为自动释放', '#8fe3ff');
+        return;
+      }
       if (p && hitOverlay(this, x, y) === p) {
         app.sound.uiTap();
         if (p === 'resume') { this.overlay = null; app.sound.uiBack(); }
@@ -748,6 +806,16 @@ export class SwingScene {
       return;
     }
     if (p === 'pause') { if (inside(pauseRect(this), x, y)) { app.sound.uiTap(); this.overlay = 'pause'; } return; }
+    if (p === 'overdrive') {
+      if (inside(overdriveBtnRect(this), x, y) && g.triggerOverdrive()) this.handleEvents();
+      return;
+    }
+    if (p === 'contractClose') { g.dismissContract(); app.sound.uiBack(); return; }
+    if (p && p.indexOf('contract:') === 0) {
+      const cid = p.slice(9);
+      if (g.acceptContract(cid)) this.handleEvents();
+      return;
+    }
     // 升级界面是在击杀时突然弹出的，这时手指往往还按在屏幕上。
     // 这一下松手只是因为弹出了界面，不算点击，更不能当成选中了手指底下那张卡片
     if (p === 'reroll' && g.state === 'levelup') {
@@ -783,7 +851,7 @@ export class SwingScene {
 }
 
 // ---- 绘制 ----
-import { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast, drawStick } from './swingDraw.js';
+import { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast, drawStick, drawOverdriveBtn, drawContractBanner } from './swingDraw.js';
 import { drawChoices, drawBossChoice, drawPause, drawResult, drawRevive } from './playOverlays.js';
 
 SwingScene.prototype.draw = function (ctx) {
@@ -797,6 +865,8 @@ SwingScene.prototype.draw = function (ctx) {
     drawClearBanner(ctx, this);
     drawResumeHint(ctx, this);
     drawStick(ctx, this);
+    drawOverdriveBtn(ctx, this);
+    drawContractBanner(ctx, this);
   }
   if (g.state === 'levelup') drawChoices(ctx, this);
   else if (g.state === 'bossChoice') drawBossChoice(ctx, this);

@@ -2,10 +2,10 @@
 // 第 1~15 波正好三关；无尽模式从第 4 关起，四张背景轮着用。
 
 export const STAGES = [
-  { key: 'bg_wasteland', name: '荒地' },
-  { key: 'bg_graveyard', name: '墓地' },
-  { key: 'bg_street', name: '废街' },
-  { key: 'bg_castle', name: '古堡' },
+  { key: 'bg_wasteland', name: '荒地', mechanic: 'barrels', mechanicName: '油桶遍地' },
+  { key: 'bg_graveyard', name: '墓地', mechanic: 'tomb', mechanicName: '招魂墓碑' },
+  { key: 'bg_street', name: '废街', mechanic: 'tesla', mechanicName: '高压电网' },
+  { key: 'bg_castle', name: '古堡', mechanic: 'pillar', mechanicName: '反弹石柱' },
 ];
 
 export const WAVES_PER_STAGE = 5;

@@ -6,9 +6,8 @@ import { drawIcon } from '../ui/icons.js';
 import { PageFrame, showToast, updateToast, drawToast } from './pageFrame.js';
 import {
   CAMP_BUILDINGS, CAMP_MAX_CHESTS, CAMP_QUICK_GEM_COST,
-  campCost, campPending, claimCamp, quickPatrol, upgradeCamp,
+  campCost, campPending, claimCamp, claimCampAirdrop, quickPatrol, upgradeCamp,
 } from '../game/idle.js';
-import { HERO_FORMS } from '../game/data.js';
 
 function fmtDur(sec) {
   const t = Math.max(0, Math.floor(sec));
@@ -93,8 +92,9 @@ export class Camp {
       const y = cardsY + i * (cardH + cardGap);
       return { def, x: b.x, y, w: b.w, h: cardH, btn: { x: b.x + b.w - 102 * s, y: y + 17 * s, w: 90 * s, h: 40 * s } };
     });
+    const airdropBtn = { x: preview.x + preview.w - 86 * s, y: preview.y + preview.h - 32 * s, w: 74 * s, h: 24 * s };
     const total = (cardsY + CAMP_BUILDINGS.length * (cardH + cardGap)) - (b.y - this.frame.scroll) + 8 * s;
-    return { b, s, preview, reward, claimBtn, doubleBtn, quickBtn, cards, total, pend };
+    return { b, s, preview, reward, claimBtn, doubleBtn, quickBtn, airdropBtn, cards, total, pend };
   }
 
   hit(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
@@ -108,6 +108,7 @@ export class Camp {
     if (this.hit(L.claimBtn, x, y)) { this.press = 'claim'; return; }
     if (this.hit(L.doubleBtn, x, y)) { this.press = 'double'; return; }
     if (this.hit(L.quickBtn, x, y)) { this.press = 'quick'; return; }
+    if (L.pend.airdropReady && this.hit(L.airdropBtn, x, y)) { this.press = 'airdrop'; return; }
     for (const c of L.cards) {
       if (this.hit(c.btn, x, y)) { this.press = 'up:' + c.def.id; return; }
     }
@@ -122,11 +123,21 @@ export class Camp {
     if (this.frame.onUp() && p === 'back') { app.sound.uiBack(); app.go('home'); return; }
     if (!p || this.frame.moved) return;
     const L = this.layout(app);
+    if (p === 'airdrop' && this.hit(L.airdropBtn, x, y)) {
+      const res = claimCampAirdrop(app.save, Date.now(), 1);
+      if (res.ok) {
+        app.sound.levelUp(); app.vibrate('medium');
+        showToast(this, '领取荒原空投：+' + res.coins + '金 +' + res.ore + '矿石');
+      } else {
+        app.sound.uiBack(); showToast(this, '空投冷却中');
+      }
+      return;
+    }
     if (p === 'claim' && this.hit(L.claimBtn, x, y)) {
       const res = claimCamp(app.save, Date.now(), 1);
       if (res.ok) {
         app.sound.coin(); app.vibrate('medium');
-        showToast(this, '领取 +' + res.coins + '金' + (res.gems > 0 ? ' +' + res.gems + '钻' : '') + (res.tickets > 0 ? ' +' + res.tickets + '讨伐券' : ''));
+        showToast(this, '领取 +' + res.coins + '金' + (res.gems > 0 ? ' +' + res.gems + '钻' : '') + (res.ore > 0 ? ' +' + res.ore + '矿' : '') + (res.tickets > 0 ? ' +' + res.tickets + '券' : ''));
       } else { app.sound.uiBack(); showToast(this, '刚刚收过啦，再挂一会儿吧'); }
       return;
     }
@@ -147,18 +158,18 @@ export class Camp {
       const pend = L.pend;
       if (pend.quickFreeLeft > 0) {
         const res = quickPatrol(app.save, 'free', Date.now());
-        if (res.ok) { app.sound.coin(); showToast(this, '快速巡逻 +2h：+' + res.coins + '金' + (res.gems > 0 ? ' +' + res.gems + '钻' : '')); }
+        if (res.ok) { app.sound.coin(); showToast(this, '快速巡逻 +2h：+' + res.coins + '金' + (res.gems > 0 ? ' +' + res.gems + '钻' : '') + (res.ore > 0 ? ' +' + res.ore + '矿' : '')); }
       } else if (pend.quickAdLeft > 0 && app.platform.hasRewardedAd()) {
         app.sound.uiTap();
         app.platform.showRewardedAd().then(ok => {
           if (this.app.currentName !== 'camp') return;
           if (!ok) { showToast(this, '视频未看完，未获得收益'); return; }
           const res = quickPatrol(app.save, 'ad', Date.now());
-          if (res.ok) { app.sound.levelUp(); showToast(this, '快速巡逻 +2h：+' + res.coins + '金' + (res.gems > 0 ? ' +' + res.gems + '钻' : '')); }
+          if (res.ok) { app.sound.levelUp(); showToast(this, '快速巡逻 +2h：+' + res.coins + '金' + (res.gems > 0 ? ' +' + res.gems + '钻' : '') + (res.ore > 0 ? ' +' + res.ore + '矿' : '')); }
         });
       } else {
         const res = quickPatrol(app.save, 'gem', Date.now());
-        if (res.ok) { app.sound.coin(); showToast(this, '快速巡逻 +2h：+' + res.coins + '金' + (res.gems > 0 ? ' +' + res.gems + '钻' : '')); }
+        if (res.ok) { app.sound.coin(); showToast(this, '快速巡逻 +2h：+' + res.coins + '金' + (res.gems > 0 ? ' +' + res.gems + '钻' : '') + (res.ore > 0 ? ' +' + res.ore + '矿' : '')); }
         else { app.sound.uiBack(); showToast(this, '钻石不够，需要 ' + CAMP_QUICK_GEM_COST + ' 钻石'); }
       }
       return;
@@ -208,11 +219,10 @@ export class Camp {
     ctx.font = font(11 * s, 800);
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText('自动巡逻中 · ' + L.pend.stats.coinsPerHour + ' 金币/时', x + 14 * s, y + 18 * s);
-    const evolveLv = (app.save.data.talents && app.save.data.talents.evolve) || 0;
-    const form = HERO_FORMS[Math.min(HERO_FORMS.length - 1, Math.floor(evolveLv / 3))] || HERO_FORMS[0];
+    const gPct = L.pend.stats.garrisonBonusPct || 0;
     ctx.textAlign = 'right';
-    ctx.fillStyle = form.color;
-    ctx.fillText(form.name, x + w - 14 * s, y + 18 * s);
+    ctx.fillStyle = gPct > 0 ? '#ffe27a' : C.creamDim;
+    ctx.fillText('驻守 +' + gPct + '% · 矿石 ' + (app.save.data.ore || 0), x + w - 14 * s, y + 18 * s);
 
     // 自动挥舞链锤（绕脑核旋转）
     const a = this.t * 3.8;
@@ -256,11 +266,16 @@ export class Camp {
       ctx.restore();
     }
 
-    // 右侧营地宝箱
+    // 右侧营地宝箱与定时空投按钮
     const chestX = x + w - 42 * s, chestY = cy + 6 * s;
     ctx.fillStyle = 'rgba(255,214,102,0.18)';
     ctx.beginPath(); ctx.arc(chestX, chestY, 22 * s + Math.sin(this.t * 4) * 3 * s, 0, Math.PI * 2); ctx.fill();
     drawIcon(ctx, 'trophy', chestX, chestY, 13 * s, '#ffe27a');
+    if (L.pend.airdropReady) {
+      const ab = L.airdropBtn;
+      const pulse = Math.sin(this.t * 6) * 1.5 * s;
+      brassButton(ctx, ab.x, ab.y + pulse, ab.w, ab.h, '领取空投', this.press === 'airdrop' ? 1 : 0, { size: 10.5 * s, radius: 12 * s });
+    }
 
     // 飞入宝箱的金币与打击火花
     for (const c of this.simCoins) {
@@ -300,7 +315,7 @@ export class Camp {
     const cols = [
       { icon: 'coin', col: '#ffe27a', val: '+' + p.coins, sub: p.stats.coinsPerHour + '/时' },
       { icon: 'gem', col: '#68d4ff', val: '+' + p.gems, sub: '下次 ' + fmtDur(p.nextGemIn) },
-      { icon: 'trophy', col: p.chests > 0 ? '#6fd66b' : '#d0c4ff', val: p.chests + '/' + CAMP_MAX_CHESTS, sub: p.chests >= CAMP_MAX_CHESTS ? '已满速领' : '下箱 ' + fmtDur(p.nextChestIn) },
+      { icon: 'trophy', col: p.chests > 0 ? '#6fd66b' : '#d0c4ff', val: p.chests + '/' + CAMP_MAX_CHESTS, sub: p.estOre > 0 ? ('含 ~' + p.estOre + ' 矿石') : (p.chests >= CAMP_MAX_CHESTS ? '已满速领' : '下箱 ' + fmtDur(p.nextChestIn)) },
     ];
     cols.forEach((it, i) => {
       const cw = (w - 28 * s) / 3;

@@ -347,3 +347,54 @@ test('主线三难度解锁与首通钻石、老存档迁移及特色模式次�
   assert.equal(meta.modeTriesLeft('bossrush', day), 2);
   assert.equal(meta.modeTriesLeft('bossrush', day + 86400000), 2, '跨天应当重置免费次数');
 });
+
+import { codexList, claimCodex, claimAllCodex, codexUnclaimedCount } from '../src/game/codex.js';
+
+test('神锤购买、1~5 星锻造与矿石消耗（0 星保持 ballMods 不变）', () => {
+  const { meta, save } = fresh();
+  save.data.coins = 100000;
+  save.data.gems = 20;
+  assert.equal(meta.buyBall('void').reason, 'no-gems');
+  save.data.gems = 50;
+  assert.equal(meta.buyBall('void').ok, true);
+  assert.equal(meta.ownBall('void'), true);
+  assert.equal(save.data.gems, 10);
+  // 0 星返回原对象引用内容（初始生锈铁锤为 {}）
+  assert.deepEqual(meta.ballMods(), {});
+  meta.equipBall('void');
+  assert.deepEqual(meta.ballMods(), { atk: 0.12 });
+  // 矿石不足不能升星
+  assert.equal(meta.upgradeBallStar('void').reason, 'no-ore');
+  save.data.ore = 200;
+  assert.deepEqual(meta.upgradeBallStar('void'), { ok: true, star: 1 });
+  assert.equal(meta.ballStar('void'), 1);
+  assert.ok(meta.ballMods().atk > 0.12 + 0.06);
+});
+
+test('每日活跃度宝箱与末日图鉴批量领钻', () => {
+  const { meta, save } = fresh();
+  const day = new Date(2026, 11, 20, 12, 0).getTime();
+  assert.equal(meta.activityState(day).pts, 0);
+  meta.addActivity(65, day);
+  assert.equal(meta.claimActivityChest(0, day).ok, true);
+  assert.equal(meta.claimActivityChest(0, day).reason, 'claimed');
+  assert.equal(meta.claimActivityChest(1, day).ok, true);
+  assert.equal(meta.claimActivityChest(2, day).reason, 'not-ready');
+  assert.ok(save.data.ore >= 9 && save.data.gems >= 8);
+  // 跨天重置
+  assert.equal(meta.activityState(day + 86400000).pts, 0);
+
+  // 图鉴：finishRun 记录遭遇条目，首次可领钻
+  meta.finishRun({ wave: 5, kills: 10, coins: 20, relicsSeen: ['sharp', 'chain'], zombiesSeen: ['basic', 'pot'], bossesSeen: ['tyrant'] });
+  assert.equal(codexUnclaimedCount(save.data), 5);
+  const g0 = save.data.gems;
+  const r1 = claimCodex(save, 'z:basic');
+  assert.equal(r1.ok, true);
+  assert.equal(save.data.gems, g0 + 5);
+  assert.equal(claimCodex(save, 'z:basic').reason, 'claimed');
+  const all = claimAllCodex(save);
+  assert.equal(all.ok, true);
+  assert.equal(all.count, 4);
+  assert.equal(all.gems, 20);
+  assert.equal(codexList(save.data, 'bosses').find(x => x.id === 'tyrant').claimed, true);
+});

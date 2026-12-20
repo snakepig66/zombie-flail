@@ -45,11 +45,18 @@ export class Settings {
     });
   }
 
-  // 「重新开始」按钮：排在第四行下面，比原来整体下移一行
+  // 暴走释放方式行（不改变 rows() 以保持原有单测断言兼容）
+  overdriveRow(app) {
+    const b = this.frame.body(app);
+    const s = scaleOf(app.w, app.h);
+    return { x: b.x, y: b.y + 344 * s, w: b.w, h: 44 * s };
+  }
+
+  // 「重新开始」按钮：排在暴走方式行下面（320x568 下仍完整留在版本信息上方）
   resetBtn(app) {
     const b = this.frame.body(app);
     const s = scaleOf(app.w, app.h);
-    return { x: b.x + 20 * s, y: b.y + ROW_KEYS.length * 84 * s + 30 * s, w: b.w - 40 * s, h: 50 * s };
+    return { x: b.x + 20 * s, y: b.y + 398 * s, w: b.w - 40 * s, h: 44 * s };
   }
 
   update(dt) { updateToast(this, dt); }
@@ -62,6 +69,7 @@ export class Settings {
     // 先认两段式选择：点的是哪一段就记哪一段
     for (const g of this.segments(app)) if (hit(g)) { this.press = 'seg:' + g.key; return; }
     for (const r of this.rows(app)) if (hit(r)) { this.press = r.key === 'control' ? null : r.key; return; }
+    if (hit(this.overdriveRow(app))) { this.press = 'overdriveMode'; return; }
     if (hit(this.resetBtn(app))) this.press = 'reset';
   }
 
@@ -95,6 +103,10 @@ export class Settings {
       // 操作方式：点哪一段就设成哪个值
       st.control = seg.key;
       app.sound.uiTap();
+    } else if (p === 'overdriveMode' && hit(this.overdriveRow(app))) {
+      st.overdriveMode = st.overdriveMode === 'manual' ? 'auto' : 'manual';
+      app.sound.uiTap();
+      showToast(this, st.overdriveMode === 'manual' ? '暴走已设为手动释放' : '暴走已设为自动释放');
     } else if (p === 'reset' && hit(this.resetBtn(app))) {
       if (this.confirming) {
         app.save.reset();
@@ -123,6 +135,16 @@ export class Settings {
     const rows = this.rows(app);
     for (const r of rows.slice(0, TOGGLES.length)) this.row(ctx, r, labels[r.key], notes[r.key], st[r.key], s);
     this.controlRow(ctx, rows[TOGGLES.length], st.control, s);
+    // 暴走释放方式切换行
+    const od = this.overdriveRow(app);
+    const manual = st.overdriveMode === 'manual';
+    woodPanel(ctx, od.x, od.y, od.w, od.h, { radius: 12, shadow: false, top: manual ? '#28446c' : undefined, bottom: manual ? '#152244' : undefined });
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = C.cream; ctx.font = font(14 * s, 800);
+    ctx.fillText('暴走释放', od.x + 18 * s, od.y + od.h / 2 + 0.5);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = manual ? '#8fe3ff' : C.brassLight; ctx.font = font(12.5 * s, 800);
+    ctx.fillText(manual ? '手动（右下角按钮）' : '自动（满槽立即触发）', od.x + od.w - 18 * s, od.y + od.h / 2 + 0.5);
     // 清空存档
     const rb = this.resetBtn(app);
     ctx.textAlign = 'center';

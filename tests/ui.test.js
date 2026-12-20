@@ -302,5 +302,6 @@ test('宽屏与矮屏下结算/复活/暂停弹层和升级卡片都完整留在
   pScene.result = { won: false, wave: 1, kills: 0, level: 1, coins: 0, maxCombo: 0, lines: [] };
   const pr = overlayRects(pScene);
   assert.equal(pr.s, 390 / 375);
-  assert.ok(Math.abs(pr.panel.h - 418 * (390 / 375)) < 0.01);
+  // 含战报亮点条后标准竖屏面板高度为 444 * (390 / 375)
+  assert.ok(Math.abs(pr.panel.h - 444 * (390 / 375)) < 0.01);
 });

@@ -9,7 +9,8 @@ import { drawIcon } from '../ui/icons.js';
 import { drawSprite, drawBackdrop } from '../ui/sprites.js';
 import { Particles } from '../core/particles.js';
 import { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, DIFFICULTIES, DIFFICULTY_BY_ID } from '../game/data.js';
-import { campPending } from '../game/idle.js';
+import { campPending, claimCamp } from '../game/idle.js';
+import { codexUnclaimedCount } from '../game/codex.js';
 import { Swing } from '../game/swing.js';
 import { pendingChallenge } from '../game/challenge.js';
 import { dailyLeft } from '../game/daily.js';
@@ -24,9 +25,17 @@ export class Home {
     this.trail = [];
     this.startDemo();
     const app = this.app;
-    // 离线奖励：离开超过 5 分钟才提示
-    const off = app.meta.offlineReward();
-    if (off) this.note = { kind: 'offline', title: '离线奖励', text: '你离开了 ' + Math.round(off.seconds / 60) + ' 分钟，链锤帮你搜刮了', amount: off.coins, t: 0 };
+    // 统一离线回流战报：合并原离线奖励至「营地巡逻」（离开满 30 分钟且营地有收益时弹出）
+    const campInfo = campPending(app.save, Date.now());
+    const away = (Date.now() - (app.save.data.lastSeen || Date.now())) / 1000;
+    if (away >= 1800 && campInfo.coins > 0) {
+      this.note = {
+        kind: 'camp', title: '营地巡逻战报',
+        text: '你离开了 ' + Math.round(away / 60) + ' 分钟，营地攒下了补给',
+        hint: '金币 +' + campInfo.coins + (campInfo.gems > 0 ? ' · 钻石 +' + campInfo.gems : '') + (campInfo.chests > 0 ? ' · 宝箱 ' + campInfo.chests : ''),
+        t: 0,
+      };
+    }
     // 好友挑战：存档里有还没赢过的挑战时，弹一张横幅；之后标题区里留一行入口
     this.challenge = pendingChallenge(app.save);
     if (!this.note && this.challenge && !this.challenge.dismissed) this.note = this.challengeNote();
@@ -112,8 +121,9 @@ export class Home {
       entries: rect,
       // 标题区里「好友挑战」那一行的可点范围（只在有未完成的挑战时用）
       challenge: { x: side + cw * 0.18, y: heroY + heroH * 0.2 + 38 * s, w: cw * 0.64, h: 28 * s },
-      board: { x: side, y: rowY, w: cw, h: rowH },
-      achievements: { x: side, y: rowY, w: cw * 0.49, h: rowH },
+      achievements: { x: side, y: rowY, w: (cw - 16 * s) / 3, h: rowH },
+      codex: { x: side + (cw - 16 * s) / 3 + 8 * s, y: rowY, w: (cw - 16 * s) / 3, h: rowH },
+      board: { x: side + ((cw - 16 * s) / 3 + 8 * s) * 2, y: rowY, w: (cw - 16 * s) / 3, h: rowH },
       settings: { x: cap > 0 ? w - cap - 44 * s : side + cw - 40 * s, y: top + 8, w: 40 * s, h: 40 * s },
     };
   }
@@ -199,7 +209,7 @@ export class Home {
     this.press = null;
     this.notePress = null;
     if (this.note) {
-      if (this.note.kind === 'challenge') {
+      if (this.note.kind === 'challenge' || this.note.kind === 'camp') {
         const b = this.noteButtons();
         if (this.hit(b.accept, x, y)) this.notePress = 'accept';
         else if (this.hit(b.later, x, y)) this.notePress = 'later';
@@ -210,7 +220,8 @@ export class Home {
     else if (this.hit(L.freeAd, x, y)) this.press = 'freead';
     else if (this.hit(L.settings, x, y)) this.press = 'settings';
     else if (this.hit(L.achievements, x, y)) this.press = 'achievements';
-    else if (this.hit(L.board, x, y) && x > L.achievements.x + L.achievements.w) this.press = 'board';
+    else if (this.hit(L.codex, x, y)) this.press = 'codex';
+    else if (this.hit(L.board, x, y)) this.press = 'board';
     else if (this.challenge && this.hit(L.challenge, x, y)) this.press = 'challenge';
     else {
       for (const d of L.diffPills) if (this.hit(d, x, y)) { this.press = 'diff:' + d.id; return; }
@@ -227,7 +238,18 @@ export class Home {
       const np = this.notePress;
       this.notePress = null;
       const app = this.app;
-      if (this.note.kind === 'challenge') {
+      if (this.note.kind === 'camp') {
+        const b = this.noteButtons();
+        if (np === 'accept' && this.hit(b.accept, x, y)) {
+          this.note = null;
+          app.sound.uiTap();
+          app.go('camp');
+        } else if (np === 'later' && this.hit(b.later, x, y)) {
+          claimCamp(app.save, Date.now(), 1);
+          app.sound.coin();
+          this.note = this.challenge && !this.challenge.dismissed ? this.challengeNote() : null;
+        }
+      } else if (this.note.kind === 'challenge') {
         const b = this.noteButtons();
         if (np === 'accept' && this.hit(b.accept, x, y)) { this.note = null; this.startChallenge(); }
         else if (np === 'later' && this.hit(b.later, x, y)) {
@@ -248,13 +270,12 @@ export class Home {
     else if (p === 'start') target = L.start;
     else if (p === 'freead') target = L.freeAd;
     else if (p === 'achievements') target = L.achievements;
+    else if (p === 'codex') target = L.codex;
     else if (p === 'board') target = L.board;
     else if (p === 'challenge') target = L.challenge;
     else if (p.indexOf('diff:') === 0) target = L.diffPills.find(o => o.id === p.slice(5));
     else if (p.indexOf('mode:') === 0) target = L.modePills.find(o => o.id === p.slice(5));
     else target = L.entries.find(e => e.id === p);
-    // 排行榜只占这一行的右半边
-    if (p === 'board' && x <= L.achievements.x + L.achievements.w) return;
     if (!this.hit(target, x, y)) return;
     const app = this.app;
     if (p.indexOf('diff:') === 0) {
@@ -395,43 +416,37 @@ export class Home {
     // ---- 四个入口 ----
     for (const e of L.entries) this.entry(ctx, e, this.press === e.id);
 
-    // ---- 底部一行：成就 ----
+    // ---- 底部一行：成就 / 末日图鉴 / 排行榜 ----
     if (L.achievements.h > 30) {
-      const a = L.achievements;
-      ctx.save();
-      ctx.globalAlpha = this.press === 'achievements' ? 0.7 : 1;
-      woodPanel(ctx, a.x, a.y, a.w, a.h, { radius: 12 * s, shadow: false });
-      medallion(ctx, a.x + 22 * s, a.y + a.h / 2, 13 * s, 'rgba(201,150,46,0.7)');
-      drawIcon(ctx, 'trophy', a.x + 22 * s, a.y + a.h / 2, 8 * s, C.brassLight);
-      ctx.fillStyle = C.cream;
-      ctx.font = font(15 * s, 700);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('成就', a.x + 42 * s, a.y + a.h / 2 + 1);
+      const drawFoot = (rect, id, icon, label, badge, countTxt) => {
+        ctx.save();
+        ctx.globalAlpha = this.press === id ? 0.7 : 1;
+        woodPanel(ctx, rect.x, rect.y, rect.w, rect.h, { radius: 12 * s, shadow: false });
+        medallion(ctx, rect.x + 19 * s, rect.y + rect.h / 2, 12 * s, 'rgba(201,150,46,0.7)');
+        drawIcon(ctx, icon, rect.x + 19 * s, rect.y + rect.h / 2, 7.2 * s, C.brassLight);
+        ctx.fillStyle = C.cream;
+        ctx.font = font(fitText(ctx, label, rect.w - (countTxt ? 58 : 38) * s, 13, 800, s), 800, s);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, rect.x + 35 * s, rect.y + rect.h / 2 + 0.5);
+        if (countTxt) {
+          ctx.fillStyle = C.creamDim;
+          ctx.font = font(10 * s, 600);
+          ctx.textAlign = 'right';
+          ctx.fillText(countTxt, rect.x + rect.w - 8 * s, rect.y + rect.h / 2 + 0.5);
+        }
+        if (badge) {
+          const k = 0.55 + Math.sin(this.t * 5) * 0.45;
+          ctx.fillStyle = 'rgba(255,90,78,' + (0.5 + k * 0.5).toFixed(2) + ')';
+          ctx.beginPath(); ctx.arc(rect.x + rect.w - 7 * s, rect.y + 7 * s, 3.6 * s, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+      };
       const list = app.meta.achievementList();
-      ctx.fillStyle = C.creamDim;
-      ctx.font = font(13 * s, 400);
-      ctx.textAlign = 'right';
-      ctx.fillText(list.filter(x => x.done).length + ' / ' + list.length, a.x + a.w - 12 * s, a.y + a.h / 2 + 1);
-      ctx.restore();
-    }
-
-    // ---- 排行榜 ----
-    if (L.board.h > 30 && L.board.w > L.achievements.w + 20) {
-      const b = L.board;
-      const bx = L.achievements.x + L.achievements.w + 8 * s;
-      const bw = b.x + b.w - bx;
-      ctx.save();
-      ctx.globalAlpha = this.press === 'board' ? 0.7 : 1;
-      woodPanel(ctx, bx, b.y, bw, b.h, { radius: 12 * s, shadow: false });
-      medallion(ctx, bx + 22 * s, b.y + b.h / 2, 13 * s, 'rgba(201,150,46,0.7)');
-      drawIcon(ctx, 'star', bx + 22 * s, b.y + b.h / 2, 8 * s, C.brassLight);
-      ctx.fillStyle = C.cream;
-      ctx.font = font(15 * s, 700);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('排行榜', bx + 42 * s, b.y + b.h / 2 + 1);
-      ctx.restore();
+      drawFoot(L.achievements, 'achievements', 'trophy', '成就', false, list.filter(x => x.done).length + '/' + list.length);
+      const codexReady = codexUnclaimedCount(app.save.data);
+      drawFoot(L.codex, 'codex', 'book', '图鉴', codexReady > 0, codexReady > 0 ? '+' + codexReady : '');
+      drawFoot(L.board, 'board', 'star', '排行', false, '');
     }
 
     // ---- 设置按钮 ----
@@ -649,9 +664,11 @@ export class Home {
   noteBox(ctx, L) {
     const w = this.app.w, h = this.app.h, s = L.s;
     const isCh = this.note.kind === 'challenge';
+    const isCamp = this.note.kind === 'camp';
+    const twoBtn = isCh || isCamp;
     ctx.fillStyle = 'rgba(2,3,12,0.66)';
     ctx.fillRect(0, 0, w, h);
-    const bw = L.cw * 0.82, bh = (isCh ? 252 : 176) * s;
+    const bw = L.cw * 0.82, bh = (twoBtn ? 252 : 176) * s;
     const bx = (w - bw) / 2, by = (h - bh) / 2;
     woodPanel(ctx, bx, by, bw, bh, { rivets: true });
     ctx.textAlign = 'center';
@@ -660,14 +677,14 @@ export class Home {
     ctx.fillStyle = C.cream;
     // 文字太长时缩小字号，保证完整显示
     ctx.font = font(fitText(ctx, this.note.text, bw - 28 * s, 15, 400, s), 400, s);
-    ctx.fillText(this.note.text, w / 2, by + (isCh ? 80 : 76) * s);
-    if (isCh) {
-      ctx.fillStyle = C.creamDim;
-      ctx.font = font(fitText(ctx, this.note.hint, bw - 28 * s, 13, 400, s), 400, s);
+    ctx.fillText(this.note.text, w / 2, by + (twoBtn ? 80 : 76) * s);
+    if (twoBtn) {
+      ctx.fillStyle = isCamp ? '#ffe27a' : C.creamDim;
+      ctx.font = font(fitText(ctx, this.note.hint, bw - 28 * s, 13, isCamp ? 800 : 400, s), isCamp ? 800 : 400, s);
       ctx.fillText(this.note.hint, w / 2, by + 106 * s);
       const b = this.noteButtons();
-      brassButton(ctx, b.accept.x, b.accept.y, b.accept.w, b.accept.h, '接受挑战', this.notePress === 'accept' ? 1 : 0, { size: 18 * s });
-      woodButton(ctx, b.later.x, b.later.y, b.later.w, b.later.h, '以后再说', this.notePress === 'later' ? 1 : 0, { size: 14 * s });
+      brassButton(ctx, b.accept.x, b.accept.y, b.accept.w, b.accept.h, isCamp ? '前往双倍领取' : '接受挑战', this.notePress === 'accept' ? 1 : 0, { size: 17 * s });
+      woodButton(ctx, b.later.x, b.later.y, b.later.w, b.later.h, isCamp ? '直接领取' : '以后再说', this.notePress === 'later' ? 1 : 0, { size: 14 * s });
       return;
     }
     if (this.note.amount != null) {

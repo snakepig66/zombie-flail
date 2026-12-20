@@ -130,6 +130,42 @@ export function rerollRect(scene) {
   return { x: (app.w - w) / 2, y: clipBottom + 7 * s, w, h };
 }
 
+// 手动暴走按钮：右下角圆形大招键（仅手动模式且能量攒满时亮起可点）
+export function overdriveBtnRect(scene) {
+  const app = scene.app;
+  const s = playScale(app);
+  const r = 30 * s;
+  return { x: app.w - Math.max(14, app.w * 0.04) - r * 2, y: app.h - app.safeBottom - r * 2 - 22 * s, w: r * 2, h: r * 2, r };
+}
+
+// 非阻塞黑市契约横幅与两个选项卡片位置（贴在顶部 HUD 下方，不影响摇杆操作）
+export function contractRects(scene) {
+  const app = scene.app;
+  const s = playScale(app);
+  const g = scene.game;
+  const offer = g && g.contractOffer;
+  if (!offer || !offer.choices || !offer.choices.length) return null;
+  const w = Math.min(app.w - 24 * s, 350 * s);
+  const h = 84 * s;
+  const x = (app.w - w) / 2;
+  const y = app.safeTop + 92 * s;
+  const gap = 8 * s;
+  const cw = (w - 24 * s - gap) / 2;
+  return {
+    panel: { x, y, w, h },
+    close: { x: x + w - 26 * s, y: y + 4 * s, w: 22 * s, h: 20 * s },
+    cards: offer.choices.map((id, i) => ({ id, x: x + 12 * s + i * (cw + gap), y: y + 26 * s, w: cw, h: 48 * s })),
+  };
+}
+
+// 暂停面板内暴走模式切换胶囊位置
+export function pauseOverdriveRect(scene) {
+  const R = overlayRects(scene);
+  const s = R.s;
+  const w = 132 * s, h = 24 * s;
+  return { x: (scene.app.w - w) / 2, y: R.panel.y + 198 * s, w, h };
+}
+
 // 弹层上的按钮位置
 export function overlayRects(scene) {
   const app = scene.app;
@@ -137,14 +173,13 @@ export function overlayRects(scene) {
   const rows = scene.overlay === 'result' ? 2 + (canDouble ? 1 : 0) : 2;
   let baseH;
   if (scene.overlay === 'result') {
-    // 面板高度按内容撑开：金币行下面可能有成就、每日挑战、好友挑战几行，按钮数量也随广告入口变化。
-    // 这样在没有广告入口的小屏手机上不会留下一大块空白，有广告入口时也不会把金币行压住。
+    // 面板高度按内容撑开：金币行下面可能有战报亮点条、成就、每日挑战、好友挑战几行，按钮数量也随广告入口变化。
     const res = scene.result;
     const nLines = res && res.lines ? res.lines.length : 0;
-    const baseEnd = nLines ? 268 + nLines * 32 : 258;
+    const baseEnd = nLines ? 294 + nLines * 32 : 284;
     baseH = baseEnd + 20 + rows * 52 + (rows - 1) * 12 + 24;
   } else if (scene.overlay === 'pause') {
-    baseH = scene.game && scene.game.stats ? 356 : 230;
+    baseH = scene.game && scene.game.stats ? 386 : 230;
   } else {
     baseH = scene.overlay === 'revive' ? 360 : 230;
   }

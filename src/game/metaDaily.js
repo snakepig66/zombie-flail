@@ -3,7 +3,7 @@
 
 import { Meta } from './meta.js';
 import { Save } from '../core/save.js';
-import { QUEST_BY_ID, ACHIEVEMENTS, CHECKIN, FREE_AD_COINS, DIFFICULTY_BY_ID } from './data.js';
+import { QUEST_BY_ID, ACHIEVEMENTS, CHECKIN, FREE_AD_COINS, DIFFICULTY_BY_ID, ACTIVITY_CHESTS } from './data.js';
 import { statValue, talentPower, talentResonance } from './metaValues.js';
 
 const DAILY_GEMS_COST = 10;   // 补签一次要花的钻石
@@ -33,6 +33,57 @@ Meta.prototype.reportRun = function (runQuests) {
   this.save.mark();
 };
 
+// ---- 每日活跃度宝箱 ----
+
+Meta.prototype.activityState = function (now) {
+  const d = this.data;
+  const today = Save.dayKey(now);
+  if (!d.activity || typeof d.activity !== 'object') d.activity = { day: today, pts: 0, claimed: [] };
+  if (d.activity.day !== today) {
+    d.activity.day = today;
+    d.activity.pts = 0;
+    d.activity.claimed = [];
+    this.save.mark();
+  }
+  if (!Array.isArray(d.activity.claimed)) d.activity.claimed = [];
+  return {
+    pts: Math.max(0, d.activity.pts || 0),
+    claimed: d.activity.claimed.slice(),
+    chests: ACTIVITY_CHESTS.map((c, i) => ({
+      ...c, index: i,
+      ready: (d.activity.pts || 0) >= c.pts && d.activity.claimed.indexOf(i) < 0,
+      done: d.activity.claimed.indexOf(i) >= 0,
+    })),
+  };
+};
+
+Meta.prototype.addActivity = function (pts, now) {
+  if (!pts || pts <= 0) return;
+  const d = this.data;
+  this.activityState(now);
+  d.activity.pts = Math.min(100, (d.activity.pts || 0) + Math.round(pts));
+  this.save.mark();
+};
+
+Meta.prototype.claimActivityChest = function (idx, now) {
+  const def = ACTIVITY_CHESTS[idx];
+  if (!def) return { ok: false, reason: 'bad-chest' };
+  const st = this.activityState(now);
+  if (st.claimed.indexOf(idx) >= 0) return { ok: false, reason: 'claimed' };
+  if (st.pts < def.pts) return { ok: false, reason: 'not-ready' };
+  this.data.activity.claimed.push(idx);
+  if (def.coins) this.save.addCoins(def.coins);
+  if (def.gems) this.save.addGems(def.gems);
+  if (def.ore) this.save.addOre(def.ore);
+  if (def.tickets) {
+    const m = this.modeState(now);
+    m.bossrushBonus = (m.bossrushBonus || 0) + def.tickets;
+  }
+  this.save.mark();
+  this.save.save();
+  return { ok: true, reward: def };
+};
+
 Meta.prototype.claimQuest = function (id) {
   const d = this.data;
   const q = QUEST_BY_ID[id];
@@ -41,6 +92,7 @@ Meta.prototype.claimQuest = function (id) {
   if ((d.quests[id] || 0) < q.target) return { ok: false, reason: 'not-done' };
   d.questsClaimed.push(id);
   this.save.addCoins(q.reward);
+  this.addActivity(25);
   this.save.save();
   return { ok: true, coins: q.reward };
 };
@@ -188,6 +240,18 @@ Meta.prototype.finishRun = function (result) {
     bestWaveRun: result.wave || 0, bestCombo: result.maxCombo || 0,
     pickups: result.pickups || 0, relics: result.relics || 0, runs: 1,
   });
+  this.addActivity(result.fair ? 20 : 15);
+  // 记录末日图鉴已遇见条目
+  const mergeUnique = (arrName, items) => {
+    if (!Array.isArray(items) || !items.length) return;
+    if (!Array.isArray(d[arrName])) d[arrName] = [];
+    for (const id of items) {
+      if (id && d[arrName].indexOf(id) < 0) d[arrName].push(id);
+    }
+  };
+  mergeUnique('relicsSeen', result.relicsSeen);
+  mergeUnique('zombiesSeen', result.zombiesSeen);
+  mergeUnique('bossesSeen', result.bossesSeen);
   this.save.save();
   return { coins, firstClearGems, achievements: this.claimAchievements() };
 };
