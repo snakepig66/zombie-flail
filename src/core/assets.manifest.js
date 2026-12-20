@@ -34,10 +34,15 @@ export const ASSET_FILES = {
   "share_card": "share_card.jpg",
   "zombie_bag": "zombie_bag.png",
   "zombie_basic": "zombie_basic.png",
+  "zombie_bomber": "zombie_bomber.png",
   "zombie_ghost": "zombie_ghost.png",
+  "zombie_healer": "zombie_healer.png",
+  "zombie_jumper": "zombie_jumper.png",
   "zombie_king": "zombie_king.png",
   "zombie_pot": "zombie_pot.png",
   "zombie_runner": "zombie_runner.png",
+  "zombie_shielder": "zombie_shielder.png",
   "zombie_small": "zombie_small.png",
+  "zombie_spitter": "zombie_spitter.png",
   "zombie_twin": "zombie_twin.png"
 };

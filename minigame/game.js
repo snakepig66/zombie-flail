@@ -1722,11 +1722,16 @@ const ASSET_FILES = {
   "share_card": "share_card.jpg",
   "zombie_bag": "zombie_bag.png",
   "zombie_basic": "zombie_basic.png",
+  "zombie_bomber": "zombie_bomber.png",
   "zombie_ghost": "zombie_ghost.png",
+  "zombie_healer": "zombie_healer.png",
+  "zombie_jumper": "zombie_jumper.png",
   "zombie_king": "zombie_king.png",
   "zombie_pot": "zombie_pot.png",
   "zombie_runner": "zombie_runner.png",
+  "zombie_shielder": "zombie_shielder.png",
   "zombie_small": "zombie_small.png",
+  "zombie_spitter": "zombie_spitter.png",
   "zombie_twin": "zombie_twin.png"
 };
 
@@ -8803,6 +8808,7 @@ const Z_BOSS = { skin: '#93b07e', dark: '#151f10', cloth: '#3b2a52', headK: 0.52
 const SPRITE_H = {
   zombie_basic: 2.7, zombie_pot: 2.7, zombie_bag: 2.9, zombie_twin: 2.7,
   zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6, zombie_ghost: 2.7,
+  zombie_bomber: 2.75, zombie_shielder: 2.8, zombie_healer: 2.9, zombie_spitter: 2.75, zombie_jumper: 2.95,
 };
 function zombieKey(sh, kind) {
   if (sh.boss) return 'zombie_king';
@@ -8810,6 +8816,11 @@ function zombieKey(sh, kind) {
   if (kind === 'split') return 'zombie_twin';
   if (kind === 'dash') return 'zombie_runner';
   if (kind === 'ghost') return 'zombie_ghost';
+  if (kind === 'bomber') return 'zombie_bomber';
+  if (kind === 'shielder') return 'zombie_shielder';
+  if (kind === 'healer') return 'zombie_healer';
+  if (kind === 'spitter') return 'zombie_spitter';
+  if (kind === 'jumper') return 'zombie_jumper';
   if (kind === 'shard' || sh.minion) return 'zombie_small';
   // 铁锅僵尸：壳还在的时候戴锅，壳碎了露出本来的样子
   return num(sh.shell, 0) > 0 ? 'zombie_pot' : 'zombie_basic';
@@ -8970,9 +8981,8 @@ function drawShot(ctx, scene, sh) {
     : sh.minion ? Z_MINION
     : Z_BASIC;
   const key = zombieKey(sh, kind);
-  // 尚未配贴图的特殊僵尸走专属程序化造型，已配贴图（如幽灵）优先画贴图
-  const custom = kind === 'bomber' || kind === 'spitter' || kind === 'shielder' || kind === 'healer' || kind === 'jumper';
-  const img = custom ? null : assetOf(scene, key);
+  // 全部僵尸种类均优先画对应 PNG 贴图，缺图时回退程序化造型
+  const img = assetOf(scene, key);
   const jumpZ = kind === 'jumper' ? Math.max(0, num(sh.jumpZ, 0)) : 0;
   ctx.save();
   ctx.translate(sh.x, sh.y);
@@ -12579,7 +12589,7 @@ class Talents {
       case 'bossbane': return Talents.lineText('对Boss/精英伤害', 6, eff, t.max, lv);
       case 'aegis': return '开局保护 +' + fmtPct(eff * 6) + '% · ' + Talents.tierText('开局护盾', 5, 1, ' 层', lv, t.max);
       case 'revive_hp': return Talents.lineText('受击无敌/震退', 8, eff, t.max, lv);
-      case 'leech': return lv === 0 ? '累计击杀回血（每级加速 10%）' : '嗜血回血效率 +' + fmtPct(eff * 10) + '%';
+      case 'leech': return lv === 0 ? '击杀累计回血，每级加速 10%' : '嗜血回血效率 +' + fmtPct(eff * 10) + '%';
       case 'whip': return lv === 0 ? '甩鞭伤害 +6%、窗口 +4% / 级' : '甩鞭伤害 +' + fmtPct(eff * 6) + '%，窗口 +' + fmtPct(eff * 4) + '%';
       case 'knock': return Talents.lineText('击飞/撞墙伤害', 8, eff, t.max, lv);
       case 'xp': return Talents.lineText('经验获取', 5, eff, t.max, lv);
@@ -14995,7 +15005,12 @@ class Codex {
     } else if (e.tab === 'bosses') {
       if (!drawSprite(ctx, app.assets, 'zombie_king', ix, iy, 28 * s)) drawIcon(ctx, 'trophy', ix, iy, 10 * s, e.color);
     } else {
-      const zMap = { basic: 'zombie_basic', pot: 'zombie_pot', gold: 'zombie_bag', split: 'zombie_twin', dash: 'zombie_runner', ghost: 'zombie_ghost' };
+      const zMap = {
+        basic: 'zombie_basic', pot: 'zombie_pot', gold: 'zombie_bag', split: 'zombie_twin', dash: 'zombie_runner',
+        bomber: 'zombie_bomber', shielder: 'zombie_shielder', healer: 'zombie_healer', spitter: 'zombie_spitter',
+        jumper: 'zombie_jumper', ghost: 'zombie_ghost',
+        e_shield: 'zombie_shielder', e_healer: 'zombie_healer', e_bomber: 'zombie_bomber',
+      };
       const sk = zMap[e.id];
       if (!sk || !drawSprite(ctx, app.assets, sk, ix, iy, 28 * s)) {
         const ico = e.id === 'bomber' ? 'bolt' : e.id === 'healer' ? 'heart' : e.id.indexOf('e_') === 0 ? 'trophy' : 'star';

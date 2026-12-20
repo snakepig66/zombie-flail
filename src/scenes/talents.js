@@ -330,7 +330,7 @@ export class Talents {
       case 'bossbane': return Talents.lineText('对Boss/精英伤害', 6, eff, t.max, lv);
       case 'aegis': return '开局保护 +' + fmtPct(eff * 6) + '% · ' + Talents.tierText('开局护盾', 5, 1, ' 层', lv, t.max);
       case 'revive_hp': return Talents.lineText('受击无敌/震退', 8, eff, t.max, lv);
-      case 'leech': return lv === 0 ? '累计击杀回血（每级加速 10%）' : '嗜血回血效率 +' + fmtPct(eff * 10) + '%';
+      case 'leech': return lv === 0 ? '击杀累计回血，每级加速 10%' : '嗜血回血效率 +' + fmtPct(eff * 10) + '%';
       case 'whip': return lv === 0 ? '甩鞭伤害 +6%、窗口 +4% / 级' : '甩鞭伤害 +' + fmtPct(eff * 6) + '%，窗口 +' + fmtPct(eff * 4) + '%';
       case 'knock': return Talents.lineText('击飞/撞墙伤害', 8, eff, t.max, lv);
       case 'xp': return Talents.lineText('经验获取', 5, eff, t.max, lv);

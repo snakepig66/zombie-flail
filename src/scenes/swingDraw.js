@@ -793,6 +793,7 @@ const Z_BOSS = { skin: '#93b07e', dark: '#151f10', cloth: '#3b2a52', headK: 0.52
 const SPRITE_H = {
   zombie_basic: 2.7, zombie_pot: 2.7, zombie_bag: 2.9, zombie_twin: 2.7,
   zombie_runner: 2.8, zombie_small: 2.6, zombie_king: 2.6, zombie_ghost: 2.7,
+  zombie_bomber: 2.75, zombie_shielder: 2.8, zombie_healer: 2.9, zombie_spitter: 2.75, zombie_jumper: 2.95,
 };
 function zombieKey(sh, kind) {
   if (sh.boss) return 'zombie_king';
@@ -800,6 +801,11 @@ function zombieKey(sh, kind) {
   if (kind === 'split') return 'zombie_twin';
   if (kind === 'dash') return 'zombie_runner';
   if (kind === 'ghost') return 'zombie_ghost';
+  if (kind === 'bomber') return 'zombie_bomber';
+  if (kind === 'shielder') return 'zombie_shielder';
+  if (kind === 'healer') return 'zombie_healer';
+  if (kind === 'spitter') return 'zombie_spitter';
+  if (kind === 'jumper') return 'zombie_jumper';
   if (kind === 'shard' || sh.minion) return 'zombie_small';
   // 铁锅僵尸：壳还在的时候戴锅，壳碎了露出本来的样子
   return num(sh.shell, 0) > 0 ? 'zombie_pot' : 'zombie_basic';
@@ -960,9 +966,8 @@ function drawShot(ctx, scene, sh) {
     : sh.minion ? Z_MINION
     : Z_BASIC;
   const key = zombieKey(sh, kind);
-  // 尚未配贴图的特殊僵尸走专属程序化造型，已配贴图（如幽灵）优先画贴图
-  const custom = kind === 'bomber' || kind === 'spitter' || kind === 'shielder' || kind === 'healer' || kind === 'jumper';
-  const img = custom ? null : assetOf(scene, key);
+  // 全部僵尸种类均优先画对应 PNG 贴图，缺图时回退程序化造型
+  const img = assetOf(scene, key);
   const jumpZ = kind === 'jumper' ? Math.max(0, num(sh.jumpZ, 0)) : 0;
   ctx.save();
   ctx.translate(sh.x, sh.y);

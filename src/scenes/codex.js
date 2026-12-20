@@ -163,7 +163,12 @@ export class Codex {
     } else if (e.tab === 'bosses') {
       if (!drawSprite(ctx, app.assets, 'zombie_king', ix, iy, 28 * s)) drawIcon(ctx, 'trophy', ix, iy, 10 * s, e.color);
     } else {
-      const zMap = { basic: 'zombie_basic', pot: 'zombie_pot', gold: 'zombie_bag', split: 'zombie_twin', dash: 'zombie_runner', ghost: 'zombie_ghost' };
+      const zMap = {
+        basic: 'zombie_basic', pot: 'zombie_pot', gold: 'zombie_bag', split: 'zombie_twin', dash: 'zombie_runner',
+        bomber: 'zombie_bomber', shielder: 'zombie_shielder', healer: 'zombie_healer', spitter: 'zombie_spitter',
+        jumper: 'zombie_jumper', ghost: 'zombie_ghost',
+        e_shield: 'zombie_shielder', e_healer: 'zombie_healer', e_bomber: 'zombie_bomber',
+      };
       const sk = zMap[e.id];
       if (!sk || !drawSprite(ctx, app.assets, sk, ix, iy, 28 * s)) {
         const ico = e.id === 'bomber' ? 'bolt' : e.id === 'healer' ? 'heart' : e.id.indexOf('e_') === 0 ? 'trophy' : 'star';
