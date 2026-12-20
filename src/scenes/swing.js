@@ -569,6 +569,8 @@ export class SwingScene {
       wave: g.wave, kills: g.stats.kills, crits: g.stats.crits, bounces: g.stats.bounces,
       bosses: g.stats.bosses, maxCombo: g.maxCombo, coins: g.coinCount + extraCoins, won: g.cleared,
       relics: g.stats.relics, pickups: g.stats.pickups, shells: g.stats.shells,
+      synergies: g.stats.synergies || 0, contracts: g.stats.contracts || 0,
+      specialRuns: (this.mode === 'bossrush' || this.mode === 'goldrush') ? 1 : 0,
       seed: this.seed, fair: this.mode !== 'normal', difficulty: this.difficulty,
       relicsSeen: Object.keys(g.seenRelics || {}),
       zombiesSeen: Object.keys(g.seenZombies || {}),
@@ -737,6 +739,13 @@ export class SwingScene {
       g.setPointer(x, this.clampTouchY(y));
     }
     if (this.guide === 1) this.guide = 2;
+  }
+
+  onWheel(dy) {
+    if (!this.game || this.game.state !== 'levelup' || this.overlay) return;
+    const max = attrMaxScroll(this);
+    if (max <= 0) return;
+    this.attrScroll = Math.max(0, Math.min(max, (this.attrScroll || 0) + dy * 0.65));
   }
 
   onMove(x, y) {

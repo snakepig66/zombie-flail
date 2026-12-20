@@ -149,6 +149,12 @@ export function claimCampAirdrop(save, now, mult) {
   if (save.addOre) save.addOre(ore);
   else save.data.ore = (save.data.ore || 0) + ore;
   save.data.camp.lastAirdrop = ts;
+  if (!save.data.stats) save.data.stats = {};
+  save.data.stats.airdrops = (save.data.stats.airdrops || 0) + 1;
+  if (save.data.questsOrder && save.data.questsOrder.indexOf('q_airdrop') >= 0 && (!save.data.questsClaimed || save.data.questsClaimed.indexOf('q_airdrop') < 0)) {
+    if (!save.data.quests) save.data.quests = {};
+    save.data.quests.q_airdrop = (save.data.quests.q_airdrop || 0) + 1;
+  }
   addCampActivity(save, 10, ts);
   save.mark();
   save.save();

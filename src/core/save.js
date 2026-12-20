@@ -58,7 +58,7 @@ export function defaultSave() {
     // 成就：已完成的 id
     achievements: [],
     // 统计，供成就系统使用
-    stats: { crits: 0, bounces: 0, bosses: 0, revives: 0, maxCombo: 0, wavesCleared: 0, coinsEarned: 0, pickups: 0, ballsFired: 0, damageDealt: 0, runsWon: 0, tripleSame: 0, shells: 0 },
+    stats: { crits: 0, bounces: 0, bosses: 0, revives: 0, maxCombo: 0, wavesCleared: 0, coinsEarned: 0, pickups: 0, ballsFired: 0, damageDealt: 0, runsWon: 0, tripleSame: 0, shells: 0, synergies: 0, contracts: 0, airdrops: 0, specialRuns: 0 },
     // 设置
     // control：操作方式，'stick' 摇杆（默认）或 'direct' 直接按住
     // overdriveMode：暴走释放方式，'auto' 自动（默认）或 'manual' 手动

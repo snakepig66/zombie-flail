@@ -1372,4 +1372,21 @@ test('8 条流派共鸣与 synergyHint、4 关专属机制、黑市契约、手�
   assert.equal(gc.acceptContract(pickId), true);
   assert.equal(gc.contractOffer, null);
   assert.equal(gc.contracts[pickId], true);
+
+  // 第 9 波未选契约进入第 10 波（Boss 波）时自动收起，不遮挡 Boss 血条
+  gc.startWave(9);
+  assert.ok(gc.contractOffer);
+  gc.startWave(10);
+  assert.equal(gc.contractOffer, null);
+
+  // 砸碎招魂墓碑立即检查经验升级
+  g.startWave(6);
+  g.stageObjs = [];
+  g.spawnTomb();
+  const tomb = g.stageObjs[0];
+  tomb.hp = 1; tomb.hitCd = 0;
+  g.xp = xpNeed(g.level) - 1;
+  g.core.x = tomb.x; g.core.y = tomb.y; g.core.px = tomb.x - 10; g.core.py = tomb.y;
+  g.collideHead(g.core, 1600, 1);
+  assert.equal(g.state, 'levelup', '砸碎墓碑满经验后应当立刻弹出升级选择');
 });

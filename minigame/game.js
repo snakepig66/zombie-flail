@@ -153,6 +153,7 @@ class App {
       move: (x, y) => this.move(x, y),
       up: (x, y) => this.release(x, y),
       cancel: () => { this.pressed = false; if (this.current && this.current.onRelease) this.current.onRelease(-1, -1); },
+      wheel: dy => this.wheel(dy),
     });
   }
 
@@ -263,6 +264,17 @@ class App {
   release(x, y) {
     this.pressed = false;
     if (this.current && this.current.onRelease) this.current.onRelease(x, y);
+  }
+
+  // 鼠标滚轮滚动支持（网页桌面端）：场景可自定义 onWheel，否则自动驱动 PageFrame 列表滚动
+  wheel(dy) {
+    const cur = this.current;
+    if (!cur || !Number.isFinite(dy)) return;
+    if (typeof cur.onWheel === 'function') { cur.onWheel(dy); return; }
+    if (cur.frame && typeof cur.frame.scroll === 'number') {
+      const max = Math.max(0, cur.frame.maxScroll || 0);
+      cur.frame.scroll = Math.max(0, Math.min(max, cur.frame.scroll + dy * 0.65));
+    }
   }
 
   vibrate(kind) {
@@ -931,7 +943,7 @@ function defaultSave() {
     // 成就：已完成的 id
     achievements: [],
     // 统计，供成就系统使用
-    stats: { crits: 0, bounces: 0, bosses: 0, revives: 0, maxCombo: 0, wavesCleared: 0, coinsEarned: 0, pickups: 0, ballsFired: 0, damageDealt: 0, runsWon: 0, tripleSame: 0, shells: 0 },
+    stats: { crits: 0, bounces: 0, bosses: 0, revives: 0, maxCombo: 0, wavesCleared: 0, coinsEarned: 0, pickups: 0, ballsFired: 0, damageDealt: 0, runsWon: 0, tripleSame: 0, shells: 0, synergies: 0, contracts: 0, airdrops: 0, specialRuns: 0 },
     // 设置
     // control：操作方式，'stick' 摇杆（默认）或 'direct' 直接按住
     // overdriveMode：暴走释放方式，'auto' 自动（默认）或 'manual' 手动
@@ -1250,6 +1262,9 @@ const DAILY_QUESTS = [
   { id: 'q_relic', name: '选择 {n} 次链锤强化', stat: 'relics', target: 8, reward: 110 },
   { id: 'q_run', name: '完成 {n} 局游戏', stat: 'runs', target: 3, reward: 80 },
   { id: 'q_combo', name: '单局打出 {n} 连击', stat: 'bestCombo', target: 12, reward: 130 },
+  { id: 'q_syn', name: '觉醒 {n} 次流派共鸣', stat: 'synergies', target: 1, reward: 140 },
+  { id: 'q_airdrop', name: '领取 {n} 次营地空投', stat: 'airdrops', target: 1, reward: 100 },
+  { id: 'q_special', name: '参与 {n} 次特色模式', stat: 'specialRuns', target: 1, reward: 120 },
 ];
 const QUEST_BY_ID = {};
 for (const q of DAILY_QUESTS) QUEST_BY_ID[q.id] = q;
@@ -1284,6 +1299,12 @@ const ACHIEVEMENTS = [
   { id: 'a_coin', name: '小有积蓄', desc: '累计获得 10000 金币', stat: 'coinsEarned', target: 10000, coins: 500 },
   { id: 'a_talent', name: '精益求精', desc: '任意天赋升到 10 级', stat: 'maxTalent', target: 10, coins: 400 },
   { id: 'a_win', name: '通关！', desc: '撑过全部 15 波', stat: 'runsWon', target: 1, gems: 60 },
+  { id: 'a_codex1', name: '图鉴新手', desc: '末日图鉴收录 12 项', stat: 'codexSeen', target: 12, gems: 15 },
+  { id: 'a_codex2', name: '博物大师', desc: '末日图鉴收录 30 项', stat: 'codexSeen', target: 30, gems: 40 },
+  { id: 'a_star1', name: '锻造名匠', desc: '任意链锤锻造至 ★3', stat: 'maxBallStar', target: 3, coins: 600 },
+  { id: 'a_syn1', name: '流派觉醒', desc: '累计觉醒 5 次流派共鸣', stat: 'synergies', target: 5, gems: 20 },
+  { id: 'a_contract1', name: '黑市赌徒', desc: '累计签下 3 次黑市契约', stat: 'contracts', target: 3, coins: 350 },
+  { id: 'a_airdrop1', name: '空投猎人', desc: '累计领取 5 次荒原空投', stat: 'airdrops', target: 5, gems: 15 },
 ];
 const ACHIEVEMENT_BY_ID = {};
 for (const a of ACHIEVEMENTS) ACHIEVEMENT_BY_ID[a.id] = a;
@@ -1673,11 +1694,6 @@ const ASSET_FILES = {
   "bg_street": "bg_street.jpg",
   "bg_wasteland": "bg_wasteland.jpg",
   "brain": "brain.png",
-  "fx_bite": "fx_bite.png",
-  "fx_boom": "fx_boom.png",
-  "fx_flame": "fx_flame.png",
-  "fx_hit": "fx_hit.png",
-  "fx_nova": "fx_nova.png",
   "hammer": "hammer.png",
   "hammer_amber": "hammer_amber.png",
   "hammer_crimson": "hammer_crimson.png",
@@ -1703,19 +1719,12 @@ const ASSET_FILES = {
   "icon_wind": "icon_wind.png",
   "share_card": "share_card.jpg",
   "zombie_bag": "zombie_bag.png",
-  "zombie_bag_hit": "zombie_bag_hit.png",
   "zombie_basic": "zombie_basic.png",
-  "zombie_basic_hit": "zombie_basic_hit.png",
   "zombie_king": "zombie_king.png",
-  "zombie_king_hit": "zombie_king_hit.png",
   "zombie_pot": "zombie_pot.png",
-  "zombie_pot_hit": "zombie_pot_hit.png",
   "zombie_runner": "zombie_runner.png",
-  "zombie_runner_hit": "zombie_runner_hit.png",
   "zombie_small": "zombie_small.png",
-  "zombie_small_hit": "zombie_small_hit.png",
-  "zombie_twin": "zombie_twin.png",
-  "zombie_twin_hit": "zombie_twin_hit.png"
+  "zombie_twin": "zombie_twin.png"
 };
 
 exports.ASSET_FILES = ASSET_FILES;
@@ -2022,6 +2031,17 @@ function statValue(data, stat) {
     case 'ballCount': return data.balls.length;
     case 'coinsEarned': return data.stats.coinsEarned;
     case 'maxTalent': return Math.max(0, ...Object.values(data.talents));
+    case 'maxBallStar': return Math.max(0, ...Object.values(data.ballStars || {}));
+    case 'codexSeen': {
+      const z = Array.isArray(data.zombiesSeen) ? data.zombiesSeen.length : 0;
+      const b = Array.isArray(data.bossesSeen) ? data.bossesSeen.length : 0;
+      const r = Array.isArray(data.relicsSeen) ? data.relicsSeen.length : 0;
+      return z + b + r;
+    }
+    case 'synergies': return (data.stats && data.stats.synergies) || 0;
+    case 'contracts': return (data.stats && data.stats.contracts) || 0;
+    case 'airdrops': return (data.stats && data.stats.airdrops) || 0;
+    case 'specialRuns': return (data.stats && data.stats.specialRuns) || 0;
     case 'runsWon': return data.stats.runsWon;
     case 'totalRuns': return data.totalRuns;
     default: return 0;
@@ -2250,6 +2270,9 @@ Meta.prototype.finishRun = function (result) {
   d.stats.bosses += result.bosses || 0;
   // 砸碎铁锅的累计口数（旧存档里没有这一项）
   d.stats.shells = (d.stats.shells || 0) + (result.shells || 0);
+  d.stats.synergies = (d.stats.synergies || 0) + (result.synergies || 0);
+  d.stats.contracts = (d.stats.contracts || 0) + (result.contracts || 0);
+  d.stats.specialRuns = (d.stats.specialRuns || 0) + (result.specialRuns || 0);
   d.stats.maxCombo = Math.max(d.stats.maxCombo, result.maxCombo || 0);
   if (result.won) d.stats.runsWon++;
   let firstClearGems = 0;
@@ -2278,6 +2301,7 @@ Meta.prototype.finishRun = function (result) {
     kills: result.kills || 0, bosses: result.bosses || 0, crits: result.crits || 0,
     bestWaveRun: result.wave || 0, bestCombo: result.maxCombo || 0,
     pickups: result.pickups || 0, relics: result.relics || 0, runs: 1,
+    synergies: result.synergies || 0, specialRuns: result.specialRuns || 0,
   });
   this.addActivity(result.fair ? 20 : 15);
   // 记录末日图鉴已遇见条目
@@ -2440,7 +2464,7 @@ const { woodPanel, brassButton, woodButton, glassButton, arcText, chip, medallio
 const { drawIcon } = __require(20);
 const { drawSprite, drawBackdrop } = __require(21);
 const { Particles } = __require(22);
-const { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, DIFFICULTIES, DIFFICULTY_BY_ID } = __require(7);
+const { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, DIFFICULTIES, DIFFICULTY_BY_ID, BALLS } = __require(7);
 const { campPending, claimCamp } = __require(23);
 const { codexUnclaimedCount } = __require(24);
 const { Swing } = __require(25);
@@ -2457,9 +2481,9 @@ class Home {
     this.trail = [];
     this.startDemo();
     const app = this.app;
-    // 统一离线回流战报：合并原离线奖励至「营地巡逻」（离开满 30 分钟且营地有收益时弹出）
+    // 统一离线回流战报：按营地独立挂机时长判断（不受签到/买天赋刷新 lastSeen 影响）
     const campInfo = campPending(app.save, Date.now());
-    const away = (Date.now() - (app.save.data.lastSeen || Date.now())) / 1000;
+    const away = campInfo.seconds;
     if (away >= 1800 && campInfo.coins > 0) {
       this.note = {
         kind: 'camp', title: '营地巡逻战报',
@@ -2922,7 +2946,19 @@ class Home {
   hasEntryBadge(id) {
     if (id === 'daily') return dailyLeft(this.app.save, Date.now()) > 0;
     if (id === 'checkin') return !this.app.meta.checkinState().todayDone;
-    if (id === 'quests') return this.app.meta.todayQuests().some(q => q.done && !q.claimed);
+    if (id === 'quests') {
+      return this.app.meta.todayQuests().some(q => q.done && !q.claimed)
+        || this.app.meta.activityState(Date.now()).chests.some(c => c.ready);
+    }
+    if (id === 'balls') {
+      const d = this.app.save.data;
+      const canBuy = BALLS.some(b => !this.app.meta.ownBall(b.id) && d.coins >= b.cost && (!b.costGems || d.gems >= b.costGems));
+      const canStar = d.balls.some(bid => {
+        const c = this.app.meta.ballStarCost && this.app.meta.ballStarCost(bid);
+        return c && d.coins >= c.coins && (d.ore || 0) >= c.ore;
+      });
+      return canBuy || canStar;
+    }
     return false;
   }
 
@@ -4854,6 +4890,12 @@ function claimCampAirdrop(save, now, mult) {
   if (save.addOre) save.addOre(ore);
   else save.data.ore = (save.data.ore || 0) + ore;
   save.data.camp.lastAirdrop = ts;
+  if (!save.data.stats) save.data.stats = {};
+  save.data.stats.airdrops = (save.data.stats.airdrops || 0) + 1;
+  if (save.data.questsOrder && save.data.questsOrder.indexOf('q_airdrop') >= 0 && (!save.data.questsClaimed || save.data.questsClaimed.indexOf('q_airdrop') < 0)) {
+    if (!save.data.quests) save.data.quests = {};
+    save.data.quests.q_airdrop = (save.data.quests.q_airdrop || 0) + 1;
+  }
   addCampActivity(save, 10, ts);
   save.mark();
   save.save();
@@ -5215,6 +5257,7 @@ class Swing {
       kills: 0, bosses: 0, bossLeaks: 0, crits: 0, bounces: 0, maxCombo: 0, coins: 0,
       relics: 0, pickups: 0, damage: 0, shells: 0, maxHit: 0, chainKills: 0,
       whips: 0, knockKills: 0, wallSlams: 0, deflects: 0, barrels: 0, perfectWaves: 0, pickupsGot: 0,
+      synergies: 0, contracts: 0,
     };
     // demo：主页标题区里的展示对局。僵尸更密，也不会失败
     this.demo = !!o.demo;
@@ -5293,6 +5336,7 @@ class Swing {
     const def = CONTRACT_BY_ID[id];
     if (!def || !this.contractOffer || this.contractOffer.choices.indexOf(id) < 0) return false;
     this.contracts[id] = true;
+    this.stats.contracts = (this.stats.contracts || 0) + 1;
     this.contractOffer = null;
     if (def.lifeDelta) {
       this.maxLives = Math.max(1, this.maxLives + def.lifeDelta);
@@ -5406,6 +5450,7 @@ class Swing {
       if (this.synergies[syn.id]) continue;
       if (syn.need(this)) {
         this.synergies[syn.id] = true;
+        this.stats.synergies = (this.stats.synergies || 0) + 1;
         this.events.push({ type: 'synergy', id: syn.id, name: syn.name, desc: syn.desc, color: syn.color });
       }
     }
@@ -5576,6 +5621,8 @@ class Swing {
     this.extraGoldAt = -1;
     this.swarmBonus = 0;
     this.elitePending = !!(this.world && !this.demo && n >= 3 && n % 5 === 3);
+    // Boss 波自动收起未选的黑市契约横幅，避免与顶部 Boss 血条重叠
+    if (n % 5 === 0) this.contractOffer = null;
     // 关卡专属机关（仅大场地正式对局生成，不影响矩形测试）
     if (this.world && !this.demo) this.setupStageObjs(n);
     // 非阻塞黑市契约（第 4 / 9 / 12 波弹出，每局最多 2 次，不影响自动模拟/测试）
@@ -6237,6 +6284,16 @@ class Swing {
       for (const o of this.shots) if (!o.dead && o.kind !== 'gold') { k = 1; break; }
     }
     s.x += s.vx * k * dt; s.y += s.vy * k * dt;
+  }
+
+  // 统一经验入账与升级/进化检查（击杀僵尸与砸碎招魂墓碑共用）
+  gainXp(raw) {
+    if (!raw || raw <= 0) return;
+    this.xp += raw * this.xpMult;
+    let leveled = false;
+    while (this.xp >= xpNeed(this.level)) { this.xp -= xpNeed(this.level); this.level++; this.pending++; leveled = true; }
+    if (leveled) this.checkHeroEvolution();
+    if (this.pending > 0) this.openLevelUp();
   }
 
   // ---- 场地交互：关卡专属机关 / 炸药桶 / 补给道具 / 点金震荡 / 甩鞭 / 保龄球 / 元素 ----
@@ -7199,8 +7256,8 @@ class Swing {
           if (obj.hp <= 0) {
             obj.dead = true;
             this.dropCoins(obj.x, obj.y, 6);
-            this.xp += 3 * this.xpMult;
             this.events.push({ type: 'stageObjBreak', kind: 'tomb', x: obj.x, y: obj.y });
+            this.gainXp(3);
           }
         }
       }
@@ -7347,12 +7404,7 @@ class Swing {
     if (this.combo > this.stats.maxCombo) this.stats.maxCombo = this.combo;
     // 小僵尸不给经验：否则寄生僵尸会变成刷经验的机器；悟性天赋提高经验获取；首领讨伐模式由过关统一发放构筑
     const rawXp = (this.mode === 'bossrush' && s.boss) ? 0 : s.boss ? 12 : s.elite ? 5 : kind === 'gold' ? SWING.goldXp : kind === 'shard' ? 0 : 1;
-    this.xp += rawXp * this.xpMult;
-    let leveled = false;
-    while (this.xp >= xpNeed(this.level)) { this.xp -= xpNeed(this.level); this.level++; this.pending++; leveled = true; }
-    if (leveled) this.checkHeroEvolution();
-    // 经验一满就暂停对局，让玩家马上挑强化。时间不再流逝，僵尸也停在原地
-    if (this.pending > 0) this.openLevelUp();
+    this.gainXp(rawXp);
     // 暴走槽：连击越高攒得越快；暴走期间不再攒
     if (this.overdrive <= 0 && kind !== 'shard') {
       this.addCharge((SWING.chargeKill + Math.min(this.combo, 25) * SWING.chargeCombo) * this.chargeMult);
@@ -10556,6 +10608,7 @@ function contractRects(scene) {
   const g = scene.game;
   const offer = g && g.contractOffer;
   if (!offer || !offer.choices || !offer.choices.length) return null;
+  if (g.shots && g.shots.some(sh => sh.boss && !sh.dead)) return null;
   const w = Math.min(app.w - 24 * s, 350 * s);
   const h = 84 * s;
   const x = (app.w - w) / 2;
@@ -11210,6 +11263,8 @@ class SwingScene {
       wave: g.wave, kills: g.stats.kills, crits: g.stats.crits, bounces: g.stats.bounces,
       bosses: g.stats.bosses, maxCombo: g.maxCombo, coins: g.coinCount + extraCoins, won: g.cleared,
       relics: g.stats.relics, pickups: g.stats.pickups, shells: g.stats.shells,
+      synergies: g.stats.synergies || 0, contracts: g.stats.contracts || 0,
+      specialRuns: (this.mode === 'bossrush' || this.mode === 'goldrush') ? 1 : 0,
       seed: this.seed, fair: this.mode !== 'normal', difficulty: this.difficulty,
       relicsSeen: Object.keys(g.seenRelics || {}),
       zombiesSeen: Object.keys(g.seenZombies || {}),
@@ -11378,6 +11433,13 @@ class SwingScene {
       g.setPointer(x, this.clampTouchY(y));
     }
     if (this.guide === 1) this.guide = 2;
+  }
+
+  onWheel(dy) {
+    if (!this.game || this.game.state !== 'levelup' || this.overlay) return;
+    const max = attrMaxScroll(this);
+    if (max <= 0) return;
+    this.attrScroll = Math.max(0, Math.min(max, (this.attrScroll || 0) + dy * 0.65));
   }
 
   onMove(x, y) {
@@ -12773,7 +12835,29 @@ class Balls {
     const bob = equipped ? Math.sin(this.t * 3) * 3 * s : 0;
     medallion(ctx, x + 46 * s, y + 46 * s, 28 * s, owned ? ball.core : C.panelEdge, owned ? ball.core + '4d' : null);
     if (!drawSprite(ctx, app.assets, 'hammer_' + ball.id, x + 46 * s, y + 46 * s + bob, 46 * s)) {
-      drawIcon(ctx, 'ball', x + 46 * s, y + 46 * s + bob, (owned ? 23 : 20) * s, ball.core);
+      if (ball.effect === 'void') {
+        const cx = x + 46 * s, cy = y + 46 * s + bob, r = 19 * s;
+        ctx.save(); ctx.translate(cx, cy);
+        ctx.strokeStyle = 'rgba(180,136,255,0.85)'; ctx.lineWidth = 2.2 * s;
+        for (let i = 0; i < 2; i++) { const a0 = this.t * 3.6 + i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.18, a0, a0 + 1.8); ctx.stroke(); }
+        const vg = ctx.createRadialGradient(-r * 0.2, -r * 0.2, r * 0.1, 0, 0, r * 0.9);
+        vg.addColorStop(0, '#140826'); vg.addColorStop(0.7, '#4d2298'); vg.addColorStop(1, '#c89bff');
+        ctx.fillStyle = vg; ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#efe2ff'; ctx.lineWidth = 1.4 * s; ctx.stroke();
+        ctx.restore();
+      } else if (ball.effect === 'reaper') {
+        const cx = x + 46 * s, cy = y + 46 * s + bob, r = 19 * s;
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(this.t * 1.8);
+        ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = 3.6 * s; ctx.lineCap = 'round';
+        for (let i = 0; i < 2; i++) { const a0 = i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.12, a0, a0 + 1.55); ctx.stroke(); }
+        const rg = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 0.85);
+        rg.addColorStop(0, '#ffd8de'); rg.addColorStop(0.45, '#ff3a5e'); rg.addColorStop(1, '#4a0818');
+        ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#20040c'; ctx.lineWidth = 1.8 * s; ctx.stroke();
+        ctx.restore();
+      } else {
+        drawIcon(ctx, 'ball', x + 46 * s, y + 46 * s + bob, (owned ? 23 : 20) * s, ball.core);
+      }
     }
     if (!owned) {
       ctx.fillStyle = 'rgba(6,8,26,0.62)';
@@ -14345,7 +14429,7 @@ class Camp {
   layout(app) {
     const b = this.frame.body(app);
     const s = scaleOf(app.w, app.h);
-    const preview = { x: b.x, y: b.y - this.frame.scroll, w: b.w, h: 104 * s };
+    const preview = { x: b.x, y: b.y - this.frame.scroll, w: b.w, h: 118 * s };
     const reward = { x: b.x, y: preview.y + preview.h + 8 * s, w: b.w, h: 168 * s };
     const hasAd = app.platform.hasRewardedAd();
     const pend = campPending(app.save, Date.now());
@@ -14369,9 +14453,10 @@ class Camp {
       const y = cardsY + i * (cardH + cardGap);
       return { def, x: b.x, y, w: b.w, h: cardH, btn: { x: b.x + b.w - 102 * s, y: y + 17 * s, w: 90 * s, h: 40 * s } };
     });
-    const airdropBtn = { x: preview.x + preview.w - 86 * s, y: preview.y + preview.h - 32 * s, w: 74 * s, h: 24 * s };
+    const airdropBtn = { x: preview.x + preview.w - 80 * s, y: preview.y + preview.h - 30 * s, w: 68 * s, h: 24 * s };
+    const airdropAdBtn = hasAd ? { x: airdropBtn.x - 74 * s, y: airdropBtn.y, w: 68 * s, h: 24 * s } : null;
     const total = (cardsY + CAMP_BUILDINGS.length * (cardH + cardGap)) - (b.y - this.frame.scroll) + 8 * s;
-    return { b, s, preview, reward, claimBtn, doubleBtn, quickBtn, airdropBtn, cards, total, pend };
+    return { b, s, preview, reward, claimBtn, doubleBtn, quickBtn, airdropBtn, airdropAdBtn, cards, total, pend };
   }
 
   hit(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
@@ -14385,6 +14470,7 @@ class Camp {
     if (this.hit(L.claimBtn, x, y)) { this.press = 'claim'; return; }
     if (this.hit(L.doubleBtn, x, y)) { this.press = 'double'; return; }
     if (this.hit(L.quickBtn, x, y)) { this.press = 'quick'; return; }
+    if (L.pend.airdropReady && this.hit(L.airdropAdBtn, x, y)) { this.press = 'airdropAd'; return; }
     if (L.pend.airdropReady && this.hit(L.airdropBtn, x, y)) { this.press = 'airdrop'; return; }
     for (const c of L.cards) {
       if (this.hit(c.btn, x, y)) { this.press = 'up:' + c.def.id; return; }
@@ -14400,6 +14486,19 @@ class Camp {
     if (this.frame.onUp() && p === 'back') { app.sound.uiBack(); app.go('home'); return; }
     if (!p || this.frame.moved) return;
     const L = this.layout(app);
+    if (p === 'airdropAd' && this.hit(L.airdropAdBtn, x, y)) {
+      app.sound.uiTap();
+      app.platform.showRewardedAd().then(ok => {
+        if (this.app.currentName !== 'camp') return;
+        if (!ok) { showToast(this, '视频未看完，未翻倍'); return; }
+        const res = claimCampAirdrop(app.save, Date.now(), 2);
+        if (res.ok) {
+          app.sound.levelUp(); app.vibrate('heavy');
+          showToast(this, '双倍空投！+' + res.coins + '金 +' + res.ore + '矿石');
+        }
+      });
+      return;
+    }
     if (p === 'airdrop' && this.hit(L.airdropBtn, x, y)) {
       const res = claimCampAirdrop(app.save, Date.now(), 1);
       if (res.ok) {
@@ -14478,88 +14577,93 @@ class Camp {
   drawPreview(ctx, L, app) {
     const { x, y, w, h } = L.preview;
     const s = L.s;
-    const cx = x + w * 0.44, cy = y + h * 0.56;
+    const cx = x + w * 0.33, cy = y + 72 * s;
     woodPanel(ctx, x, y, w, h, { radius: 14, top: '#242038', bottom: '#121022' });
     ctx.save();
     roundRect(ctx, x + 2, y + 2, w - 4, h - 4, 12);
     ctx.clip();
     // 营地暖色篝火地光
-    const glow = ctx.createRadialGradient(cx, cy, 8 * s, cx, cy, 130 * s);
+    const glow = ctx.createRadialGradient(cx, cy, 8 * s, cx, cy, 120 * s);
     glow.addColorStop(0, 'rgba(255,176,82,0.22)');
     glow.addColorStop(0.55, 'rgba(120,76,48,0.10)');
     glow.addColorStop(1, 'rgba(10,12,24,0)');
     ctx.fillStyle = glow;
     ctx.fillRect(x, y, w, h);
 
-    // 底部营地标题与产出速率
+    // 顶部营地标题与产出速率
     ctx.fillStyle = 'rgba(255,240,200,0.85)';
     ctx.font = font(11 * s, 800);
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText('自动巡逻中 · ' + L.pend.stats.coinsPerHour + ' 金币/时', x + 14 * s, y + 18 * s);
+    ctx.fillText('自动巡逻中 · ' + L.pend.stats.coinsPerHour + ' 金币/时', x + 14 * s, y + 16 * s);
     const gPct = L.pend.stats.garrisonBonusPct || 0;
     ctx.textAlign = 'right';
     ctx.fillStyle = gPct > 0 ? '#ffe27a' : C.creamDim;
-    ctx.fillText('驻守 +' + gPct + '% · 矿石 ' + (app.save.data.ore || 0), x + w - 14 * s, y + 18 * s);
+    ctx.fillText('驻守 +' + gPct + '% · 矿石 ' + (app.save.data.ore || 0), x + w - 14 * s, y + 16 * s);
 
     // 自动挥舞链锤（绕脑核旋转）
     const a = this.t * 3.8;
-    const r = 42 * s;
-    const hx = cx + Math.cos(a) * r, hy = cy + Math.sin(a) * r * 0.62;
+    const r = 32 * s;
+    const hx = cx + Math.cos(a) * r, hy = cy + Math.sin(a) * r * 0.58;
     ctx.strokeStyle = 'rgba(255,204,102,0.34)';
     ctx.lineWidth = 6 * s;
-    ctx.beginPath(); ctx.ellipse(cx, cy, r, r * 0.62, 0, a - 1.2, a); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx, cy, r, r * 0.58, 0, a - 1.2, a); ctx.stroke();
     ctx.strokeStyle = '#757d8a'; ctx.lineWidth = 2.5 * s;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(hx, hy); ctx.stroke();
 
     // 脑核/英雄贴图
     const brain = app.assets && app.assets.get('brain');
     if (brain) {
-      const bw = 28 * s, bh = bw * brain.height / brain.width;
+      const bw = 26 * s, bh = bw * brain.height / brain.width;
       ctx.drawImage(brain, cx - bw / 2, cy - bh / 2, bw, bh);
     } else {
-      ctx.fillStyle = form.color;
-      ctx.beginPath(); ctx.arc(cx, cy, 12 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ff8fb1';
+      ctx.beginPath(); ctx.arc(cx, cy, 11 * s, 0, Math.PI * 2); ctx.fill();
     }
     // 链锤贴图
     const hImg = app.assets && (app.assets.get('hammer_' + app.save.data.ball) || app.assets.get('hammer_amber'));
     if (hImg) {
-      const hs = 22 * s;
+      const hs = 20 * s;
       ctx.drawImage(hImg, hx - hs / 2, hy - hs / 2, hs, hs);
     } else {
       ctx.fillStyle = '#ffb03a';
-      ctx.beginPath(); ctx.arc(hx, hy, 8 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(hx, hy, 7.5 * s, 0, Math.PI * 2); ctx.fill();
     }
 
-    // 周期靠近的僵尸
-    const zx = cx + Math.cos(this.simZombie.a) * 62 * s;
-    const zy = cy + Math.sin(this.simZombie.a) * 34 * s;
+    // 周期靠近的僵尸（限制在左侧巡逻区，避免遮挡顶部文字与右侧空投按钮）
+    const zx = cx + Math.cos(this.simZombie.a) * 44 * s;
+    const zy = cy + Math.sin(this.simZombie.a) * 19 * s;
     const zImg = app.assets && app.assets.get('zombie_basic');
     if (zImg) {
       ctx.save();
       ctx.translate(zx, zy);
       if (this.simZombie.flash > 0) { ctx.scale(1.15, 0.88); }
-      const zw = 26 * s, zh = zw * zImg.height / zImg.width;
+      const zw = 24 * s, zh = zw * zImg.height / zImg.width;
       ctx.drawImage(zImg, -zw / 2, -zh / 2, zw, zh);
       ctx.restore();
     }
 
-    // 右侧营地宝箱与定时空投按钮
-    const chestX = x + w - 42 * s, chestY = cy + 6 * s;
+    // 右侧营地宝箱与定时空投按钮（垂直上下分离，避免奖杯与按钮重叠）
+    const chestX = L.airdropAdBtn ? (L.airdropAdBtn.x + L.airdropBtn.x + L.airdropBtn.w) / 2 : (L.airdropBtn.x + L.airdropBtn.w / 2);
+    const chestY = y + 54 * s;
     ctx.fillStyle = 'rgba(255,214,102,0.18)';
-    ctx.beginPath(); ctx.arc(chestX, chestY, 22 * s + Math.sin(this.t * 4) * 3 * s, 0, Math.PI * 2); ctx.fill();
-    drawIcon(ctx, 'trophy', chestX, chestY, 13 * s, '#ffe27a');
+    ctx.beginPath(); ctx.arc(chestX, chestY, 18 * s + Math.sin(this.t * 4) * 2 * s, 0, Math.PI * 2); ctx.fill();
+    drawIcon(ctx, 'trophy', chestX, chestY, 12 * s, '#ffe27a');
     if (L.pend.airdropReady) {
       const ab = L.airdropBtn;
-      const pulse = Math.sin(this.t * 6) * 1.5 * s;
+      const pulse = Math.sin(this.t * 6) * 1.2 * s;
       brassButton(ctx, ab.x, ab.y + pulse, ab.w, ab.h, '领取空投', this.press === 'airdrop' ? 1 : 0, { size: 10.5 * s, radius: 12 * s });
+      if (L.airdropAdBtn) {
+        const ad = L.airdropAdBtn;
+        brassButton(ctx, ad.x, ad.y + pulse, ad.w, ad.h, '双倍空投', this.press === 'airdropAd' ? 1 : 0, { size: 10 * s, radius: 12 * s, top: '#d4a2ff', bottom: '#7a3fc0', side: '#3d1968', textColor: '#fff' });
+      }
     }
 
     // 飞入宝箱的金币与打击火花
     for (const c of this.simCoins) {
       const k = Math.min(1, c.t);
-      const sx = cx + c.x0 * 70 * s, sy = cy + c.y0 * 44 * s;
+      const sx = cx + c.x0 * 50 * s, sy = cy + c.y0 * 30 * s;
       const px = sx + (chestX - sx) * k;
-      const py = sy + (chestY - sy) * k - Math.sin(k * Math.PI) * 26 * s;
+      const py = sy + (chestY - sy) * k - Math.sin(k * Math.PI) * 20 * s;
       drawIcon(ctx, 'coin', px, py, 6 * s);
     }
     ctx.fillStyle = '#fff5b8';
@@ -14567,7 +14671,7 @@ class Camp {
       const k = sp.t / 0.45;
       ctx.globalAlpha = Math.max(0, 1 - k);
       ctx.beginPath();
-      ctx.arc(cx + sp.rx * 70 * s + Math.cos(sp.a) * 22 * s * k, cy + sp.ry * 44 * s + Math.sin(sp.a) * 22 * s * k, 2.5 * s * (1 - k), 0, Math.PI * 2);
+      ctx.arc(cx + sp.rx * 50 * s + Math.cos(sp.a) * 18 * s * k, cy + sp.ry * 30 * s + Math.sin(sp.a) * 18 * s * k, 2.5 * s * (1 - k), 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -14681,7 +14785,8 @@ __modules[43] = function(exports) {
 
 const { C, font, scaleOf } = __require(16);
 const { woodPanel, brassButton, roundRect, fitText, wrapText, drawLines } = __require(19);
-const { drawIcon } = __require(20);
+const { drawIcon, drawRelicIcon } = __require(20);
+const { drawSprite } = __require(21);
 const { PageFrame, showToast, updateToast, drawToast } = __require(33);
 const { CODEX_TABS, CODEX_REWARD_GEMS, codexList, codexSummary, claimCodex, claimAllCodex } = __require(24);
 
@@ -14814,6 +14919,7 @@ class Codex {
   }
 
   drawCard(ctx, c, s) {
+    const app = this.app;
     const { entry: e, x, y, w, h } = c;
     woodPanel(ctx, x, y, w, h, {
       radius: 12, shadow: false,
@@ -14830,18 +14936,37 @@ class Codex {
       ctx.fillText('未遭遇', x + 40 * s, y + h / 2 + 12 * s);
       return;
     }
-    ctx.fillStyle = e.color; ctx.font = font(fitText(ctx, e.name, w - 58 * s, 13.5, 900, s), 900, s);
-    ctx.fillText(e.name, x + 12 * s, y + 20 * s);
-    ctx.fillStyle = C.creamDim; ctx.font = font(10 * s, 400);
-    const lines = wrapText(ctx, e.desc, w - 24 * s, 2);
-    drawLines(ctx, lines, x + 12 * s, y + 40 * s, 13.5 * s, 'left');
+    // 左侧缩略图 / 图标槽
+    const ix = x + 25 * s, iy = y + h / 2;
+    ctx.fillStyle = 'rgba(8,10,32,0.72)';
+    ctx.beginPath(); ctx.arc(ix, iy, 17 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = e.color + '99'; ctx.lineWidth = 1.2; ctx.stroke();
+    if (e.tab === 'relics') {
+      drawRelicIcon(ctx, e.id, ix, iy, 10.5 * s, e.color);
+    } else if (e.tab === 'bosses') {
+      if (!drawSprite(ctx, app.assets, 'zombie_king', ix, iy, 28 * s)) drawIcon(ctx, 'trophy', ix, iy, 10 * s, e.color);
+    } else {
+      const zMap = { basic: 'zombie_basic', pot: 'zombie_pot', gold: 'zombie_bag', split: 'zombie_twin', dash: 'zombie_runner' };
+      const sk = zMap[e.id];
+      if (!sk || !drawSprite(ctx, app.assets, sk, ix, iy, 28 * s)) {
+        const ico = e.id === 'bomber' ? 'bolt' : e.id === 'healer' ? 'heart' : e.id.indexOf('e_') === 0 ? 'trophy' : 'star';
+        drawIcon(ctx, ico, ix, iy, 9.5 * s, e.color);
+      }
+    }
+    const tx = x + 49 * s;
+    const textW = Math.max(40 * s, w - 58 * s);
+    ctx.fillStyle = e.color; ctx.font = font(fitText(ctx, e.name, w - (e.ready ? 96 : 72) * s, 12.5, 900, s), 900, s);
+    ctx.fillText(e.name, tx, y + 20 * s);
+    ctx.fillStyle = C.creamDim; ctx.font = font(9.5 * s, 400);
+    const lines = wrapText(ctx, e.desc, textW, 2);
+    drawLines(ctx, lines, tx, y + 40 * s, 13 * s, 'left');
     if (e.ready) {
       ctx.fillStyle = '#ffe27a';
-      roundRect(ctx, x + w - 44 * s, y + 9 * s, 36 * s, 18 * s, 9 * s); ctx.fill();
-      ctx.fillStyle = '#2a1804'; ctx.font = font(9.5 * s, 900); ctx.textAlign = 'center';
-      ctx.fillText('+' + CODEX_REWARD_GEMS + '钻', x + w - 26 * s, y + 18.5 * s);
+      roundRect(ctx, x + w - 42 * s, y + 9 * s, 35 * s, 17 * s, 8.5 * s); ctx.fill();
+      ctx.fillStyle = '#2a1804'; ctx.font = font(9 * s, 900); ctx.textAlign = 'center';
+      ctx.fillText('+' + CODEX_REWARD_GEMS + '钻', x + w - 24.5 * s, y + 18 * s);
     } else {
-      drawIcon(ctx, 'check', x + w - 18 * s, y + 18 * s, 7 * s, C.hpGreen);
+      drawIcon(ctx, 'check', x + w - 16 * s, y + 18 * s, 6.5 * s, C.hpGreen);
     }
   }
 }
@@ -14923,6 +15048,11 @@ function createPlatform() {
     const finish = e => { const r = browserPoint(e); pointerHandlers.up(r.x, r.y); };
     canvas.addEventListener('pointerup', finish);
     canvas.addEventListener('pointercancel', () => pointerHandlers.cancel());
+    canvas.addEventListener('wheel', e => {
+      if (!pointerHandlers || typeof pointerHandlers.wheel !== 'function') return;
+      e.preventDefault();
+      pointerHandlers.wheel(e.deltaY || 0);
+    }, { passive: false });
   }
 
   function parseQuery(search) {

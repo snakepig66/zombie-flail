@@ -137,7 +137,29 @@ export class Balls {
     const bob = equipped ? Math.sin(this.t * 3) * 3 * s : 0;
     medallion(ctx, x + 46 * s, y + 46 * s, 28 * s, owned ? ball.core : C.panelEdge, owned ? ball.core + '4d' : null);
     if (!drawSprite(ctx, app.assets, 'hammer_' + ball.id, x + 46 * s, y + 46 * s + bob, 46 * s)) {
-      drawIcon(ctx, 'ball', x + 46 * s, y + 46 * s + bob, (owned ? 23 : 20) * s, ball.core);
+      if (ball.effect === 'void') {
+        const cx = x + 46 * s, cy = y + 46 * s + bob, r = 19 * s;
+        ctx.save(); ctx.translate(cx, cy);
+        ctx.strokeStyle = 'rgba(180,136,255,0.85)'; ctx.lineWidth = 2.2 * s;
+        for (let i = 0; i < 2; i++) { const a0 = this.t * 3.6 + i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.18, a0, a0 + 1.8); ctx.stroke(); }
+        const vg = ctx.createRadialGradient(-r * 0.2, -r * 0.2, r * 0.1, 0, 0, r * 0.9);
+        vg.addColorStop(0, '#140826'); vg.addColorStop(0.7, '#4d2298'); vg.addColorStop(1, '#c89bff');
+        ctx.fillStyle = vg; ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#efe2ff'; ctx.lineWidth = 1.4 * s; ctx.stroke();
+        ctx.restore();
+      } else if (ball.effect === 'reaper') {
+        const cx = x + 46 * s, cy = y + 46 * s + bob, r = 19 * s;
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(this.t * 1.8);
+        ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = 3.6 * s; ctx.lineCap = 'round';
+        for (let i = 0; i < 2; i++) { const a0 = i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.12, a0, a0 + 1.55); ctx.stroke(); }
+        const rg = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 0.85);
+        rg.addColorStop(0, '#ffd8de'); rg.addColorStop(0.45, '#ff3a5e'); rg.addColorStop(1, '#4a0818');
+        ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#20040c'; ctx.lineWidth = 1.8 * s; ctx.stroke();
+        ctx.restore();
+      } else {
+        drawIcon(ctx, 'ball', x + 46 * s, y + 46 * s + bob, (owned ? 23 : 20) * s, ball.core);
+      }
     }
     if (!owned) {
       ctx.fillStyle = 'rgba(6,8,26,0.62)';

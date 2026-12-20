@@ -127,11 +127,14 @@ test('营地驻守加成放大产出、开箱与快速巡逻产出矿石、定�
   assert.ok(claimed.ore > 0);
   assert.ok((sGar.data.ore || 0) >= q.ore + claimed.ore);
 
-  // 荒原空投首次可领，之后进入 2 小时冷却
+  // 荒原空投首次可领，之后进入 2 小时冷却，并记入统计与每日任务
+  sGar.data.questsOrder = ['q_airdrop'];
   assert.equal(campAirdropState(sGar, t0).ready, true);
   const a1 = claimCampAirdrop(sGar, t0, 1);
   assert.equal(a1.ok, true);
   assert.ok(a1.coins > 0 && a1.ore >= 3);
+  assert.equal(sGar.data.stats.airdrops, 1);
+  assert.equal(sGar.data.quests.q_airdrop, 1);
   assert.equal(claimCampAirdrop(sGar, t0 + 60 * 1000, 1).reason, 'cooldown');
   assert.equal(campAirdropState(sGar, t0 + CAMP_AIRDROP_CD * 1000).ready, true);
 });

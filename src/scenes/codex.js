@@ -2,7 +2,8 @@
 
 import { C, font, scaleOf } from '../ui/theme.js';
 import { woodPanel, brassButton, roundRect, fitText, wrapText, drawLines } from '../ui/widgets.js';
-import { drawIcon } from '../ui/icons.js';
+import { drawIcon, drawRelicIcon } from '../ui/icons.js';
+import { drawSprite } from '../ui/sprites.js';
 import { PageFrame, showToast, updateToast, drawToast } from './pageFrame.js';
 import { CODEX_TABS, CODEX_REWARD_GEMS, codexList, codexSummary, claimCodex, claimAllCodex } from '../game/codex.js';
 
@@ -135,6 +136,7 @@ export class Codex {
   }
 
   drawCard(ctx, c, s) {
+    const app = this.app;
     const { entry: e, x, y, w, h } = c;
     woodPanel(ctx, x, y, w, h, {
       radius: 12, shadow: false,
@@ -151,18 +153,37 @@ export class Codex {
       ctx.fillText('未遭遇', x + 40 * s, y + h / 2 + 12 * s);
       return;
     }
-    ctx.fillStyle = e.color; ctx.font = font(fitText(ctx, e.name, w - 58 * s, 13.5, 900, s), 900, s);
-    ctx.fillText(e.name, x + 12 * s, y + 20 * s);
-    ctx.fillStyle = C.creamDim; ctx.font = font(10 * s, 400);
-    const lines = wrapText(ctx, e.desc, w - 24 * s, 2);
-    drawLines(ctx, lines, x + 12 * s, y + 40 * s, 13.5 * s, 'left');
+    // 左侧缩略图 / 图标槽
+    const ix = x + 25 * s, iy = y + h / 2;
+    ctx.fillStyle = 'rgba(8,10,32,0.72)';
+    ctx.beginPath(); ctx.arc(ix, iy, 17 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = e.color + '99'; ctx.lineWidth = 1.2; ctx.stroke();
+    if (e.tab === 'relics') {
+      drawRelicIcon(ctx, e.id, ix, iy, 10.5 * s, e.color);
+    } else if (e.tab === 'bosses') {
+      if (!drawSprite(ctx, app.assets, 'zombie_king', ix, iy, 28 * s)) drawIcon(ctx, 'trophy', ix, iy, 10 * s, e.color);
+    } else {
+      const zMap = { basic: 'zombie_basic', pot: 'zombie_pot', gold: 'zombie_bag', split: 'zombie_twin', dash: 'zombie_runner' };
+      const sk = zMap[e.id];
+      if (!sk || !drawSprite(ctx, app.assets, sk, ix, iy, 28 * s)) {
+        const ico = e.id === 'bomber' ? 'bolt' : e.id === 'healer' ? 'heart' : e.id.indexOf('e_') === 0 ? 'trophy' : 'star';
+        drawIcon(ctx, ico, ix, iy, 9.5 * s, e.color);
+      }
+    }
+    const tx = x + 49 * s;
+    const textW = Math.max(40 * s, w - 58 * s);
+    ctx.fillStyle = e.color; ctx.font = font(fitText(ctx, e.name, w - (e.ready ? 96 : 72) * s, 12.5, 900, s), 900, s);
+    ctx.fillText(e.name, tx, y + 20 * s);
+    ctx.fillStyle = C.creamDim; ctx.font = font(9.5 * s, 400);
+    const lines = wrapText(ctx, e.desc, textW, 2);
+    drawLines(ctx, lines, tx, y + 40 * s, 13 * s, 'left');
     if (e.ready) {
       ctx.fillStyle = '#ffe27a';
-      roundRect(ctx, x + w - 44 * s, y + 9 * s, 36 * s, 18 * s, 9 * s); ctx.fill();
-      ctx.fillStyle = '#2a1804'; ctx.font = font(9.5 * s, 900); ctx.textAlign = 'center';
-      ctx.fillText('+' + CODEX_REWARD_GEMS + '钻', x + w - 26 * s, y + 18.5 * s);
+      roundRect(ctx, x + w - 42 * s, y + 9 * s, 35 * s, 17 * s, 8.5 * s); ctx.fill();
+      ctx.fillStyle = '#2a1804'; ctx.font = font(9 * s, 900); ctx.textAlign = 'center';
+      ctx.fillText('+' + CODEX_REWARD_GEMS + '钻', x + w - 24.5 * s, y + 18 * s);
     } else {
-      drawIcon(ctx, 'check', x + w - 18 * s, y + 18 * s, 7 * s, C.hpGreen);
+      drawIcon(ctx, 'check', x + w - 16 * s, y + 18 * s, 6.5 * s, C.hpGreen);
     }
   }
 }

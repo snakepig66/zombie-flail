@@ -8,7 +8,7 @@ import { woodPanel, brassButton, woodButton, glassButton, arcText, chip, medalli
 import { drawIcon } from '../ui/icons.js';
 import { drawSprite, drawBackdrop } from '../ui/sprites.js';
 import { Particles } from '../core/particles.js';
-import { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, DIFFICULTIES, DIFFICULTY_BY_ID } from '../game/data.js';
+import { BALL_BY_ID, BALL_EFFECT_INFO, FREE_AD_COINS, HERO_FORMS, DIFFICULTIES, DIFFICULTY_BY_ID, BALLS } from '../game/data.js';
 import { campPending, claimCamp } from '../game/idle.js';
 import { codexUnclaimedCount } from '../game/codex.js';
 import { Swing } from '../game/swing.js';
@@ -25,9 +25,9 @@ export class Home {
     this.trail = [];
     this.startDemo();
     const app = this.app;
-    // 统一离线回流战报：合并原离线奖励至「营地巡逻」（离开满 30 分钟且营地有收益时弹出）
+    // 统一离线回流战报：按营地独立挂机时长判断（不受签到/买天赋刷新 lastSeen 影响）
     const campInfo = campPending(app.save, Date.now());
-    const away = (Date.now() - (app.save.data.lastSeen || Date.now())) / 1000;
+    const away = campInfo.seconds;
     if (away >= 1800 && campInfo.coins > 0) {
       this.note = {
         kind: 'camp', title: '营地巡逻战报',
@@ -490,7 +490,19 @@ export class Home {
   hasEntryBadge(id) {
     if (id === 'daily') return dailyLeft(this.app.save, Date.now()) > 0;
     if (id === 'checkin') return !this.app.meta.checkinState().todayDone;
-    if (id === 'quests') return this.app.meta.todayQuests().some(q => q.done && !q.claimed);
+    if (id === 'quests') {
+      return this.app.meta.todayQuests().some(q => q.done && !q.claimed)
+        || this.app.meta.activityState(Date.now()).chests.some(c => c.ready);
+    }
+    if (id === 'balls') {
+      const d = this.app.save.data;
+      const canBuy = BALLS.some(b => !this.app.meta.ownBall(b.id) && d.coins >= b.cost && (!b.costGems || d.gems >= b.costGems));
+      const canStar = d.balls.some(bid => {
+        const c = this.app.meta.ballStarCost && this.app.meta.ballStarCost(bid);
+        return c && d.coins >= c.coins && (d.ore || 0) >= c.ore;
+      });
+      return canBuy || canStar;
+    }
     return false;
   }
 

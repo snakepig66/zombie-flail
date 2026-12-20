@@ -133,6 +133,7 @@ export class Swing {
       kills: 0, bosses: 0, bossLeaks: 0, crits: 0, bounces: 0, maxCombo: 0, coins: 0,
       relics: 0, pickups: 0, damage: 0, shells: 0, maxHit: 0, chainKills: 0,
       whips: 0, knockKills: 0, wallSlams: 0, deflects: 0, barrels: 0, perfectWaves: 0, pickupsGot: 0,
+      synergies: 0, contracts: 0,
     };
     // demo：主页标题区里的展示对局。僵尸更密，也不会失败
     this.demo = !!o.demo;
@@ -211,6 +212,7 @@ export class Swing {
     const def = CONTRACT_BY_ID[id];
     if (!def || !this.contractOffer || this.contractOffer.choices.indexOf(id) < 0) return false;
     this.contracts[id] = true;
+    this.stats.contracts = (this.stats.contracts || 0) + 1;
     this.contractOffer = null;
     if (def.lifeDelta) {
       this.maxLives = Math.max(1, this.maxLives + def.lifeDelta);
@@ -324,6 +326,7 @@ export class Swing {
       if (this.synergies[syn.id]) continue;
       if (syn.need(this)) {
         this.synergies[syn.id] = true;
+        this.stats.synergies = (this.stats.synergies || 0) + 1;
         this.events.push({ type: 'synergy', id: syn.id, name: syn.name, desc: syn.desc, color: syn.color });
       }
     }
@@ -494,6 +497,8 @@ export class Swing {
     this.extraGoldAt = -1;
     this.swarmBonus = 0;
     this.elitePending = !!(this.world && !this.demo && n >= 3 && n % 5 === 3);
+    // Boss 波自动收起未选的黑市契约横幅，避免与顶部 Boss 血条重叠
+    if (n % 5 === 0) this.contractOffer = null;
     // 关卡专属机关（仅大场地正式对局生成，不影响矩形测试）
     if (this.world && !this.demo) this.setupStageObjs(n);
     // 非阻塞黑市契约（第 4 / 9 / 12 波弹出，每局最多 2 次，不影响自动模拟/测试）
@@ -1155,6 +1160,16 @@ export class Swing {
       for (const o of this.shots) if (!o.dead && o.kind !== 'gold') { k = 1; break; }
     }
     s.x += s.vx * k * dt; s.y += s.vy * k * dt;
+  }
+
+  // 统一经验入账与升级/进化检查（击杀僵尸与砸碎招魂墓碑共用）
+  gainXp(raw) {
+    if (!raw || raw <= 0) return;
+    this.xp += raw * this.xpMult;
+    let leveled = false;
+    while (this.xp >= xpNeed(this.level)) { this.xp -= xpNeed(this.level); this.level++; this.pending++; leveled = true; }
+    if (leveled) this.checkHeroEvolution();
+    if (this.pending > 0) this.openLevelUp();
   }
 
   // ---- 场地交互：关卡专属机关 / 炸药桶 / 补给道具 / 点金震荡 / 甩鞭 / 保龄球 / 元素 ----
@@ -2117,8 +2132,8 @@ export class Swing {
           if (obj.hp <= 0) {
             obj.dead = true;
             this.dropCoins(obj.x, obj.y, 6);
-            this.xp += 3 * this.xpMult;
             this.events.push({ type: 'stageObjBreak', kind: 'tomb', x: obj.x, y: obj.y });
+            this.gainXp(3);
           }
         }
       }
@@ -2265,12 +2280,7 @@ export class Swing {
     if (this.combo > this.stats.maxCombo) this.stats.maxCombo = this.combo;
     // 小僵尸不给经验：否则寄生僵尸会变成刷经验的机器；悟性天赋提高经验获取；首领讨伐模式由过关统一发放构筑
     const rawXp = (this.mode === 'bossrush' && s.boss) ? 0 : s.boss ? 12 : s.elite ? 5 : kind === 'gold' ? SWING.goldXp : kind === 'shard' ? 0 : 1;
-    this.xp += rawXp * this.xpMult;
-    let leveled = false;
-    while (this.xp >= xpNeed(this.level)) { this.xp -= xpNeed(this.level); this.level++; this.pending++; leveled = true; }
-    if (leveled) this.checkHeroEvolution();
-    // 经验一满就暂停对局，让玩家马上挑强化。时间不再流逝，僵尸也停在原地
-    if (this.pending > 0) this.openLevelUp();
+    this.gainXp(rawXp);
     // 暴走槽：连击越高攒得越快；暴走期间不再攒
     if (this.overdrive <= 0 && kind !== 'shard') {
       this.addCharge((SWING.chargeKill + Math.min(this.combo, 25) * SWING.chargeCombo) * this.chargeMult);

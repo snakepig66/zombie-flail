@@ -174,6 +174,9 @@ export const DAILY_QUESTS = [
   { id: 'q_relic', name: '选择 {n} 次链锤强化', stat: 'relics', target: 8, reward: 110 },
   { id: 'q_run', name: '完成 {n} 局游戏', stat: 'runs', target: 3, reward: 80 },
   { id: 'q_combo', name: '单局打出 {n} 连击', stat: 'bestCombo', target: 12, reward: 130 },
+  { id: 'q_syn', name: '觉醒 {n} 次流派共鸣', stat: 'synergies', target: 1, reward: 140 },
+  { id: 'q_airdrop', name: '领取 {n} 次营地空投', stat: 'airdrops', target: 1, reward: 100 },
+  { id: 'q_special', name: '参与 {n} 次特色模式', stat: 'specialRuns', target: 1, reward: 120 },
 ];
 export const QUEST_BY_ID = {};
 for (const q of DAILY_QUESTS) QUEST_BY_ID[q.id] = q;
@@ -208,6 +211,12 @@ export const ACHIEVEMENTS = [
   { id: 'a_coin', name: '小有积蓄', desc: '累计获得 10000 金币', stat: 'coinsEarned', target: 10000, coins: 500 },
   { id: 'a_talent', name: '精益求精', desc: '任意天赋升到 10 级', stat: 'maxTalent', target: 10, coins: 400 },
   { id: 'a_win', name: '通关！', desc: '撑过全部 15 波', stat: 'runsWon', target: 1, gems: 60 },
+  { id: 'a_codex1', name: '图鉴新手', desc: '末日图鉴收录 12 项', stat: 'codexSeen', target: 12, gems: 15 },
+  { id: 'a_codex2', name: '博物大师', desc: '末日图鉴收录 30 项', stat: 'codexSeen', target: 30, gems: 40 },
+  { id: 'a_star1', name: '锻造名匠', desc: '任意链锤锻造至 ★3', stat: 'maxBallStar', target: 3, coins: 600 },
+  { id: 'a_syn1', name: '流派觉醒', desc: '累计觉醒 5 次流派共鸣', stat: 'synergies', target: 5, gems: 20 },
+  { id: 'a_contract1', name: '黑市赌徒', desc: '累计签下 3 次黑市契约', stat: 'contracts', target: 3, coins: 350 },
+  { id: 'a_airdrop1', name: '空投猎人', desc: '累计领取 5 次荒原空投', stat: 'airdrops', target: 5, gems: 15 },
 ];
 export const ACHIEVEMENT_BY_ID = {};
 for (const a of ACHIEVEMENTS) ACHIEVEMENT_BY_ID[a.id] = a;

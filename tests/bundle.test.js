@@ -538,7 +538,7 @@ for (const [w, h] of [[320, 568], [375, 667], [430, 932]]) {
   test('打包产物：在 ' + w + 'x' + h + ' 的屏幕上，每个页面都能绘制且没有报错', () => {
     const { app } = launch({ width: w, height: h });
     app.step(1 / 60);
-    for (const name of ['home', 'talents', 'balls', 'quests', 'achievements', 'checkin', 'settings', 'board']) {
+    for (const name of ['home', 'talents', 'balls', 'quests', 'achievements', 'checkin', 'settings', 'board', 'modes', 'camp', 'codex']) {
       app.go(name);
       app.step(1 / 60);
       app.step(1 / 60);

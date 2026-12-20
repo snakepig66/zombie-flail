@@ -70,6 +70,11 @@ export function createPlatform() {
     const finish = e => { const r = browserPoint(e); pointerHandlers.up(r.x, r.y); };
     canvas.addEventListener('pointerup', finish);
     canvas.addEventListener('pointercancel', () => pointerHandlers.cancel());
+    canvas.addEventListener('wheel', e => {
+      if (!pointerHandlers || typeof pointerHandlers.wheel !== 'function') return;
+      e.preventDefault();
+      pointerHandlers.wheel(e.deltaY || 0);
+    }, { passive: false });
   }
 
   function parseQuery(search) {

@@ -68,7 +68,7 @@ export class Camp {
   layout(app) {
     const b = this.frame.body(app);
     const s = scaleOf(app.w, app.h);
-    const preview = { x: b.x, y: b.y - this.frame.scroll, w: b.w, h: 104 * s };
+    const preview = { x: b.x, y: b.y - this.frame.scroll, w: b.w, h: 118 * s };
     const reward = { x: b.x, y: preview.y + preview.h + 8 * s, w: b.w, h: 168 * s };
     const hasAd = app.platform.hasRewardedAd();
     const pend = campPending(app.save, Date.now());
@@ -92,9 +92,10 @@ export class Camp {
       const y = cardsY + i * (cardH + cardGap);
       return { def, x: b.x, y, w: b.w, h: cardH, btn: { x: b.x + b.w - 102 * s, y: y + 17 * s, w: 90 * s, h: 40 * s } };
     });
-    const airdropBtn = { x: preview.x + preview.w - 86 * s, y: preview.y + preview.h - 32 * s, w: 74 * s, h: 24 * s };
+    const airdropBtn = { x: preview.x + preview.w - 80 * s, y: preview.y + preview.h - 30 * s, w: 68 * s, h: 24 * s };
+    const airdropAdBtn = hasAd ? { x: airdropBtn.x - 74 * s, y: airdropBtn.y, w: 68 * s, h: 24 * s } : null;
     const total = (cardsY + CAMP_BUILDINGS.length * (cardH + cardGap)) - (b.y - this.frame.scroll) + 8 * s;
-    return { b, s, preview, reward, claimBtn, doubleBtn, quickBtn, airdropBtn, cards, total, pend };
+    return { b, s, preview, reward, claimBtn, doubleBtn, quickBtn, airdropBtn, airdropAdBtn, cards, total, pend };
   }
 
   hit(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
@@ -108,6 +109,7 @@ export class Camp {
     if (this.hit(L.claimBtn, x, y)) { this.press = 'claim'; return; }
     if (this.hit(L.doubleBtn, x, y)) { this.press = 'double'; return; }
     if (this.hit(L.quickBtn, x, y)) { this.press = 'quick'; return; }
+    if (L.pend.airdropReady && this.hit(L.airdropAdBtn, x, y)) { this.press = 'airdropAd'; return; }
     if (L.pend.airdropReady && this.hit(L.airdropBtn, x, y)) { this.press = 'airdrop'; return; }
     for (const c of L.cards) {
       if (this.hit(c.btn, x, y)) { this.press = 'up:' + c.def.id; return; }
@@ -123,6 +125,19 @@ export class Camp {
     if (this.frame.onUp() && p === 'back') { app.sound.uiBack(); app.go('home'); return; }
     if (!p || this.frame.moved) return;
     const L = this.layout(app);
+    if (p === 'airdropAd' && this.hit(L.airdropAdBtn, x, y)) {
+      app.sound.uiTap();
+      app.platform.showRewardedAd().then(ok => {
+        if (this.app.currentName !== 'camp') return;
+        if (!ok) { showToast(this, '视频未看完，未翻倍'); return; }
+        const res = claimCampAirdrop(app.save, Date.now(), 2);
+        if (res.ok) {
+          app.sound.levelUp(); app.vibrate('heavy');
+          showToast(this, '双倍空投！+' + res.coins + '金 +' + res.ore + '矿石');
+        }
+      });
+      return;
+    }
     if (p === 'airdrop' && this.hit(L.airdropBtn, x, y)) {
       const res = claimCampAirdrop(app.save, Date.now(), 1);
       if (res.ok) {
@@ -201,88 +216,93 @@ export class Camp {
   drawPreview(ctx, L, app) {
     const { x, y, w, h } = L.preview;
     const s = L.s;
-    const cx = x + w * 0.44, cy = y + h * 0.56;
+    const cx = x + w * 0.33, cy = y + 72 * s;
     woodPanel(ctx, x, y, w, h, { radius: 14, top: '#242038', bottom: '#121022' });
     ctx.save();
     roundRect(ctx, x + 2, y + 2, w - 4, h - 4, 12);
     ctx.clip();
     // 营地暖色篝火地光
-    const glow = ctx.createRadialGradient(cx, cy, 8 * s, cx, cy, 130 * s);
+    const glow = ctx.createRadialGradient(cx, cy, 8 * s, cx, cy, 120 * s);
     glow.addColorStop(0, 'rgba(255,176,82,0.22)');
     glow.addColorStop(0.55, 'rgba(120,76,48,0.10)');
     glow.addColorStop(1, 'rgba(10,12,24,0)');
     ctx.fillStyle = glow;
     ctx.fillRect(x, y, w, h);
 
-    // 底部营地标题与产出速率
+    // 顶部营地标题与产出速率
     ctx.fillStyle = 'rgba(255,240,200,0.85)';
     ctx.font = font(11 * s, 800);
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText('自动巡逻中 · ' + L.pend.stats.coinsPerHour + ' 金币/时', x + 14 * s, y + 18 * s);
+    ctx.fillText('自动巡逻中 · ' + L.pend.stats.coinsPerHour + ' 金币/时', x + 14 * s, y + 16 * s);
     const gPct = L.pend.stats.garrisonBonusPct || 0;
     ctx.textAlign = 'right';
     ctx.fillStyle = gPct > 0 ? '#ffe27a' : C.creamDim;
-    ctx.fillText('驻守 +' + gPct + '% · 矿石 ' + (app.save.data.ore || 0), x + w - 14 * s, y + 18 * s);
+    ctx.fillText('驻守 +' + gPct + '% · 矿石 ' + (app.save.data.ore || 0), x + w - 14 * s, y + 16 * s);
 
     // 自动挥舞链锤（绕脑核旋转）
     const a = this.t * 3.8;
-    const r = 42 * s;
-    const hx = cx + Math.cos(a) * r, hy = cy + Math.sin(a) * r * 0.62;
+    const r = 32 * s;
+    const hx = cx + Math.cos(a) * r, hy = cy + Math.sin(a) * r * 0.58;
     ctx.strokeStyle = 'rgba(255,204,102,0.34)';
     ctx.lineWidth = 6 * s;
-    ctx.beginPath(); ctx.ellipse(cx, cy, r, r * 0.62, 0, a - 1.2, a); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx, cy, r, r * 0.58, 0, a - 1.2, a); ctx.stroke();
     ctx.strokeStyle = '#757d8a'; ctx.lineWidth = 2.5 * s;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(hx, hy); ctx.stroke();
 
     // 脑核/英雄贴图
     const brain = app.assets && app.assets.get('brain');
     if (brain) {
-      const bw = 28 * s, bh = bw * brain.height / brain.width;
+      const bw = 26 * s, bh = bw * brain.height / brain.width;
       ctx.drawImage(brain, cx - bw / 2, cy - bh / 2, bw, bh);
     } else {
-      ctx.fillStyle = form.color;
-      ctx.beginPath(); ctx.arc(cx, cy, 12 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ff8fb1';
+      ctx.beginPath(); ctx.arc(cx, cy, 11 * s, 0, Math.PI * 2); ctx.fill();
     }
     // 链锤贴图
     const hImg = app.assets && (app.assets.get('hammer_' + app.save.data.ball) || app.assets.get('hammer_amber'));
     if (hImg) {
-      const hs = 22 * s;
+      const hs = 20 * s;
       ctx.drawImage(hImg, hx - hs / 2, hy - hs / 2, hs, hs);
     } else {
       ctx.fillStyle = '#ffb03a';
-      ctx.beginPath(); ctx.arc(hx, hy, 8 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(hx, hy, 7.5 * s, 0, Math.PI * 2); ctx.fill();
     }
 
-    // 周期靠近的僵尸
-    const zx = cx + Math.cos(this.simZombie.a) * 62 * s;
-    const zy = cy + Math.sin(this.simZombie.a) * 34 * s;
+    // 周期靠近的僵尸（限制在左侧巡逻区，避免遮挡顶部文字与右侧空投按钮）
+    const zx = cx + Math.cos(this.simZombie.a) * 44 * s;
+    const zy = cy + Math.sin(this.simZombie.a) * 19 * s;
     const zImg = app.assets && app.assets.get('zombie_basic');
     if (zImg) {
       ctx.save();
       ctx.translate(zx, zy);
       if (this.simZombie.flash > 0) { ctx.scale(1.15, 0.88); }
-      const zw = 26 * s, zh = zw * zImg.height / zImg.width;
+      const zw = 24 * s, zh = zw * zImg.height / zImg.width;
       ctx.drawImage(zImg, -zw / 2, -zh / 2, zw, zh);
       ctx.restore();
     }
 
-    // 右侧营地宝箱与定时空投按钮
-    const chestX = x + w - 42 * s, chestY = cy + 6 * s;
+    // 右侧营地宝箱与定时空投按钮（垂直上下分离，避免奖杯与按钮重叠）
+    const chestX = L.airdropAdBtn ? (L.airdropAdBtn.x + L.airdropBtn.x + L.airdropBtn.w) / 2 : (L.airdropBtn.x + L.airdropBtn.w / 2);
+    const chestY = y + 54 * s;
     ctx.fillStyle = 'rgba(255,214,102,0.18)';
-    ctx.beginPath(); ctx.arc(chestX, chestY, 22 * s + Math.sin(this.t * 4) * 3 * s, 0, Math.PI * 2); ctx.fill();
-    drawIcon(ctx, 'trophy', chestX, chestY, 13 * s, '#ffe27a');
+    ctx.beginPath(); ctx.arc(chestX, chestY, 18 * s + Math.sin(this.t * 4) * 2 * s, 0, Math.PI * 2); ctx.fill();
+    drawIcon(ctx, 'trophy', chestX, chestY, 12 * s, '#ffe27a');
     if (L.pend.airdropReady) {
       const ab = L.airdropBtn;
-      const pulse = Math.sin(this.t * 6) * 1.5 * s;
+      const pulse = Math.sin(this.t * 6) * 1.2 * s;
       brassButton(ctx, ab.x, ab.y + pulse, ab.w, ab.h, '领取空投', this.press === 'airdrop' ? 1 : 0, { size: 10.5 * s, radius: 12 * s });
+      if (L.airdropAdBtn) {
+        const ad = L.airdropAdBtn;
+        brassButton(ctx, ad.x, ad.y + pulse, ad.w, ad.h, '双倍空投', this.press === 'airdropAd' ? 1 : 0, { size: 10 * s, radius: 12 * s, top: '#d4a2ff', bottom: '#7a3fc0', side: '#3d1968', textColor: '#fff' });
+      }
     }
 
     // 飞入宝箱的金币与打击火花
     for (const c of this.simCoins) {
       const k = Math.min(1, c.t);
-      const sx = cx + c.x0 * 70 * s, sy = cy + c.y0 * 44 * s;
+      const sx = cx + c.x0 * 50 * s, sy = cy + c.y0 * 30 * s;
       const px = sx + (chestX - sx) * k;
-      const py = sy + (chestY - sy) * k - Math.sin(k * Math.PI) * 26 * s;
+      const py = sy + (chestY - sy) * k - Math.sin(k * Math.PI) * 20 * s;
       drawIcon(ctx, 'coin', px, py, 6 * s);
     }
     ctx.fillStyle = '#fff5b8';
@@ -290,7 +310,7 @@ export class Camp {
       const k = sp.t / 0.45;
       ctx.globalAlpha = Math.max(0, 1 - k);
       ctx.beginPath();
-      ctx.arc(cx + sp.rx * 70 * s + Math.cos(sp.a) * 22 * s * k, cy + sp.ry * 44 * s + Math.sin(sp.a) * 22 * s * k, 2.5 * s * (1 - k), 0, Math.PI * 2);
+      ctx.arc(cx + sp.rx * 50 * s + Math.cos(sp.a) * 18 * s * k, cy + sp.ry * 30 * s + Math.sin(sp.a) * 18 * s * k, 2.5 * s * (1 - k), 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;

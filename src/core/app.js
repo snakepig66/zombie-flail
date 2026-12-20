@@ -41,6 +41,7 @@ export class App {
       move: (x, y) => this.move(x, y),
       up: (x, y) => this.release(x, y),
       cancel: () => { this.pressed = false; if (this.current && this.current.onRelease) this.current.onRelease(-1, -1); },
+      wheel: dy => this.wheel(dy),
     });
   }
 
@@ -151,6 +152,17 @@ export class App {
   release(x, y) {
     this.pressed = false;
     if (this.current && this.current.onRelease) this.current.onRelease(x, y);
+  }
+
+  // 鼠标滚轮滚动支持（网页桌面端）：场景可自定义 onWheel，否则自动驱动 PageFrame 列表滚动
+  wheel(dy) {
+    const cur = this.current;
+    if (!cur || !Number.isFinite(dy)) return;
+    if (typeof cur.onWheel === 'function') { cur.onWheel(dy); return; }
+    if (cur.frame && typeof cur.frame.scroll === 'number') {
+      const max = Math.max(0, cur.frame.maxScroll || 0);
+      cur.frame.scroll = Math.max(0, Math.min(max, cur.frame.scroll + dy * 0.65));
+    }
   }
 
   vibrate(kind) {

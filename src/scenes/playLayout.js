@@ -145,6 +145,7 @@ export function contractRects(scene) {
   const g = scene.game;
   const offer = g && g.contractOffer;
   if (!offer || !offer.choices || !offer.choices.length) return null;
+  if (g.shots && g.shots.some(sh => sh.boss && !sh.dead)) return null;
   const w = Math.min(app.w - 24 * s, 350 * s);
   const h = 84 * s;
   const x = (app.w - w) / 2;

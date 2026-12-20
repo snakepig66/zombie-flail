@@ -211,6 +211,9 @@ Meta.prototype.finishRun = function (result) {
   d.stats.bosses += result.bosses || 0;
   // 砸碎铁锅的累计口数（旧存档里没有这一项）
   d.stats.shells = (d.stats.shells || 0) + (result.shells || 0);
+  d.stats.synergies = (d.stats.synergies || 0) + (result.synergies || 0);
+  d.stats.contracts = (d.stats.contracts || 0) + (result.contracts || 0);
+  d.stats.specialRuns = (d.stats.specialRuns || 0) + (result.specialRuns || 0);
   d.stats.maxCombo = Math.max(d.stats.maxCombo, result.maxCombo || 0);
   if (result.won) d.stats.runsWon++;
   let firstClearGems = 0;
@@ -239,6 +242,7 @@ Meta.prototype.finishRun = function (result) {
     kills: result.kills || 0, bosses: result.bosses || 0, crits: result.crits || 0,
     bestWaveRun: result.wave || 0, bestCombo: result.maxCombo || 0,
     pickups: result.pickups || 0, relics: result.relics || 0, runs: 1,
+    synergies: result.synergies || 0, specialRuns: result.specialRuns || 0,
   });
   this.addActivity(result.fair ? 20 : 15);
   // 记录末日图鉴已遇见条目

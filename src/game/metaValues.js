@@ -50,6 +50,17 @@ export function statValue(data, stat) {
     case 'ballCount': return data.balls.length;
     case 'coinsEarned': return data.stats.coinsEarned;
     case 'maxTalent': return Math.max(0, ...Object.values(data.talents));
+    case 'maxBallStar': return Math.max(0, ...Object.values(data.ballStars || {}));
+    case 'codexSeen': {
+      const z = Array.isArray(data.zombiesSeen) ? data.zombiesSeen.length : 0;
+      const b = Array.isArray(data.bossesSeen) ? data.bossesSeen.length : 0;
+      const r = Array.isArray(data.relicsSeen) ? data.relicsSeen.length : 0;
+      return z + b + r;
+    }
+    case 'synergies': return (data.stats && data.stats.synergies) || 0;
+    case 'contracts': return (data.stats && data.stats.contracts) || 0;
+    case 'airdrops': return (data.stats && data.stats.airdrops) || 0;
+    case 'specialRuns': return (data.stats && data.stats.specialRuns) || 0;
     case 'runsWon': return data.stats.runsWon;
     case 'totalRuns': return data.totalRuns;
     default: return 0;
