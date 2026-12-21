@@ -1,8 +1,8 @@
 // 网页版打包：把游戏发布成一个可以直接放到任何静态服务器上的目录 dist/。
 // 用法：node scripts/webbuild.mjs [输出目录=dist]
 //   先跑 node scripts/build.mjs（npm test 也会跑）：网页版和微信版用的是同一份 minigame/game.js 与同一批素材。
-//   网页版多出来的只有三样：index.html（手机浏览器页面）、图标、manifest.json（可装到桌面）。
-//   浏览器里没有 wx，游戏自动走平台层的浏览器分支：存档在 localStorage，没有广告和好友排行榜。
+//   网页版多出来的只有四样：index.html（手机浏览器页面）、cloud.js（云端存档引导）、图标、manifest.json（可装到桌面）。
+//   浏览器里没有 wx，游戏自动走平台层的浏览器分支：存档同时写 localStorage 与云端，没有广告和好友排行榜。
 
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile, rm, readdir, stat, copyFile } from 'node:fs/promises';
@@ -23,6 +23,8 @@ for (const f of [bundle, assetDir]) {
 await rm(outDir, { recursive: true, force: true });
 await mkdir(join(outDir, 'assets'), { recursive: true });
 await copyFile(bundle, join(outDir, 'game.js'));
+// 云存档引导：先拉回云端存档，再动态加载 game.js，保证游戏启动时读到的是较新的那一份
+await copyFile(join(root, 'web', 'cloud.js'), join(outDir, 'cloud.js'));
 let assetBytes = 0, assetCount = 0;
 for (const name of (await readdir(assetDir)).sort()) {
   const s = await stat(join(assetDir, name));
@@ -159,7 +161,7 @@ const html = `<!DOCTYPE html>
     window.addEventListener('orientationchange', fit);
   })();
 </script>
-<script src="game.js"></script>
+<script src="cloud.js" data-game="game.js"></script>
 <script>
   // 游戏入口在 game.js 里启动后挂在 window.__game 上；加载失败时把原因显示出来，而不是留一块黑屏
   (function () {
@@ -201,5 +203,5 @@ for (const name of await readdir(outDir)) {
   if (s.isFile()) total += s.size;
   else for (const n of await readdir(join(outDir, name))) total += (await stat(join(outDir, name, n))).size;
 }
-console.log('已生成 ' + relative(root, outDir).replace(/\\/g, '/') + '/：game.js + index.html + manifest.json + 3 张图标 + 素材 ' + assetCount + ' 张');
+console.log('已生成 ' + relative(root, outDir).replace(/\\/g, '/') + '/：game.js + cloud.js + index.html + manifest.json + 3 张图标 + 素材 ' + assetCount + ' 张');
 console.log('目录大小：' + (total / 1024).toFixed(1) + ' KB（其中素材 ' + (assetBytes / 1024).toFixed(1) + ' KB）');

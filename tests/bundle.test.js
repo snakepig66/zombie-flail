@@ -159,16 +159,25 @@ function launch(o) {
     app.step(3);
     return peak;
   };
-  // 自动玩到一局结束：按住屏幕抡链锤（由真实的触摸事件驱动），遇到选择就按偏好挑
-  const playToEnd = () => {
+  // 自动玩到一局结束：按住屏幕抡链锤（由真实的触摸事件驱动），遇到选择就按偏好挑。
+  // 每次调用先认真抡 PLAY 秒（大约打过第一只僵尸王），然后松手，让僵尸把脑子打空；对局比这短就整局都认真抡。
+  // 不设这个上限的话一局能打到第三四十波，单是这一条测试就要跑一两分钟，慢机器上会超时。
+  // 完整打满一局的检查在下面第一条测试、node tools/wxsim.mjs（连打 5 局）和 tests/swing.test.js 的「摇杆原地抡 100 局」里。
+  const PLAY_SEC = 60;
+  const playToEnd = o => {
+    const playSec = o && o.playSec !== undefined ? o.playSec : PLAY_SEC;
     const b = app.current.game;
     const stick = app.current.control !== 'direct';
     const cx = (b.field.left + b.field.right) / 2;
     const cy = b.field.top + (b.field.bottom - b.field.top) * (stick ? 0.7 : 0.52);
+    const t0 = b.time;
+    const since = () => b.time - t0;
+    let gaveUp = false;
     // 每一步都看场景里手指的真实状态：升级界面不是弹层，但它会让场景松开手指，
     // 所以选完强化、回到战斗时要像真人一样重新按下
     for (let guard = 0; b.state !== 'over' && guard < 60 * 60 * 20; guard++) {
-      if (app.current.overlay) {
+      if (!gaveUp && since() >= playSec) gaveUp = true;
+      if (gaveUp || app.current.overlay) {
         if (app.current.touch) touch.end({ changedTouches: [{ clientX: cx, clientY: cy }] });
       } else {
         if (!app.current.touch && b.state === 'aim') touch.start({ touches: [{ clientX: cx, clientY: cy }] });
@@ -179,10 +188,31 @@ function launch(o) {
       else if (b.state === 'bossChoice') b.pickBossRelic(b.choices[0]);
       app.step(1 / 60);
     }
-    assert.ok(b.state === 'over', '对局应当以失败结束（无尽模式没有通关终点），实际停在 ' + b.state + '，第 ' + b.wave + ' 波');
+    assert.ok(b.state === 'over', '对局应当以失败结束（无尽模式没有通关终点），实际停在 ' + b.state + '，第 ' + b.wave + ' 波，认真抡了 ' +
+      Math.min(playSec, since()).toFixed(0) + ' 秒、松手后 ' + Math.max(0, since() - playSec).toFixed(0) + ' 秒');
     step(5);
   };
-  return { app, store, calls, touch, step, tap, whirl, playToEnd, finishAd: ended => adClose({ isEnded: ended }), adShows: () => adShows };
+  // 按每秒 fps 帧推进，认真抡 sec 秒就停（不要求对局结束）。手指每帧转过的角度按帧长换算，真实时间里和 playToEnd 一样快。
+  // 用来检查掉帧时的手感：规则层要按固定步长走，帧率低了锤子才照样抡得起来
+  const playAt = (fps, sec) => {
+    const b = app.current.game;
+    const stick = app.current.control !== 'direct';
+    const cx = (b.field.left + b.field.right) / 2;
+    const cy = b.field.top + (b.field.bottom - b.field.top) * (stick ? 0.7 : 0.52);
+    for (let guard = 0, ang = 0; guard < fps * sec && b.state !== 'over'; guard++) {
+      if (app.current.overlay) {
+        if (app.current.touch) touch.end({ changedTouches: [{ clientX: cx, clientY: cy }] });
+      } else {
+        if (!app.current.touch && b.state === 'aim') touch.start({ touches: [{ clientX: cx, clientY: cy }] });
+        ang += 0.34 * 60 / fps;
+        touch.move({ touches: [{ clientX: cx + Math.cos(ang) * 54, clientY: cy + Math.sin(ang) * 54 }] });
+      }
+      if (b.state === 'levelup') b.pickRelic(pickSpread(b));
+      else if (b.state === 'bossChoice') b.pickBossRelic(b.choices[0]);
+      app.step(1 / fps);
+    }
+  };
+  return { app, store, calls, touch, step, tap, whirl, playToEnd, playAt, finishAd: ended => adClose({ isEnded: ended }), adShows: () => adShows };
 }
 
 test('打包产物是由当前源码生成的', () => {
@@ -202,7 +232,9 @@ test('打包产物：启动后停在主页，按屏幕尺寸建立画布', () =>
   assert.equal(app.save.data.ball, 'amber');
 });
 
-test('打包产物：用触摸事件开始对局并抡起链锤，玩完整局后回到主页，存档已写入', { timeout: 120000 }, () => {
+// 这一条不打上限：真的从第一波一直玩到失败（大约第 20~35 波、六七分钟对局，跑一两分钟），
+// 后期和无尽模式的流程只有它、wxsim 和规则层的 100 局回归能走到
+test('打包产物：用触摸事件开始对局并抡起链锤，玩完整局后回到主页，存档已写入', { timeout: 600000 }, () => {
   const g = launch();
   const { app } = g;
   g.step(10);
@@ -221,7 +253,7 @@ test('打包产物：用触摸事件开始对局并抡起链锤，玩完整局�
     app.step(1 / 60);
   }
   assert.ok(b.stats.bounces > 0, '持续抡动 12 秒内链锤应当扫中僵尸，实际命中 ' + b.stats.bounces + ' 次');
-  g.playToEnd();
+  g.playToEnd({ playSec: Infinity });
   assert.equal(app.current.overlay, 'result', '一局结束后应当出现结算');
   assert.ok(b.wave >= 1, '至少打到第 1 波，实际 ' + b.wave);
   const coins = app.save.data.coins;
@@ -441,18 +473,23 @@ test('打包产物：默认用摇杆——按住处出现摇杆，推杆抡起�
   assert.ok(app.current.stick, '按住之后应当出现摇杆');
   assert.equal(app.current.stick.x, cx);
   assert.equal(app.current.stick.y, cy);
-  // 推杆的偏移 1:1 换成脑子的位移：推杆往右 8 像素，脑子在屏幕上就往右 8 像素
+  // 推杆偏移按 stickGain = R × walkScale × 1.4 换成脑子的世界位移；8 像素还在镜头死区里，
+  // 镜头不动，所以屏幕位移就是世界位移 × 缩放
   const ax = b.stickAnchor.x, ay = b.stickAnchor.y;
-  const asx = ax - b.view.left, asy = ay - b.view.top;   // 推杆在正中时脑子在屏幕上的位置
+  const asx = (ax - b.view.left) * b.zoom, asy = (ay - b.view.top) * b.zoom;   // 推杆在正中时脑子在屏幕上的位置
   g.touch.move({ touches: [{ clientX: cx + 8, clientY: cy }] });
   for (let i = 0; i < 90; i++) app.step(1 / 60);
   assert.ok(Math.abs(b.stickAnchor.x - ax) < 1, '推杆在死区里时基准不应当动');
-  // 摇杆底座在手指按下的位置（屏幕下方），脑子留在场地中央；推杆往右 8 像素，脑子跟着往右 8 像素
+  // 摇杆底座在手指按下的位置（屏幕下方），脑子留在场地中央；推杆往右 8 像素，脑子跟着往右挪
   assert.ok(Math.abs(asx - 195) < 4 && Math.abs(asy - 422) < 4, '按住不推时脑子应当留在场地中央，实际在屏幕上 ' + asx.toFixed(0) + ',' + asy.toFixed(0));
-  assert.ok(Math.abs((b.pivot.x - b.view.left) - (asx + 8)) < 4 && Math.abs((b.pivot.y - b.view.top) - asy) < 4,
-    '推杆往右 8 像素，脑子在屏幕上应当从 ' + asx.toFixed(0) + ' 往右到 ' + (asx + 8).toFixed(0) + '，实际在 ' + (b.pivot.x - b.view.left).toFixed(0) + ',' + (b.pivot.y - b.view.top).toFixed(0));
-  // 推杆的偏移在世界里放大了 1 / (1 − 镜头跟随比例) 倍，这样镜头跟上来之后，屏幕上正好是推杆的位置
-  assert.ok(Math.abs(b.target.x - ax - 8 / (1 - b.world.k)) < 8, '脑子在世界里挪的距离应当是 8 / (1 − 镜头跟随比例) = ' + (8 / (1 - b.world.k)).toFixed(0) + '，实际 ' + (b.target.x - ax).toFixed(0));
+  const bsx = (b.pivot.x - b.view.left) * b.zoom, bsy = (b.pivot.y - b.view.top) * b.zoom;
+  // 推杆偏移 → 世界位移的倍率：st.x（0~1）× stickGain
+  const pushWorld = 8 * b.stickGain / (app.current.stickRadius() * b.walkScale);
+  const pushScreen = pushWorld * b.zoom;
+  assert.ok(Math.abs(bsx - (asx + pushScreen)) < 4 && Math.abs(bsy - asy) < 4,
+    '推杆往右 8 像素，脑子在屏幕上应当从 ' + asx.toFixed(0) + ' 往右到 ' + (asx + pushScreen).toFixed(0) + '，实际在 ' + bsx.toFixed(0) + ',' + bsy.toFixed(0));
+  // 推杆的偏移在世界里按 stickGain 放大，镜头不参与换算
+  assert.ok(Math.abs(b.target.x - ax - pushWorld) < 4, '脑子在世界里挪的距离应当是 ' + pushWorld.toFixed(1) + '，实际 ' + (b.target.x - ax).toFixed(1));
   // 在摇杆上转圈 2 秒：基准不漂走，链锤被抡起来。
   // 链锤的瞬时速度在几百到三千之间来回晃，只看某一刻会时快时慢，所以取转圈过程中达到过的最高速度
   let peak = 0;
@@ -499,27 +536,29 @@ test('打包产物：操作方式选「直接按住」后，手指在哪，脑�
   g.touch.start({ touches: [{ clientX: 300, clientY: 500 }] });
   for (let i = 0; i < 90; i++) { g.touch.move({ touches: [{ clientX: 300, clientY: 500 }] }); app.step(1 / 60); }
   assert.equal(app.current.stick, null, '直接按住时不出现摇杆');
-  assert.ok(Math.abs(b.pivot.x - (b.view.left + 300)) < 3 && Math.abs(b.pivot.y - (b.view.top + 500)) < 3, '脑子应当停在手指下面，实际在 ' + (b.pivot.x - b.view.left).toFixed(0) + ',' + (b.pivot.y - b.view.top).toFixed(0));
+  assert.ok(Math.abs((b.pivot.x - b.view.left) * b.zoom - 300) < 3 && Math.abs((b.pivot.y - b.view.top) * b.zoom - 500) < 3, '脑子应当停在手指下面，实际在屏幕上 ' + ((b.pivot.x - b.view.left) * b.zoom).toFixed(0) + ',' + ((b.pivot.y - b.view.top) * b.zoom).toFixed(0));
   g.touch.end({ changedTouches: [{ clientX: 300, clientY: 500 }] });
 });
-test('打包产物：每 5 波换一关，关卡的第一波报关卡名', () => {
+test('打包产物：每 5 波换一关，关卡的第一波报关卡名，机关名放在第二行', () => {
   const g = launch();
   const { app } = g;
   app.go('play');
   g.step(3);
   const b = app.current.game;
+  // 关卡名和机关名分成两行：全拼在一行里有十几个字，大字版比屏幕还宽，左右各被裁掉一截
   const say = wave => {
     app.current.toast = null;
     b.events.push({ type: 'wave', wave });
     app.step(1 / 60);
-    return app.current.toast && app.current.toast.text;
+    const t = app.current.toast;
+    return t ? t.text + (t.sub ? ' / ' + t.sub : '') : '';
   };
-  assert.equal(say(1), '第 1 关 · 荒地（油桶遍地）');
+  assert.equal(say(1), '第 1 关 · 荒地 / 本关机关 · 油桶遍地');
   assert.equal(say(2), '第 2 波');
-  assert.equal(say(6), '第 2 关 · 墓地（招魂墓碑）');
-  assert.equal(say(11), '第 3 关 · 废街（高压电网）');
-  assert.equal(say(16), '第 4 关 · 古堡（反弹石柱）');
-  assert.equal(say(21), '第 5 关 · 荒地（油桶遍地）');
+  assert.equal(say(6), '第 2 关 · 墓地 / 本关机关 · 招魂墓碑');
+  assert.equal(say(11), '第 3 关 · 废街 / 本关机关 · 高压电网');
+  assert.equal(say(16), '第 4 关 · 古堡 / 本关机关 · 反弹石柱');
+  assert.equal(say(21), '第 5 关 · 荒地 / 本关机关 · 油桶遍地');
 });
 
 test('打包产物：图片加载失败时不影响启动和对局', { timeout: 60000 }, async () => {
@@ -844,4 +883,93 @@ test('打包产物：进入对局后玩家首次触碰屏幕前不会刷新僵�
   g.whirl(120);
   assert.equal(app.current.started, true, '触碰后标记已开始');
   assert.ok(b.shots.length > 0 || b.stats.kills > 0, '触碰后应当开始刷出僵尸');
+});
+
+// 把画布上的调用按顺序记下来：用来检查锤头贴图是怎么转的。画布本身还是测试用的那个只记录不绘制的代理
+function recordCtx(ctx, log) {
+  return new Proxy({}, {
+    get(t, key) {
+      const v = ctx[key];
+      if (typeof v !== 'function') return v;
+      return (...args) => { log.push([key, args]); return v.apply(ctx, args); };
+    },
+    set(t, key, value) { ctx[key] = value; return true; },
+  });
+}
+
+test('打包产物：锤头贴图跟着链条的方向转——「拴在链子上甩」的弹簧感', { timeout: 60000 }, async () => {
+  const g = launch({ images: true });
+  const { app } = g;
+  await new Promise(r => setTimeout(r, 0));
+  app.go('play');
+  g.step(3);
+  const scene = app.current, b = scene.game;
+  const hammer = app.assets.get('hammer_' + (scene.ball || 'amber')) || app.assets.get('hammer');
+  assert.ok(hammer, '锤头贴图应当可用');
+  const p = b.pivot, c = b.core;
+  // 把锤头摆在支点的三个方向上。物理没变，变的只是锤头朝哪：中间有一版让锤头的脸始终朝上，
+  // 手指怎么甩、链条往哪边绷它都不动，玩起来就是「锤子没有弹簧感了」
+  for (const [dx, dy] of [[100, 0], [0, -80], [-70, 70]]) {
+    c.x = p.x + dx; c.y = p.y + dy;
+    const log = [];
+    scene.draw(recordCtx(app.ctx, log));
+    const i = log.findIndex(l => l[0] === 'drawImage' && l[1][0] === hammer);
+    assert.ok(i > 0, '应当画了锤头贴图');
+    let rot = null, tr = null;
+    for (let k = i - 1; k >= 0 && (rot === null || tr === null); k--) {
+      if (log[k][0] === 'rotate' && rot === null) rot = log[k][1][0];
+      else if (log[k][0] === 'translate' && tr === null) tr = log[k][1];
+    }
+    assert.ok(tr && Math.abs(tr[0] - c.x) < 1e-6 && Math.abs(tr[1] - c.y) < 1e-6, '锤头应当在它自己的位置上画');
+    const want = Math.atan2(dy, dx);
+    let diff = Math.abs(rot - want) % (Math.PI * 2);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    assert.ok(diff < 1e-6, '锤头在支点 ' + [dx, dy] + ' 方向时应当转到链条的方向 ' + want.toFixed(3) + '，实际 ' + rot);
+  }
+});
+
+test('打包产物：顿帧只留给暴击、全垒打和进化，而且两次之间至少隔 0.25 秒', () => {
+  const g = launch();
+  const { app } = g;
+  app.go('play');
+  g.step(3);
+  const scene = app.current, b = scene.game;
+  const x = b.pivot.x + 200, y = b.pivot.y;
+  // 甩鞭、爆桶、反杀酸液一局里出现几十上百次。顿帧期间手指的输入进不了规则层，
+  // 每次都把锤子定住两三帧，抡起来就是一顿一顿的（那一版一局累计定住 5 秒多）
+  b.events.push({ type: 'barrelBoom', x, y, radius: 100 }, { type: 'whip', x, y }, { type: 'deflectAcid', x, y });
+  g.step(1);
+  assert.ok(!(scene.hitStop > 0), '甩鞭、爆桶、反杀不应顿帧，实际 hitStop=' + scene.hitStop);
+  const crit = () => b.events.push({ type: 'hit', x, y, dmg: 10, crit: true, whip: false });
+  crit();
+  g.step(1);
+  assert.ok(scene.hitStop > 0, '暴击应当顿帧');
+  // 等这一次顿帧过去，紧接着再暴击：离上一次不到 0.25 秒，不应再定住
+  g.step(6);
+  assert.ok(!(scene.hitStop > 0));
+  crit();
+  g.step(1);
+  assert.ok(!(scene.hitStop > 0), '两次顿帧之间应当至少隔 0.25 秒');
+  g.step(20);
+  crit();
+  g.step(1);
+  assert.ok(scene.hitStop > 0, '隔够 0.25 秒之后应当恢复顿帧');
+});
+
+test('打包产物：显示帧率是 30 / 90 / 120 / 144 时，规则层都按固定步长走，同样的画圈照样抡得动锤子', { timeout: 60000 }, () => {
+  // 以前规则层的步长就是帧长。抡锤的手感是按一步 1/60 秒调的：帧率掉到 30，链子每一圈把锤头拉回链长的次数少一半，
+  // 锤速只剩四成，同样的画圈十几秒、第 2 波就败；帧率高于 60 也不对，180 帧时锤子多半拖着跟在脑子后面不绕整圈，
+  // 三局里两局第 9~10 波就败。手指采样稀一点倒是没关系（实测手指 20 帧、规则层 60 帧，照样能打）
+  for (const fps of [30, 90, 120, 144]) {
+    const g = launch();
+    const { app } = g;
+    const start = app.current.layout().start;
+    g.tap(start.x + start.w / 2, start.y + start.h / 2);
+    const b = app.current.game;
+    g.playAt(fps, 40);
+    assert.ok(b.state !== 'over', fps + ' 帧下 40 秒内就败了（第 ' + b.wave + ' 波，打爆 ' + b.stats.kills + ' 只）：规则层的步长不该跟着帧率变');
+    assert.ok(b.wave >= 3 && b.stats.kills >= 10, fps + ' 帧下 40 秒应当至少打到第 3 波、打爆 10 只，实际第 ' + b.wave + ' 波、' + b.stats.kills + ' 只');
+    // 规则层走的时间和真实时间对得上（高帧率时有的帧重复画面，但一秒仍然走 60 步）
+    assert.ok(Math.abs(b.time - 40) < 1.5, fps + ' 帧下 40 秒里规则层只走了 ' + b.time.toFixed(1) + ' 秒');
+  }
 });

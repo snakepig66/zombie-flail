@@ -43,6 +43,8 @@ export class SwingScene {
     this.particles = new Particles();
     this.shake = 0;
     this.hitStop = 0;
+    this.hitStopAt = -1;     // 上一次顿帧的时刻，用来保证两次顿帧之间至少隔 0.25 秒
+    this.stepAcc = 0;        // 攒下的时间：够一步（SWING.step）就让规则层走一步
     this.slowmo = 0;
     this.clearBanner = 0;   // 通关横幅还显示多少秒
     this.resumeHint = d.tutorialDone ? 3 : 0;   // 「按住屏幕继续」的提示还显示多少秒
@@ -145,7 +147,14 @@ export class SwingScene {
       g.grace = SWING.openGrace;
       if (app.save.data.tutorialDone) this.resumeHint = Math.max(this.resumeHint, 0.8);
     }
-    g.update(gdt);
+    // 规则层严格按 SWING.step（1/60 秒）一步推进，和显示帧率脱钩（原因见 SWING.step）：
+    // 帧率低于 60 时一帧走几步；高于 60 时有的帧一步都不走，画面重复一帧，看起来就是 60 帧的动画。
+    // 攒下的时间四舍五入到整步、零头抹掉：不抹的话 60 帧的屏幕上帧时间稍一抖动，就会出现「这帧不动、下帧跳两步」。
+    // 最多攒 4 步：卡了一下之后不追帧（主循环已经把一帧限制在 0.05 秒以内，这里只是兜底）
+    this.stepAcc = Math.min(this.stepAcc + gdt, SWING.step * 4);
+    const steps = Math.min(4, Math.max(0, Math.round(this.stepAcc / SWING.step)));
+    this.stepAcc -= steps * SWING.step;
+    for (let i = 0; i < steps; i++) g.update(SWING.step);
     // 动态配乐强度 & 高速破风声
     if (app.music && app.music.setIntensity) {
       app.music.setIntensity(g.overdrive > 0 ? 'overdrive' : g.shots.some(x => x.boss && !x.dead) ? 'boss' : 'normal');
@@ -181,6 +190,15 @@ export class SwingScene {
     else if (g.state === 'over') this.finish();
   }
 
+  // 顿帧：整个战场定住 sec 秒。它会让一次重击显得「有分量」，但定住的时候手指的输入也进不了规则层
+  // （update 开头直接返回），锤子和脑子跟着定住。所以只留给少见的大事：暴击、全垒打、进化。
+  // 两次顿帧之间至少隔 0.25 秒：暴击率后期有五六成，连着定就成了卡顿。实测改之前一局累计定住 5 秒多。
+  freeze(sec) {
+    if (this.t - this.hitStopAt < 0.25) return;
+    this.hitStopAt = this.t;
+    this.hitStop = Math.max(this.hitStop, sec);
+  }
+
   // 把规则层的事件转成声音、粒子、震屏
   handleEvents() {
     const app = this.app;
@@ -193,7 +211,7 @@ export class SwingScene {
           P.burst(e.x, e.y, { count: big ? 10 : 5, colors: e.whip ? ['#fff9d6', '#ffe27a', '#8fe3ff'] : big ? ['#ffd27a', '#ff5a4e', '#ffffff'] : ['#ffe9b0', '#ffffff'], speed: big ? 260 : 150, size: big ? 4 : 3, life: 0.3 });
           P.text(e.x, e.y - 14, String(Math.round(e.dmg)), { size: big ? 24 : 15, color: e.whip ? '#ffe27a' : e.crit ? '#ff6b5e' : '#ffffff' });
           this.addFx('fx_hit', e.x, e.y, (big ? 64 : 40) * playScale(app), big ? 0.22 : 0.16);
-          if (e.crit) { app.sound.crit(); this.shake = Math.max(this.shake, 4); this.hitStop = 0.03; app.vibrate('light'); }
+          if (e.crit) { app.sound.crit(); this.shake = Math.max(this.shake, 4); this.freeze(0.03); app.vibrate('light'); }
           else if (!e.whip) app.sound.hit();
           break;
         }
@@ -249,8 +267,11 @@ export class SwingScene {
           const st = stageOf(e.wave);
           const evMap = { barrels: ' · 油桶补给', doubleGold: ' · 双倍钱袋', swarm: ' · 尸潮狂欢' };
           const evTxt = evMap[e.waveEvent] || '';
-          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name + (st.mechanicName ? '（' + st.mechanicName + '）' : '') + evTxt, '#f3cf6d', true);
-          else this.showToast('第 ' + e.wave + ' 波' + evTxt, e.waveEvent === 'doubleGold' ? '#ffe27a' : e.waveEvent === 'swarm' ? '#ff9a8a' : '#fff3d6');
+          if (st.first) {
+            // 关卡名做大提示，机关名和这一波的事件放到第二行：全拼在一行里比屏幕还宽
+            const sub = [st.mechanicName ? '本关机关 · ' + st.mechanicName : '', e.waveEvent ? evTxt.replace(/^ · /, '') : ''].filter(Boolean).join('　');
+            this.showToast('第 ' + st.no + ' 关 · ' + st.name, '#f3cf6d', true, sub);
+          } else this.showToast('第 ' + e.wave + ' 波' + evTxt, e.waveEvent === 'doubleGold' ? '#ffe27a' : e.waveEvent === 'swarm' ? '#ff9a8a' : '#fff3d6');
           break;
         }
         case 'bossWave': this.showToast('僵尸王出现了', '#ff6b5e'); app.sound.bossWarn(); app.sound.groan(); this.shake = 6; break;
@@ -299,7 +320,7 @@ export class SwingScene {
           P.ring(e.x, e.y, '#ffffff', 620, 0.5);
           this.addFx('fx_nova', e.x, e.y, Math.max(app.w, app.h) * 1.7, 0.7, 0.06);
           this.shake = Math.max(this.shake, 14);
-          this.hitStop = 0.05;
+          this.freeze(0.05);
           app.sound.nova();
           app.vibrate('heavy');
           break;
@@ -313,7 +334,8 @@ export class SwingScene {
         case 'whip':
           P.text(e.x, e.y - 34, '甩鞭!', { size: 19, color: '#fff2a6', life: 0.7 });
           P.ring(e.x, e.y, '#fff2a6', 54, 0.22);
-          this.hitStop = Math.max(this.hitStop, 0.032);
+          // 甩鞭、爆桶、反杀只震屏不顿帧：顿帧期间手指的输入进不了规则层，锤子会定住两三帧。
+          // 这些事件一局里出现几十上百次，每次都定一下，抡起来就是一顿一顿的（见 freeze 的说明）
           this.shake = Math.max(this.shake, 5.5);
           if (app.sound.whip) app.sound.whip(false);
           app.vibrate('light');
@@ -342,8 +364,7 @@ export class SwingScene {
           P.burst(e.x, e.y, { count: 32, colors: ['#ff5a36', '#ffb03a', '#fff2b0', '#555555'], speed: 340, size: 5.5, life: 0.65, gravity: 180, shape: 3 });
           P.text(e.x, e.y - 28, e.type === 'barrelBoom' ? '爆桶!' : '连环爆!', { size: 22, color: '#ffe27a', life: 0.85 });
           this.addFx('fx_boom', e.x, e.y, (e.radius || 175) * 1.4, 0.42);
-          this.shake = Math.max(this.shake, 11);
-          this.hitStop = Math.max(this.hitStop, 0.038);
+          this.shake = Math.max(this.shake, 7);
           if (app.sound.barrelBoom) app.sound.barrelBoom();
           app.vibrate('medium');
           break;
@@ -355,7 +376,6 @@ export class SwingScene {
           P.ring(e.x, e.y, '#8dff5e', 56, 0.28);
           P.burst(e.x, e.y, { count: 12, colors: ['#8dff5e', '#ffe27a', '#ffffff'], speed: 240, size: 3.5, life: 0.35 });
           this.shake = Math.max(this.shake, 5);
-          this.hitStop = Math.max(this.hitStop, 0.03);
           if (app.sound.deflectShot) app.sound.deflectShot();
           app.vibrate('light');
           break;
@@ -417,7 +437,7 @@ export class SwingScene {
           P.ring(e.x, e.y, '#ffffff', 160, 0.35);
           P.burst(e.x, e.y, { count: 32, colors: [e.color || '#ffe27a', '#ffffff', '#ffd27a'], speed: 340, size: 5.5, life: 0.75, shape: 3 });
           this.shake = Math.max(this.shake, 9);
-          this.hitStop = Math.max(this.hitStop, 0.045);
+          this.freeze(0.03);
           if (app.sound.evolve) app.sound.evolve();
           app.vibrate('heavy');
           break;
@@ -461,7 +481,8 @@ export class SwingScene {
           app.vibrate('light');
           break;
         case 'contractOffer':
-          app.sound.bossWarn();
+          // 黑市契约不是首领来袭：以前这里放的是僵尸王出现的警报声，第 4 / 9 / 12 波听着像出了 Boss
+          if (app.sound.uiTap) app.sound.uiTap();
           break;
         case 'contract':
           this.showToast('签下契约 · ' + e.name, e.color || '#c47bff', true);
@@ -495,7 +516,7 @@ export class SwingScene {
     g.events.length = 0;
   }
 
-  showToast(text, color, big) { this.toast = { text, color: color || '#fff3d6', t: 0, big: !!big }; }
+  showToast(text, color, big, sub) { this.toast = { text, color: color || '#fff3d6', t: 0, big: !!big, sub: sub || '' }; }
 
   // 播一张特效贴图。贴图缺失时 drawSwing 会跳过它，粒子效果不受影响。
   // from 是刚出现时的大小比例（默认 0.4），全垒打那种要从很小扩到全场的用更小的值

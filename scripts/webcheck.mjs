@@ -51,7 +51,13 @@ const errors = [];
 const failedRequests = [];
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-page.on('requestfailed', r => failedRequests.push(r.url() + ' ' + (r.failure() ? r.failure().errorText : '')));
+page.on('requestfailed', r => {
+  const url = r.url();
+  const err = r.failure() ? r.failure().errorText : '';
+  // 云存档会在页面刷新 / 跳转 / 关闭时被浏览器中止（keepalive 也保不住已经开始的请求），属于预期，不算加载失败
+  if (url.includes('/api/') && /ERR_ABORTED|ERR_CANCELED/.test(err)) return;
+  failedRequests.push(url + ' ' + err);
+});
 page.on('response', r => { if (r.status() >= 400) failedRequests.push(r.status() + ' ' + r.url()); });
 
 // 游戏逻辑坐标 → 窗口坐标（手机竖屏时画布铺满窗口，两者一致）
@@ -140,24 +146,30 @@ const touch = async (type, x, y) => {
   }
   await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: cx, y: cy, id: 1 }] });
 };
-const whirl = async (cx, cy, frames, startAngle) => {
-  let a = startAngle || 0;
-  await touch('touchStart', cx + Math.cos(a) * 54, cy + Math.sin(a) * 54);
+// 手指按真实时间转圈，每秒 3.25 圈（和数值模拟里的机器人一样快：每 1/60 秒转 0.34 弧度），不受机器快慢、
+// 每次移动的进程往返耗时影响。锤子每转一圈才把每个方向扫一遍，转得慢僵尸就会从轨道另一头穿过去：
+// 以前每移动一次转 0.34 弧度，每秒只有 2.3 圈左右，机器人第 4~5 波就败，后面的流程虽然照常验证，对局却没打起来
+const OMEGA = 0.34 * 60;
+let pressedAt = 0;   // 这一次按下手指的时刻，角度从它算起
+const fingerAngle = () => (Date.now() - pressedAt) / 1000 * OMEGA;
+const whirl = async (cx, cy, frames) => {
+  // 先按在圆心再转圈，和真人用摇杆一样。以前按在圆周上：摇杆的底座落在圆周上，推杆整体一直偏向一侧，
+  // 脑子被推着一路走到场地边缘，场外进来的僵尸锤子够不着，机器人第 2 波就败了
+  await touch('touchStart', cx, cy);
+  pressedAt = Date.now();
   for (let i = 0; i < frames; i++) {
-    a += 0.34;
+    const a = fingerAngle();
     await touch('touchMove', cx + Math.cos(a) * 54, cy + Math.sin(a) * 54);
     await sleep(16);
   }
-  return a;
 };
-let angle = 0;
 let peak = 0;
 // 转圈的圆心：游戏逻辑坐标（场地中央）。宽窗口里逻辑坐标和窗口坐标不一样，由 toClient 换算
 const dims = await page.evaluate(() => [window.__game.w, window.__game.h]);
 const cx = dims[0] / 2, cy = dims[1] * 0.52;
 const whirlBegan = Date.now();
 while (Date.now() - whirlBegan < 20000) {
-  angle = await whirl(cx, cy, 30, angle);
+  await whirl(cx, cy, 30);
   st = await state();
   peak = Math.max(peak, st.speed || 0);
   if (st.cards && st.cards.length) await tap(st.cards[0][0], st.cards[0][1]);
@@ -188,7 +200,7 @@ if (shortFills) {
 
 const afterResize = await page.evaluate(() => {
   const g = window.__game.current.game;
-  return { ok: Number.isFinite(g.pivot.x) && Number.isFinite(g.core.x) && g.view.bottom - g.view.top === window.__game.h };
+  return { ok: Number.isFinite(g.pivot.x) && Number.isFinite(g.core.x) && Math.abs((g.view.bottom - g.view.top) * g.zoom - window.__game.h) < 1 };
 });
 if (afterResize.ok) ok('尺寸变化后视野与屏幕等高，位置都是有限数'); else fail('尺寸变化后状态不对：' + JSON.stringify(afterResize));
 if (outDir) await page.screenshot({ path: outDir + '/web_play_short.png' });
@@ -196,16 +208,24 @@ await page.setViewportSize({ width: W, height: H });
 await sleep(300);
 
 // ---- 4. 打到结束，结算页的分享复制挑战链接 ----
+// 认真抡 PLAY 毫秒（已经打过第一只僵尸王）之后松手，让僵尸把这一局打完：一局认真打要三五分钟，不能让验证脚本超时
+const PLAY = 120000;
 const began = Date.now();
 let lastLog = 0;
-let angle2 = 0;
 let pressed = false;
+let gaveUp = false;
 while (Date.now() - began < 240000) {
   st = await state();
   if (st.scene !== 'play' || st.overlay === 'result' || st.overlay === 'revive') break;
+  if (!gaveUp && Date.now() - began > PLAY) {
+    gaveUp = true;
+    if (pressed) { await touch('touchEnd', 0, 0); pressed = false; }
+    console.log('…认真抡了 ' + Math.round(PLAY / 1000) + ' 秒（第 ' + st.wave + ' 波），松手让僵尸把这一局打完');
+    continue;
+  }
   if (st.cards && st.cards.length) { if (pressed) { await touch('touchEnd', 0, 0); pressed = false; } await tap(st.cards[0][0], st.cards[0][1]); continue; }
-  if (st.state === 'aim' && !st.holding && !pressed) { angle2 = await whirl(cx, cy, 1, angle2); pressed = true; continue; }
-  if (pressed) { angle2 += 0.34; await touch('touchMove', cx + Math.cos(angle2) * 54, cy + Math.sin(angle2) * 54); await sleep(16); }
+  if (!gaveUp && st.state === 'aim' && !st.holding && !pressed) { await whirl(cx, cy, 1); pressed = true; continue; }
+  if (pressed) { const a = fingerAngle(); await touch('touchMove', cx + Math.cos(a) * 54, cy + Math.sin(a) * 54); await sleep(16); }
   else await sleep(100);
   if (Date.now() - lastLog > 15000) { lastLog = Date.now(); console.log('…进行中：第 ' + st.wave + ' 波，打爆 ' + st.kills + '，链锤速度 ' + st.speed); }
 }
@@ -275,6 +295,38 @@ if (note.ok) {
   else fail('接受挑战后的状态不对：' + JSON.stringify(p));
 }
 await page2.close();
+
+// ---- 7. 云端存档：清掉 localStorage 后刷新，进度应当从 SQLite 存档服务拉回来 ----
+const cloudUp = await page.evaluate(() => fetch('/api/health', { cache: 'no-store' })
+  .then(r => r.json()).then(j => !!(j && j.ok)).catch(() => false));
+if (!cloudUp) {
+  console.log('skip 云端存档：本地没有启动存档 API（node server/save-api.mjs）');
+} else {
+  const stamp = 900000 + Math.floor(Math.random() * 99999);
+  await page.evaluate(v => {
+    const a = window.__game;
+    a.save.data.coins = v;
+    a.save.save();            // 写 localStorage，并触发 __zfCloudPush 防抖
+    if (window.__zfCloudFlush) window.__zfCloudFlush();   // 测试里不等防抖，立刻推
+  }, stamp);
+  await sleep(1000);
+  const uploaded = await page.evaluate(() => fetch('/api/save', { cache: 'no-store' })
+    .then(r => r.json()).then(j => j && j.save ? j.save.coins : null).catch(() => null));
+  if (uploaded === stamp) ok('存档推送到云端：金币 ' + stamp);
+  else fail('云端没有收到刚写的存档：期望 ' + stamp + '，实际 ' + uploaded);
+
+  // 只清 localStorage，保留 cookie：模拟清了站点数据，但匿名身份还在
+  await page.evaluate(() => localStorage.clear());
+  await page.goto(BASE, { waitUntil: 'load' });
+  await page.waitForFunction('window.__game !== undefined', null, { timeout: 15000 });
+  await sleep(800);
+  const restored = await page.evaluate(() => ({
+    coins: window.__game.save.data.coins,
+    local: (() => { try { return JSON.parse(localStorage.getItem('marble_realm_save_v1')).coins; } catch (e) { return null; } })(),
+  }));
+  if (restored.coins === stamp && restored.local === stamp) ok('清掉本地存档后刷新，进度从云端恢复：金币 ' + stamp);
+  else fail('云端恢复失败：游戏里 ' + restored.coins + '，localStorage 里 ' + restored.local + '，期望 ' + stamp);
+}
 
 if (failedRequests.length) fail('有请求失败：' + failedRequests.slice(0, 5).join('；'));
 else ok('没有加载失败的请求');

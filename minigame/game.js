@@ -94,8 +94,11 @@ function boot(platform, opts) {
     card.imageUrl = assets.path('share_card');
     return card;
   });
-  // 切到后台时停掉背景音乐，回来后接着播
-  platform.onHide(() => music.pause());
+  // 切到后台时停掉背景音乐，并把还没落盘的存档写掉（lastSeen 也顺带更新，离线奖励按真实离开时间算）
+  platform.onHide(() => {
+    music.pause();
+    save.save();
+  });
   platform.onShow(res => {
     music.resume();
     // 游戏在后台时又从分享卡片点进来：同样接收挑战，并让主页重新弹出横幅
@@ -1447,18 +1450,29 @@ const SWING = {
   perWaveGrow: 0.65,    // 每多一波多几只
   perWaveLate: 0.36,    // 第 10 波之后每波额外多几只（按「超出第 10 波几波」的平方累加）
   perWaveEndless: 2.4,  // 无尽模式里每再打一波多几只
-  spawnGap: 1.95,       // 两只僵尸的间隔（秒），随波次缩短（开局更紧凑）
+  spawnGap: 1.95,       // 两只僵尸的间隔（秒），随波次缩短
   minSpawnGap: 0.32,    // 间隔的下限
   // 僵尸从场地外多远处出现。必须小于「飞出场地多远就消散」的 160，否则僵尸一出生就被清掉
   spawnMargin: 110,
   spawnMinDist: 220,    // 出现位置离支点至少多远：太近的僵尸一出生就贴脸，玩家来不及反应
-  shotSpeed: 104,       // 僵尸飞行速度：紧凑有压迫感，玩家甩锤迎击更爽
+  shotSpeed: 104,       // 僵尸飞行速度
   shotSize: 16,
   shotHp: 9,
   bossHp: 130,
   bossSize: 38,
   bossSpeed: 0.42,       // 僵尸王的飞行速度是普通僵尸的多少倍（匀速，不加速）
-  hpGrow: 0.42,         // 每波僵尸生命增长。配合甩鞭/击飞/元素/爆桶，维持前紧后爽的挑战曲线
+  // 第 n 波普通僵尸的生命 = shotHp × waveHpMult(n)，见 swing.js 的 waveHpMult：
+  // 线性增长（hpGrow）再乘中后期的平方加压（hpMidWave / hpMidGrow、hpLateWave / hpLateGrow，现在是 0，等于不加压）。
+  // 这条曲线决定「一只僵尸要挨几锤才爆」，是这个游戏手感的根：僵尸要脆，一抡一片；难度靠出怪密、跑得快，
+  // 不靠把僵尸做肉。中间有一版调成了 0.42 × (1 + 0.025·(n−6)² + 0.032·(n−10)²)，第 15 波的僵尸是第 1 波的 26 倍，
+  // 模拟里第 13~15 波一只僵尸从挨第一锤到被打爆要 0.28 秒（这版 0.03 秒），僵尸王每局只打掉 0.9 颗、漏掉 1.6 颗（这版打掉 6.2 颗、漏掉 2.5 颗）。
+  // 改这几个数之前先跑 node tools/swingsim.mjs 200 0 spread world mid stick normal：
+  // 这版的机器人平均 29.6 波、每局 6.4 分钟、通关率 89%，最初那一版是 19.7 波、5.3 分钟、56%
+  hpGrow: 0.30,         // 每多一波，僵尸生命线性增长的比例
+  hpMidWave: 6,         // 第 6 波之后开始第一段平方加压
+  hpMidGrow: 0,         // 第一段加压的强度：倍率里加上 hpMidGrow × (超出的波数)²
+  hpLateWave: 10,       // 第 10 波之后开始第二段平方加压
+  hpLateGrow: 0,        // 第二段加压的强度
   relicMax: 9,
   choices: 4,           // 每次升级列几项强化（从没拿满的里面随机抽）
   twinLevel: 8,         // 从这一级开始，升级列表里会出现「双锤」，直到被拿走
@@ -1466,25 +1480,40 @@ const SWING = {
   twinDamage: 0.7,      // 第二个锤头的伤害是第一个的多少倍
   twinHand: 0.6,        // 手指拖拽力作用在第二个锤头上的比例
   // ---- 场地与镜头 ----
-  // 对局的场地是一个比屏幕大的不规则椭圆（世界），镜头只跟着脑子走一部分，所以屏幕中心附近抡锤时画面是稳的。
-  // 没有传 world 的对局（主页的展示对局、只传 field 的测试）场地就是那个矩形，镜头不动。
+  // 对局的场地是一个比屏幕大的不规则椭圆（世界）。镜头是带死区的跟随镜头：脑子在屏幕中间一小块区域里活动时镜头完全不动，
+  // 走出这块区域镜头才滑过去把它带回来。没有传 world 的对局（主页的展示对局、只传 field 的测试）场地就是那个矩形，镜头不动。
   worldW: 430,           // 场地半宽（屏幕宽 390 时约 2.2 倍）
   worldH: 700,           // 场地半高
   worldWob2: 0.05,       // 边界的两瓣起伏
   worldWob3: 0.035,      // 边界的三瓣起伏
-  camK: 0.56,            // 镜头跟着脑子走的比例：脑子在世界里离中心越远，镜头偏得越多
-  camLag: 0.6,           // 镜头跟随的时间常数（秒）：抡锤时的小幅晃动被滤掉，不会带着画面抖
-  camMargin: 80,         // 不管镜头多滞后，脑子离屏幕边缘至少这么远
+  camZoom: 0.88,         // 镜头拉远：视野是屏幕的 1/0.88 ≈ 1.14 倍，场上看得更全，镜头移动在屏幕上也没那么晃
+  camK: 0.56,            // 镜头跟着脑子的比例：镜头滑到脑子位置的这个比例处（输入换算也用它，见 stickGain）
+  camDeadX: 110,         // 镜头死区的一半宽度（屏幕像素）：脑子在这个范围里动，镜头不动
+  camDeadY: 85,          // 镜头死区的一半高度
+  camLag: 0.45,          // 镜头真要移动时的时间常数（秒）：滑过去，不瞬移
+  camMargin: 72,         // 硬约束：不管镜头怎么动，脑子离屏幕边缘至少这么远（屏幕像素）
+  shakeScale: 0.3,       // 震屏幅度系数：以前的幅度是按 1 调的，太晃
   farLimit: 1200,        // 僵尸离脑子这么远就消散（世界比屏幕大，旧的「飞出场地 160」会把刚出生的僵尸清掉）
   pivotSpring: 520,     // 支点追手指的弹簧强度
   pivotDamp: 0.82,      // 支点的阻尼（每帧保留的速度比例）
   pivotMaxSpeed: 900,   // 支点追手指的最高速度：手指甩得比它快，链锤才会被甩出去
   handPower: 9,         // 手指拖拽力直接作用在链锤上的强度
+  // 规则层每一步走多久（秒）。抡锤的手感是按「一步 1/60 秒」调出来的：链子每一步才把锤头拉回链长一次，
+  // 步长一变，同样一圈里拉的次数就变了，锤子就不是同一把锤子。
+  // 实测同样的画圈：显示帧率掉到 30 时锤速只剩四成、机器人第 2 波就败（60 帧能到 30 波），20 帧第 1 波都过不去；
+  // 帧率高于 60 也不对——180 帧时锤子多半拖着跟在脑子后面、不绕整圈，三局里两局第 9~10 波就败（90 / 120 / 144 帧的手机正是这种情况）。
+  // 手指采样稀到 20 帧、规则层仍按 60 帧走，则完全没有影响。
+  // 所以对局场景按固定步长推进（见 scenes/swing.js 的 update），帧率低了拆成几步，帧率高了重复画面，规则层始终是这个步长
+  step: 1 / 60,
   // ---- 摇杆操作 ----
   stickRadius: 60,      // 摇杆推到头的距离（屏幕像素，按 375 宽的手机换算）
   stickWalk: 280,       // 推满时脑子的行走速度（世界像素/秒，按 375 宽换算）
   stickDead: 0.2,       // 推杆没有超过这个比例（0~1）时不行走，只是原地抡锤
   stickDrift: 34,       // 推杆朝向的平均值超过这个百分比（0~100）才算在往一边走
+  // 推杆推到头的偏移换算成脑子在世界里的位移（再乘一个手感系数）。镜头有死区，正常抡锤时镜头不动，
+  // 所以屏幕上脑子扫过的幅度约等于推杆幅度 × stickGain × camZoom（约 1.23 倍）；走远了镜头再按比例跟。
+  // 1.4 是折中：锤子能抡起来，脑子又不会比手指快太多
+  stickGain: 1.4,
   chainBounce: 0.35,    // 链子绷直时保留的弹性
   guardRadius: 30,      // 脑子周围的保护圈：僵尸闯进来就算被击中
   openGrace: 4,          // 开局保护（秒）：这段时间僵尸碰到脑子不扣生命
@@ -1544,6 +1573,8 @@ const SWING = {
   knockMax: 700,         // 击飞速度上限
   knockDecay: 2.8,       // 击飞滑行阻力
   knockMinHit: 180,      // 高于这个速度才会撞伤其他僵尸
+  knockCd: 0.5,          // 同一只僵尸两次被锤子击飞之间的最短间隔（秒）。0 表示每一下非致死命中都击飞。
+                         // 记在僵尸的 pushCd 上；保龄球撞击另有自己的受击冷却 knockCd，两者互不相干
   bowlingMult: 0.9,      // 保龄球撞击伤害倍率（× 链锤基础伤害）
   wallSlamMult: 1.35,    // 撞墙伤害倍率（× 链锤基础伤害）
   // ---- 炸弹僵尸（第 4 波起，打飞后变身流动炸弹） ----
@@ -5259,12 +5290,13 @@ const { stageOf } = __require(26);
 // 升到下一级需要的经验
 function xpNeed(level) { return SWING.xpPerLevel + (level - 1) * SWING.xpGrow; }
 
-// 第 n 波里每颗僵尸的生命倍率（前 6 波顺畅爽快，第 7 波后显著加压，体现「前易后难」）
+// 第 n 波里每颗僵尸的生命倍率：线性增长 × 中后期（第 hpMidWave / hpLateWave 波之后）的平方加压。
+// 三个系数都在 SWING 里：这条曲线决定「几锤能敲死一只」，是手感的第一道闸门，调之前先跑数值模拟。
 function waveHpMult(n) {
   const base = 1 + SWING.hpGrow * (n - 1);
-  const mid = Math.max(0, n - 6);
-  const late = Math.max(0, n - 10);
-  return base * (1 + 0.025 * mid * mid + 0.032 * late * late);
+  const mid = Math.max(0, n - SWING.hpMidWave);
+  const late = Math.max(0, n - SWING.hpLateWave);
+  return base * (1 + SWING.hpMidGrow * mid * mid + SWING.hpLateGrow * late * late);
 }
 
 class Swing {
@@ -5281,9 +5313,16 @@ class Swing {
       ph2: (w.seed || 0) * 1.7, ph3: (w.seed || 0) * 2.3 + 1,   // 每一关的边界形状略有不同
       k: w.k || SWING.camK,
     } : null;
+    // 镜头缩放：小于 1 是拉远，视野比屏幕大，场上看得更全。主页的展示对局（没有 world）保持 1:1
+    this.zoom = w ? (w.zoom || SWING.camZoom) : 1;
     this.cam = { x: 0, y: 0 };            // 镜头中心（世界坐标）
-    this.camLP = { x: 0, y: 0 };          // 脑子的低通位置：镜头只跟它走，抡锤的小幅晃动不会带着画面抖
-    this.view = { left: this.field.left, right: this.field.right, top: this.field.top, bottom: this.field.bottom };
+    this.camLP = { x: 0, y: 0 };          // 脑子的低通位置：镜头跟它走，抡锤的小幅晃动不会带着画面抖
+    // 初始视野：世界场地以原点为中心，镜头也从原点开始
+    const vhw = (this.field.right - this.field.left) / 2 / this.zoom;
+    const vhh = (this.field.bottom - this.field.top) / 2 / this.zoom;
+    this.view = w
+      ? { left: -vhw, right: vhw, top: -vhh, bottom: vhh }
+      : { left: this.field.left, right: this.field.right, top: this.field.top, bottom: this.field.bottom };
     this.talents = o.talents || {};
     this.talentTiers = o.talentTiers || {};
     this.mode = o.mode || 'normal';
@@ -5590,8 +5629,9 @@ class Swing {
     this.target.x = x; this.target.y = y;
     this.clampPoint(this.target, this.world ? SWING.guardRadius : 0);
   }
-  // 手指在屏幕上的位置（相对视野左上角）：有镜头时先换算成世界坐标
-  setPointer(sx, sy) { this.setPivot(this.view.left + sx, this.view.top + sy); }
+  // 手指在屏幕上的位置：按当前镜头换算成世界坐标。镜头有死区，手指小幅移动时镜头不动，换算不会漂；
+  // 手指拖出死区后镜头按比例跟过去一部分，脑子仍停在手指下面，同时把更远的世界带进屏幕，边界够得着
+  setPointer(sx, sy) { this.setPivot(this.view.left + sx / this.zoom, this.view.top + sy / this.zoom); }
   release() { this.holding = false; this.stick = null; }
 
   setStick(dx, dy) {
@@ -5607,7 +5647,7 @@ class Swing {
     this.stick.x = x; this.stick.y = y;
     this.placeStick();
   }
-  get stickGain() { return SWING.stickRadius * this.walkScale / (this.world ? 1 - this.world.k : 1); }
+  get stickGain() { return SWING.stickRadius * this.walkScale * SWING.stickGain; }
   placeStick() {
     const k = this.stickGain, st = this.stick, a = this.stickAnchor;
     this.target.x = a.x + st.x * k; this.target.y = a.y + st.y * k;
@@ -5684,22 +5724,43 @@ class Swing {
   // 金币落到多低就收进袋里：矩形场地是场地底边，世界场地是视野底边
   floorY() { return this.world ? this.view.bottom : this.field.bottom; }
 
-  // 镜头：只跟脑子的低通位置走一部分。手指在屏幕上相对中心偏多少，脑子就停在世界里离中心多远的地方；
-  // 抡锤时镜头不动（画面是稳的），把手指的圆心往哪边挪，镜头就往哪边滑
+  // 镜头：旧版按比例跟着脑子的低通位置走（镜头 = camLP × camK），但加了一道死区：
+  // 脑子在屏幕上离镜头中心没超过 camDeadX / camDeadY 时镜头完全不动，抡锤转圈不会带着画面抖；
+  // 走出死区镜头才滑过去。跟的是按比例的位置，所以手指/摇杆到脑子的换算关系不变：
+  // 屏幕上脑子的位移仍约等于手指位移，世界边界也够得着（见 stickGain 和 setPointer）。
+  // 视野比屏幕大（zoom < 1），拉远之后场上看得更全，镜头移动折算到屏幕上也没那么明显。
+  // 最后还有一道硬约束：不管镜头多滞后，脑子都留在屏幕里。
   updateCamera(dt) {
     if (!this.world) return;
-    const p = this.pivot, lp = this.camLP, f = this.field;
+    const p = this.pivot, f = this.field;
+    const z = this.zoom;
+    const hw = (f.right - f.left) / 2 / z;       // 视野半宽（世界坐标）
+    const hh = (f.bottom - f.top) / 2 / z;
     const a = 1 - Math.exp(-dt / SWING.camLag);
-    lp.x += (p.x - lp.x) * a; lp.y += (p.y - lp.y) * a;
-    let cx = lp.x * this.world.k, cy = lp.y * this.world.k;
-    // 硬约束：不管镜头多滞后，脑子都要留在屏幕里
-    const hw = (f.right - f.left) / 2, hh = (f.bottom - f.top) / 2;
-    const lx = Math.max(40, hw - SWING.camMargin), ly = Math.max(60, hh - SWING.camMargin * 1.5);
-    if (p.x - cx > lx) cx = p.x - lx; else if (p.x - cx < -lx) cx = p.x + lx;
-    if (p.y - cy > ly) cy = p.y - ly; else if (p.y - cy < -ly) cy = p.y + ly;
-    this.cam.x = cx; this.cam.y = cy;
+    // 低通：抡锤时脑子的高频小晃动被滤掉，镜头只跟稳定的位移
+    const lp = this.camLP;
+    lp.x += (p.x - lp.x) * a;
+    lp.y += (p.y - lp.y) * a;
+    // 按比例跟随：镜头滑到脑子低通位置的这个比例处（不是 1:1，屏幕上脑子会比手指走得少一点）
+    const tx = lp.x * this.world.k, ty = lp.y * this.world.k;
+    // 死区：脑子离镜头中心没超过阈值就不动手机器；屏幕上极窄的对局也至少留出余量
+    const deadX = Math.min(SWING.camDeadX / z, hw * 0.55);
+    const deadY = Math.min(SWING.camDeadY / z, hh * 0.5);
+    const dx = p.x - this.cam.x, dy = p.y - this.cam.y;
+    if (dx > deadX || dx < -deadX || dy > deadY || dy < -deadY) {
+      this.cam.x += (tx - this.cam.x) * a;
+      this.cam.y += (ty - this.cam.y) * a;
+    }
+    // 硬约束：脑子离屏幕边缘至少 camMargin 像素
+    const mx = Math.max(40 / z, hw - SWING.camMargin / z);
+    const my = Math.max(60 / z, hh - SWING.camMargin / z);
+    if (p.x - this.cam.x > mx) this.cam.x = p.x - mx;
+    else if (p.x - this.cam.x < -mx) this.cam.x = p.x + mx;
+    if (p.y - this.cam.y > my) this.cam.y = p.y - my;
+    else if (p.y - this.cam.y < -my) this.cam.y = p.y + my;
     const v = this.view;
-    v.left = cx - hw; v.right = cx + hw; v.top = cy - hh; v.bottom = cy + hh;
+    v.left = this.cam.x - hw; v.right = this.cam.x + hw;
+    v.top = this.cam.y - hh; v.bottom = this.cam.y + hh;
   }
 
   // 屏幕尺寸变了（网页版里窗口大小、手机地址栏收起都会变）：field 只用来说明屏幕有多大，
@@ -5978,7 +6039,7 @@ class Swing {
       jumpCd: 1.6, jumpZ: 0, jumpTx: 0, jumpTy: 0,
       ghostClock: this.rng.range(0, 1.2), phased: false,
       // 击飞保龄球物理 & 元素状态
-      knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0,
+      knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0, pushCd: 0,
       slowTimer: 0, slowAmt: 0, burnTimer: 0, burnDps: 0,
       // 僵尸王的召唤计时与主题 Boss 技能状态
       summon: SWING.bossSummonGap * 0.7,
@@ -6529,7 +6590,7 @@ class Swing {
               vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, hp, maxHp: hp, r: 12, boss: false, dead: false,
               kind: 'shard', hue: 155, hitFlash: 0, chain: 0, born: this.time, baseSpeed: sp, shell: 0, maxShell: 0,
               fresh: SWING.freshTime, phase: 'approach', timer: 0, dashCd: 0, aim: a, summon: 0,
-              knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0, slowTimer: 0, slowAmt: 0, burnTimer: 0, burnDps: 0,
+              knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0, pushCd: 0, slowTimer: 0, slowAmt: 0, burnTimer: 0, burnDps: 0,
             });
             this.events.push({ type: 'summon', x: o.x, y: o.y });
           }
@@ -6739,8 +6800,13 @@ class Swing {
       const dirX = c.vx / sp, dirY = c.vy / sp;
       if (this.holding && this.whipCd <= 0 && sp >= minSp) {
         const dot = this.prevCoreDir ? (dirX * this.prevCoreDir.x + dirY * this.prevCoreDir.y) : 1;
-        const sharpTurn = dot < 0.72 && this.prevCoreSpeed > 900;
-        const surge = sp - this.prevCoreSpeed > 360;
+        // 转向的快慢和提速的快慢都按「每秒」算（60 帧下一帧转 44° 就是 46 弧度/秒、一帧提 360 就是 21600 像素/秒²）。
+        // 以前按「一帧」算：帧率一低，同一套动作一帧里转过的角度变大，匀速画圈也会不停触发甩鞭
+        const step = Math.max(dt, 1e-4);
+        const turnRate = this.prevCoreDir ? Math.acos(Math.max(-1, Math.min(1, dot))) / step : 0;
+        const accel = (sp - this.prevCoreSpeed) / step;
+        const sharpTurn = turnRate > 46 && this.prevCoreSpeed > 900;
+        const surge = accel > 21600;
         if (sharpTurn || surge) {
           this.whipTimer = this.whipWin;
           this.whipCd = SWING.whipCd;
@@ -6820,11 +6886,16 @@ class Swing {
       s.fuse = SWING.bomberFuse;
       this.events.push({ type: 'bomberArm', x: s.x, y: s.y });
     }
+    // 刚被锤子击飞过的僵尸在 knockCd 秒内不再被锤子击飞：这段时间里锤子打上去只掉血、不往外推，
+    // 僵尸留在锤子的轨道里挨下一下，而不是每挨一下就被推出轨道、要追着打。
+    // 记在 pushCd 上，不借用 knockCd：那是保龄球撞击自己的受击冷却（见 updateKnock），两者不能互相屏蔽
+    if (SWING.knockCd > 0 && s.pushCd > 0) return;
     const mult = (isWhip ? 1.35 : 1) * (this.effect === 'gale' ? (this.ballStar >= 3 ? 1.62 : 1.3) : 1) * (s.boss ? 0.14 : 1);
     const kSp = clamp(SWING.knockBase * (0.65 + sp / 2400) * mult, 0, SWING.knockMax);
     s.knockVx = ux * kSp;
     s.knockVy = uy * kSp;
     s.knockTimer = s.boss ? 0.14 : 0.42;
+    if (SWING.knockCd > 0) s.pushCd = Math.max(s.pushCd || 0, SWING.knockCd);
   }
 
   updateKnock(s, dt) {
@@ -7043,6 +7114,7 @@ class Swing {
       if (s.hitCd > 0) s.hitCd -= dt;
       if (s.fresh > 0) s.fresh -= dt;
       if (s.knockCd > 0) s.knockCd -= dt;
+      if (s.pushCd > 0) s.pushCd -= dt;
       if (s.hasteTimer > 0) s.hasteTimer -= dt;
       if (s.slowTimer > 0) { s.slowTimer -= dt; if (s.slowTimer <= 0) s.slowAmt = 0; }
       if (s.burnTimer > 0) {
@@ -8382,17 +8454,24 @@ function drawSwing(ctx, scene) {
 
   // 背景：每关一张场地背景图，没有图时是深夜的天空渐变。
   // scene.clearBg 为 true 时不画（主页的微缩对局直接画在夜空上）
+  // 顶部状态栏底下不裁画面：状态栏是一块从上往下渐隐的玻璃（见 drawSwingHud），脑子、链锤、从上面过来的僵尸
+  // 在它底下还看得见。中间有一版把这里改成了不透明的横条并裁掉横条以下的画面，屏幕顶部 100 多像素成了盲区：
+  // 脑子靠近顶部时锤子甩上去就不见了，上面来的僵尸要晚一秒才看得到
   ctx.save();
-  if (hasHud && hudTop > 0 && hudTop < h) {
-    ctx.fillStyle = '#080b20';
-    ctx.fillRect(0, 0, w, hudTop);
-    ctx.beginPath();
-    ctx.rect(0, hudTop - 1, w, h - (hudTop - 1));
-    ctx.clip();
+  if (scene.shake > 0) {
+    // 震屏用两条频率不同的正弦叠加，幅度按 shakeScale 收小。以前是每帧取随机数，画面每帧都在跳，
+    // 幅度又大（场上有击飞、连爆时 shake 能到十几），看起来就是「镜头一直在乱晃」
+    const t = num(scene.t, 0);
+    const amp = scene.shake * SWING.shakeScale;
+    const sx = (Math.sin(t * 57.1) * 0.65 + Math.sin(t * 93.7 + 1.3) * 0.35) * amp;
+    const sy = (Math.sin(t * 63.3 + 2.1) * 0.6 + Math.sin(t * 101.9) * 0.4) * amp;
+    ctx.translate(sx, sy);
   }
-  if (scene.shake > 0) ctx.translate((Math.random() - 0.5) * scene.shake, (Math.random() - 0.5) * scene.shake);
-  // 世界场地：下面画的全是世界坐标，镜头把它们平移到屏幕上
-  if (world) ctx.translate(-g.view.left, -g.view.top);
+  // 世界场地：下面画的全是世界坐标，镜头把它们平移到屏幕上。视野比屏幕大（zoom < 1），所以先缩小再平移
+  if (world) {
+    ctx.scale(g.zoom, g.zoom);
+    ctx.translate(-g.view.left, -g.view.top);
+  }
   const bgImg = scene.clearBg ? null : assetOf(scene, stageOf(g.wave).key);
   if (world) {
     drawWorldGround(ctx, g, bgImg);
@@ -9721,12 +9800,12 @@ function drawChain(ctx, scene) {
   // 链条与锤头的地面投影（偏移到右下方，营造真实悬空重量感）
   drawChainShadow(ctx, p.x, p.y, c.x, c.y, g.coreSize, s);
   drawLinks(ctx, p.x, p.y, c.x, c.y, s, hot);
-  drawHammer(ctx, c, hammer, g.coreSize, s, t, od, hot, g.whipTimer > 0, effInfo.color, g.effect);
+  drawHammer(ctx, c, p.x, p.y, hammer, g.coreSize, s, t, od, hot, g.whipTimer > 0, effInfo.color, g.effect);
   // 双锤：第二个锤头拴在第一个锤头后面
   if (h2) {
     drawChainShadow(ctx, c.x, c.y, h2.x, h2.y, g.coreSize * 0.9, s);
     drawLinks(ctx, c.x, c.y, h2.x, h2.y, s, Math.min(1, (g.core2Speed || 0) / SWING.launchRef));
-    drawHammer(ctx, h2, hammer, g.coreSize * 0.92, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef), false, effInfo.color, g.effect);
+    drawHammer(ctx, h2, c.x, c.y, hammer, g.coreSize * 0.92, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef), false, effInfo.color, g.effect);
   }
 }
 
@@ -9849,11 +9928,25 @@ function drawLinks(ctx, ax, ay, bx, by, s, hot) {
   ctx.restore();
 }
 
-// 一个锤头：保持表情正向朝上，随横向速度优雅微倾，高速叠加元素辉光，暴走使用纯程序化等离子火弧
-function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor, effect) {
+// 一个锤头。(fromX, fromY) 是这条链的另一端：贴图跟着链条的方向转，锤头朝着链条绷出去的方向。
+// 元素链锤在高速时叠加元素色的辉光，暴走时是程序化画的等离子火弧
+function drawHammer(ctx, c, fromX, fromY, hammer, r, s, t, od, hot, whip, effColor, effect) {
   ctx.save();
-  // 地面/空气辉光（融入元素色）
-  if (hot > 0.12 || od || effect === 'void' || effect === 'reaper') {
+  const plain = !effect || effect === 'none';
+  if (plain) {
+    // 最初的那把锤：甩得快时外层发一圈柔光。光晕跟着速度淡入淡出，锤头的轮廓始终清楚
+    if (hot > 0.15) {
+      ctx.globalAlpha = hot * 0.55;
+      const gr = r * (2.2 + hot);
+      const glow = ctx.createRadialGradient(c.x, c.y, r * 0.6, c.x, c.y, gr);
+      glow.addColorStop(0, od ? 'rgba(255,214,180,0.9)' : 'rgba(255,240,180,0.9)');
+      glow.addColorStop(1, od ? 'rgba(255,50,20,0)' : 'rgba(255,140,60,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(c.x, c.y, gr, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  } else if (hot > 0.12 || od || effect === 'void' || effect === 'reaper') {
+    // 元素链锤：融入元素色的辉光
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const rgb = hexToRgb(od ? '#ff5a2e' : (effColor || '#ffb03a'));
@@ -9878,17 +9971,22 @@ function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor, effect) {
       for (let i = 0; i < 2; i++) { const a0 = i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.5, a0, a0 + 1.35); ctx.stroke(); }
       ctx.restore();
     }
-    // 表情始终朝上，随速度微倾（±0.26 rad），按原图比例绘制避免压扁宽型双月刃
     const maxD = effect === 'reaper' ? r * 3.1 : r * 2.7;
     const hw = hammer.width || 1, hh = hammer.height || 1;
     const k = maxD / Math.max(hw, hh);
     const dw = hw * k, dh = hh * k;
-    const tilt = Math.max(-0.26, Math.min(0.26, num(c.vx, 0) / 3400));
+    // 贴图跟着链条的方向转（从支点指向锤头）。这是「锤子拴在链子上甩」的全部视觉依据：
+    // 手指一带、链条一甩，锤头的朝向立刻跟着变，链子绷没绷、往哪边绷一眼就能看出来。
+    // 中间有一版把它改成了「脸始终朝上，只随横向速度倾斜」：物理一点没动，
+    // 但锤头看上去只是一张贴着拖尾平移的图，玩起来就是「没有弹簧感了」。
+    // 血月镰锤是横着的双月刃：长轴横在链条上（像链子末端横着一把镰），其余锤头的长轴顺着链条
+    const along = effect === 'reaper' ? Math.PI / 2 : 0;
+    // 甩得越快，顺着链条方向拉得越长一点（最多 8%）：像被离心力往外拽
     const stretch = 1 + hot * 0.08;
     ctx.save();
     ctx.translate(c.x, c.y);
-    ctx.rotate(tilt);
-    ctx.scale(stretch, 1 / Math.sqrt(stretch));
+    ctx.rotate(Math.atan2(c.y - fromY, c.x - fromX) + along);
+    if (along) ctx.scale(1 / Math.sqrt(stretch), stretch); else ctx.scale(stretch, 1 / Math.sqrt(stretch));
     ctx.drawImage(hammer, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
   } else if (effect === 'void') {
@@ -9993,15 +10091,17 @@ function drawSwingHud(ctx, scene) {
   const hud = screenRect(scene);
   const topH = hud.top;
   const t = num(scene.t, 0);
-  // 状态栏：高不透明深色玻璃，下沿一道黄铜细线与柔和投影，避免僵尸和链锤穿入状态栏文字底下
+  // 状态栏：一块从上往下渐隐的深色玻璃。上面一截要挡住状态栏和胶囊按钮，所以几乎不透明；
+  // 往下逐渐变透，下沿留一层薄纱让字读得清——脑子、链锤、从上面过来的僵尸在底下都还看得见。
+  // 前提是 drawSwing 不再把状态栏底下的画面裁掉
   const grad = ctx.createLinearGradient(0, 0, 0, topH);
-  grad.addColorStop(0, 'rgba(8,11,32,0.97)');
-  grad.addColorStop(0.82, 'rgba(11,15,42,0.94)');
-  grad.addColorStop(1, 'rgba(11,15,42,0.90)');
+  grad.addColorStop(0, 'rgba(8,11,32,0.96)');
+  grad.addColorStop(0.6, 'rgba(11,15,42,0.84)');
+  grad.addColorStop(1, 'rgba(11,15,42,0.58)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, topH);
   const drop = ctx.createLinearGradient(0, topH, 0, topH + 10 * s);
-  drop.addColorStop(0, 'rgba(4,6,18,0.38)');
+  drop.addColorStop(0, 'rgba(4,6,18,0.24)');
   drop.addColorStop(1, 'rgba(4,6,18,0)');
   ctx.fillStyle = drop;
   ctx.fillRect(0, topH, w, 10 * s);
@@ -10364,7 +10464,7 @@ function drawOffscreenRadar(ctx, scene, hudTop, s) {
   ctx.save();
   ctx.beginPath(); ctx.rect(0, hudTop, w, h - hudTop); ctx.clip();
   for (const tg of targets) {
-    const sx = tg.x - v.left, sy = tg.y - v.top;
+    const sx = (tg.x - v.left) * g.zoom, sy = (tg.y - v.top) * g.zoom;
     if (sx >= 14 && sx <= w - 14 && sy >= hudTop + 14 && sy <= h - 14) continue;
     const dx = sx - cx, dy = sy - cy;
     const a = Math.atan2(dy, dx);
@@ -10518,8 +10618,8 @@ function drawFingerHint(ctx, scene) {
   const s = playScale(app);
   const stick = scene.control === 'stick';
   if (stick && scene.stick) return;
-  const cx = stick ? app.w / 2 : g.pivot.x - (g.world ? g.view.left : 0);
-  const cy = stick ? app.h - app.safeBottom - 150 * s : g.pivot.y - (g.world ? g.view.top : 0);
+  const cx = stick ? app.w / 2 : (g.pivot.x - (g.world ? g.view.left : 0)) * (g.world ? g.zoom : 1);
+  const cy = stick ? app.h - app.safeBottom - 150 * s : (g.pivot.y - (g.world ? g.view.top : 0)) * (g.world ? g.zoom : 1);
   const r = (stick ? SWING.stickRadius : 54) * s;
   const a = num(scene.t, 0) * 3.4;
   ctx.save();
@@ -10562,8 +10662,13 @@ function drawPlayToast(ctx, scene) {
   ctx.save();
   ctx.globalAlpha = a;
   // big：通关这类重大提示用更大的字
-  const size = (t.big ? 46 : 24) * s;
+  let size = (t.big ? 46 : 24) * s;
   ctx.font = font(size, 900);
+  // 文字比屏幕还宽时按比例缩小字号。关卡名加上机关名（「第 2 关 · 墓地（招魂墓碑）」）有十几个字，
+  // 以前大字版直接画出屏幕，左右各被裁掉一截
+  const maxW = app.w - 32 * s;
+  const tw = ctx.measureText(t.text).width;
+  if (tw > maxW && tw > 0) { size *= maxW / tw; ctx.font = font(size, 900); }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
@@ -10575,6 +10680,16 @@ function drawPlayToast(ctx, scene) {
   ctx.strokeText(t.text, app.w / 2, y);
   ctx.fillStyle = t.color;
   ctx.fillText(t.text, app.w / 2, y);
+  // 第二行：关卡机关、波次事件这类说明，用小一号的字放在主提示下面
+  if (t.sub) {
+    const subSize = Math.max(15 * s, size * 0.46);
+    const sy = y + size * 0.52 + subSize * 0.75;
+    ctx.font = font(subSize, 800);
+    ctx.lineWidth = Math.max(4, subSize * 0.26);
+    ctx.strokeText(t.sub, app.w / 2, sy);
+    ctx.fillStyle = '#fff3d6';
+    ctx.fillText(t.sub, app.w / 2, sy);
+  }
   ctx.restore();
 }
 
@@ -10982,6 +11097,8 @@ class SwingScene {
     this.particles = new Particles();
     this.shake = 0;
     this.hitStop = 0;
+    this.hitStopAt = -1;     // 上一次顿帧的时刻，用来保证两次顿帧之间至少隔 0.25 秒
+    this.stepAcc = 0;        // 攒下的时间：够一步（SWING.step）就让规则层走一步
     this.slowmo = 0;
     this.clearBanner = 0;   // 通关横幅还显示多少秒
     this.resumeHint = d.tutorialDone ? 3 : 0;   // 「按住屏幕继续」的提示还显示多少秒
@@ -11084,7 +11201,14 @@ class SwingScene {
       g.grace = SWING.openGrace;
       if (app.save.data.tutorialDone) this.resumeHint = Math.max(this.resumeHint, 0.8);
     }
-    g.update(gdt);
+    // 规则层严格按 SWING.step（1/60 秒）一步推进，和显示帧率脱钩（原因见 SWING.step）：
+    // 帧率低于 60 时一帧走几步；高于 60 时有的帧一步都不走，画面重复一帧，看起来就是 60 帧的动画。
+    // 攒下的时间四舍五入到整步、零头抹掉：不抹的话 60 帧的屏幕上帧时间稍一抖动，就会出现「这帧不动、下帧跳两步」。
+    // 最多攒 4 步：卡了一下之后不追帧（主循环已经把一帧限制在 0.05 秒以内，这里只是兜底）
+    this.stepAcc = Math.min(this.stepAcc + gdt, SWING.step * 4);
+    const steps = Math.min(4, Math.max(0, Math.round(this.stepAcc / SWING.step)));
+    this.stepAcc -= steps * SWING.step;
+    for (let i = 0; i < steps; i++) g.update(SWING.step);
     // 动态配乐强度 & 高速破风声
     if (app.music && app.music.setIntensity) {
       app.music.setIntensity(g.overdrive > 0 ? 'overdrive' : g.shots.some(x => x.boss && !x.dead) ? 'boss' : 'normal');
@@ -11120,6 +11244,15 @@ class SwingScene {
     else if (g.state === 'over') this.finish();
   }
 
+  // 顿帧：整个战场定住 sec 秒。它会让一次重击显得「有分量」，但定住的时候手指的输入也进不了规则层
+  // （update 开头直接返回），锤子和脑子跟着定住。所以只留给少见的大事：暴击、全垒打、进化。
+  // 两次顿帧之间至少隔 0.25 秒：暴击率后期有五六成，连着定就成了卡顿。实测改之前一局累计定住 5 秒多。
+  freeze(sec) {
+    if (this.t - this.hitStopAt < 0.25) return;
+    this.hitStopAt = this.t;
+    this.hitStop = Math.max(this.hitStop, sec);
+  }
+
   // 把规则层的事件转成声音、粒子、震屏
   handleEvents() {
     const app = this.app;
@@ -11132,7 +11265,7 @@ class SwingScene {
           P.burst(e.x, e.y, { count: big ? 10 : 5, colors: e.whip ? ['#fff9d6', '#ffe27a', '#8fe3ff'] : big ? ['#ffd27a', '#ff5a4e', '#ffffff'] : ['#ffe9b0', '#ffffff'], speed: big ? 260 : 150, size: big ? 4 : 3, life: 0.3 });
           P.text(e.x, e.y - 14, String(Math.round(e.dmg)), { size: big ? 24 : 15, color: e.whip ? '#ffe27a' : e.crit ? '#ff6b5e' : '#ffffff' });
           this.addFx('fx_hit', e.x, e.y, (big ? 64 : 40) * playScale(app), big ? 0.22 : 0.16);
-          if (e.crit) { app.sound.crit(); this.shake = Math.max(this.shake, 4); this.hitStop = 0.03; app.vibrate('light'); }
+          if (e.crit) { app.sound.crit(); this.shake = Math.max(this.shake, 4); this.freeze(0.03); app.vibrate('light'); }
           else if (!e.whip) app.sound.hit();
           break;
         }
@@ -11188,8 +11321,11 @@ class SwingScene {
           const st = stageOf(e.wave);
           const evMap = { barrels: ' · 油桶补给', doubleGold: ' · 双倍钱袋', swarm: ' · 尸潮狂欢' };
           const evTxt = evMap[e.waveEvent] || '';
-          if (st.first) this.showToast('第 ' + st.no + ' 关 · ' + st.name + (st.mechanicName ? '（' + st.mechanicName + '）' : '') + evTxt, '#f3cf6d', true);
-          else this.showToast('第 ' + e.wave + ' 波' + evTxt, e.waveEvent === 'doubleGold' ? '#ffe27a' : e.waveEvent === 'swarm' ? '#ff9a8a' : '#fff3d6');
+          if (st.first) {
+            // 关卡名做大提示，机关名和这一波的事件放到第二行：全拼在一行里比屏幕还宽
+            const sub = [st.mechanicName ? '本关机关 · ' + st.mechanicName : '', e.waveEvent ? evTxt.replace(/^ · /, '') : ''].filter(Boolean).join('　');
+            this.showToast('第 ' + st.no + ' 关 · ' + st.name, '#f3cf6d', true, sub);
+          } else this.showToast('第 ' + e.wave + ' 波' + evTxt, e.waveEvent === 'doubleGold' ? '#ffe27a' : e.waveEvent === 'swarm' ? '#ff9a8a' : '#fff3d6');
           break;
         }
         case 'bossWave': this.showToast('僵尸王出现了', '#ff6b5e'); app.sound.bossWarn(); app.sound.groan(); this.shake = 6; break;
@@ -11238,7 +11374,7 @@ class SwingScene {
           P.ring(e.x, e.y, '#ffffff', 620, 0.5);
           this.addFx('fx_nova', e.x, e.y, Math.max(app.w, app.h) * 1.7, 0.7, 0.06);
           this.shake = Math.max(this.shake, 14);
-          this.hitStop = 0.05;
+          this.freeze(0.05);
           app.sound.nova();
           app.vibrate('heavy');
           break;
@@ -11252,7 +11388,8 @@ class SwingScene {
         case 'whip':
           P.text(e.x, e.y - 34, '甩鞭!', { size: 19, color: '#fff2a6', life: 0.7 });
           P.ring(e.x, e.y, '#fff2a6', 54, 0.22);
-          this.hitStop = Math.max(this.hitStop, 0.032);
+          // 甩鞭、爆桶、反杀只震屏不顿帧：顿帧期间手指的输入进不了规则层，锤子会定住两三帧。
+          // 这些事件一局里出现几十上百次，每次都定一下，抡起来就是一顿一顿的（见 freeze 的说明）
           this.shake = Math.max(this.shake, 5.5);
           if (app.sound.whip) app.sound.whip(false);
           app.vibrate('light');
@@ -11281,8 +11418,7 @@ class SwingScene {
           P.burst(e.x, e.y, { count: 32, colors: ['#ff5a36', '#ffb03a', '#fff2b0', '#555555'], speed: 340, size: 5.5, life: 0.65, gravity: 180, shape: 3 });
           P.text(e.x, e.y - 28, e.type === 'barrelBoom' ? '爆桶!' : '连环爆!', { size: 22, color: '#ffe27a', life: 0.85 });
           this.addFx('fx_boom', e.x, e.y, (e.radius || 175) * 1.4, 0.42);
-          this.shake = Math.max(this.shake, 11);
-          this.hitStop = Math.max(this.hitStop, 0.038);
+          this.shake = Math.max(this.shake, 7);
           if (app.sound.barrelBoom) app.sound.barrelBoom();
           app.vibrate('medium');
           break;
@@ -11294,7 +11430,6 @@ class SwingScene {
           P.ring(e.x, e.y, '#8dff5e', 56, 0.28);
           P.burst(e.x, e.y, { count: 12, colors: ['#8dff5e', '#ffe27a', '#ffffff'], speed: 240, size: 3.5, life: 0.35 });
           this.shake = Math.max(this.shake, 5);
-          this.hitStop = Math.max(this.hitStop, 0.03);
           if (app.sound.deflectShot) app.sound.deflectShot();
           app.vibrate('light');
           break;
@@ -11356,7 +11491,7 @@ class SwingScene {
           P.ring(e.x, e.y, '#ffffff', 160, 0.35);
           P.burst(e.x, e.y, { count: 32, colors: [e.color || '#ffe27a', '#ffffff', '#ffd27a'], speed: 340, size: 5.5, life: 0.75, shape: 3 });
           this.shake = Math.max(this.shake, 9);
-          this.hitStop = Math.max(this.hitStop, 0.045);
+          this.freeze(0.03);
           if (app.sound.evolve) app.sound.evolve();
           app.vibrate('heavy');
           break;
@@ -11400,7 +11535,8 @@ class SwingScene {
           app.vibrate('light');
           break;
         case 'contractOffer':
-          app.sound.bossWarn();
+          // 黑市契约不是首领来袭：以前这里放的是僵尸王出现的警报声，第 4 / 9 / 12 波听着像出了 Boss
+          if (app.sound.uiTap) app.sound.uiTap();
           break;
         case 'contract':
           this.showToast('签下契约 · ' + e.name, e.color || '#c47bff', true);
@@ -11434,7 +11570,7 @@ class SwingScene {
     g.events.length = 0;
   }
 
-  showToast(text, color, big) { this.toast = { text, color: color || '#fff3d6', t: 0, big: !!big }; }
+  showToast(text, color, big, sub) { this.toast = { text, color: color || '#fff3d6', t: 0, big: !!big, sub: sub || '' }; }
 
   // 播一张特效贴图。贴图缺失时 drawSwing 会跳过它，粒子效果不受影响。
   // from 是刚出现时的大小比例（默认 0.4），全垒打那种要从很小扩到全场的用更小的值
@@ -15398,6 +15534,8 @@ __modules[44] = function(exports) {
 // 平台适配层：微信小游戏与浏览器共用同一套游戏代码。
 // 只暴露游戏用得到的能力；任何一项在缺失时都必须安全降级，不能抛错。
 
+const CLOUD_SAVE_KEY = 'marble_realm_save_v1';
+
 function createPlatform() {
   const isWechat = typeof wx !== 'undefined' && typeof wx.createCanvas === 'function';
   let canvas = null;
@@ -15567,6 +15705,11 @@ function createPlatform() {
         if (isWechat) wx.setStorageSync(key, value);
         else localStorage.setItem(key, JSON.stringify(value));
       });
+      // 网页版：存档写进 localStorage 后通知云存档引导脚本（web/cloud.js）防抖推送。
+      // 微信里没有这个全局函数，开发页里也没有定义，判断一下就好。
+      if (!isWechat && key === CLOUD_SAVE_KEY && typeof window !== 'undefined' && typeof window.__zfCloudPush === 'function') {
+        safe(() => window.__zfCloudPush());
+      }
     },
     remove(key) {
       safe(() => {

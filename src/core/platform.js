@@ -1,6 +1,8 @@
 // 平台适配层：微信小游戏与浏览器共用同一套游戏代码。
 // 只暴露游戏用得到的能力；任何一项在缺失时都必须安全降级，不能抛错。
 
+const CLOUD_SAVE_KEY = 'marble_realm_save_v1';
+
 export function createPlatform() {
   const isWechat = typeof wx !== 'undefined' && typeof wx.createCanvas === 'function';
   let canvas = null;
@@ -170,6 +172,11 @@ export function createPlatform() {
         if (isWechat) wx.setStorageSync(key, value);
         else localStorage.setItem(key, JSON.stringify(value));
       });
+      // 网页版：存档写进 localStorage 后通知云存档引导脚本（web/cloud.js）防抖推送。
+      // 微信里没有这个全局函数，开发页里也没有定义，判断一下就好。
+      if (!isWechat && key === CLOUD_SAVE_KEY && typeof window !== 'undefined' && typeof window.__zfCloudPush === 'function') {
+        safe(() => window.__zfCloudPush());
+      }
     },
     remove(key) {
       safe(() => {

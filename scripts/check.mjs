@@ -1,4 +1,4 @@
-// 自检：src 真正加载一次，确认语法与模块引用没问题；tests 与 scripts 只查语法。
+// 自检：src 真正加载一次，确认语法与模块引用没问题；tests、scripts、server、web 只查语法。
 // 用法：node scripts/check.mjs
 // 说明：node --check 对 ES 模块检查不彻底，所以 src 用动态 import 实际加载；
 // tests 一 import 就会开始跑测试，scripts 一执行就会打包/起服务器/开浏览器，所以它们只做语法检查。
@@ -36,6 +36,8 @@ function junkReasons(text) {
 const srcFiles = await collect(join(root, 'src'));
 const testFiles = await collect(join(root, 'tests'));
 const scriptFiles = await collect(join(root, 'scripts'));
+const serverFiles = await collect(join(root, 'server'));
+const webFiles = await collect(join(root, 'web'));
 
 let failed = 0;
 const report = (rel, bad) => {
@@ -55,8 +57,8 @@ for (const file of srcFiles) {
   report(rel, bad);
 }
 
-// tests 与 scripts：只做语法检查，不执行
-for (const file of [...testFiles, ...scriptFiles]) {
+// tests、scripts、server、web：只做语法检查，不执行
+for (const file of [...testFiles, ...scriptFiles, ...serverFiles, ...webFiles]) {
   const rel = relative(root, file).replace(/\\/g, '/');
   const bad = junkReasons(await readFile(file, 'utf8'));
   try {
@@ -67,6 +69,6 @@ for (const file of [...testFiles, ...scriptFiles]) {
   report(rel, bad);
 }
 
-const all = srcFiles.length + testFiles.length + scriptFiles.length;
+const all = srcFiles.length + testFiles.length + scriptFiles.length + serverFiles.length + webFiles.length;
 console.log('\n' + (all - failed) + '/' + all + ' 个文件通过自检' + (failed ? '，' + failed + ' 个失败' : ''));
 process.exit(failed ? 1 : 0);

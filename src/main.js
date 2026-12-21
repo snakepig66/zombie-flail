@@ -78,8 +78,11 @@ export function boot(platform, opts) {
     card.imageUrl = assets.path('share_card');
     return card;
   });
-  // 切到后台时停掉背景音乐，回来后接着播
-  platform.onHide(() => music.pause());
+  // 切到后台时停掉背景音乐，并把还没落盘的存档写掉（lastSeen 也顺带更新，离线奖励按真实离开时间算）
+  platform.onHide(() => {
+    music.pause();
+    save.save();
+  });
   platform.onShow(res => {
     music.resume();
     // 游戏在后台时又从分享卡片点进来：同样接收挑战，并让主页重新弹出横幅

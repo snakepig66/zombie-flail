@@ -14,12 +14,13 @@ import { stageOf } from './stages.js';
 // 升到下一级需要的经验
 export function xpNeed(level) { return SWING.xpPerLevel + (level - 1) * SWING.xpGrow; }
 
-// 第 n 波里每颗僵尸的生命倍率（前 6 波顺畅爽快，第 7 波后显著加压，体现「前易后难」）
+// 第 n 波里每颗僵尸的生命倍率：线性增长 × 中后期（第 hpMidWave / hpLateWave 波之后）的平方加压。
+// 三个系数都在 SWING 里：这条曲线决定「几锤能敲死一只」，是手感的第一道闸门，调之前先跑数值模拟。
 export function waveHpMult(n) {
   const base = 1 + SWING.hpGrow * (n - 1);
-  const mid = Math.max(0, n - 6);
-  const late = Math.max(0, n - 10);
-  return base * (1 + 0.025 * mid * mid + 0.032 * late * late);
+  const mid = Math.max(0, n - SWING.hpMidWave);
+  const late = Math.max(0, n - SWING.hpLateWave);
+  return base * (1 + SWING.hpMidGrow * mid * mid + SWING.hpLateGrow * late * late);
 }
 
 export class Swing {
@@ -36,9 +37,16 @@ export class Swing {
       ph2: (w.seed || 0) * 1.7, ph3: (w.seed || 0) * 2.3 + 1,   // 每一关的边界形状略有不同
       k: w.k || SWING.camK,
     } : null;
+    // 镜头缩放：小于 1 是拉远，视野比屏幕大，场上看得更全。主页的展示对局（没有 world）保持 1:1
+    this.zoom = w ? (w.zoom || SWING.camZoom) : 1;
     this.cam = { x: 0, y: 0 };            // 镜头中心（世界坐标）
-    this.camLP = { x: 0, y: 0 };          // 脑子的低通位置：镜头只跟它走，抡锤的小幅晃动不会带着画面抖
-    this.view = { left: this.field.left, right: this.field.right, top: this.field.top, bottom: this.field.bottom };
+    this.camLP = { x: 0, y: 0 };          // 脑子的低通位置：镜头跟它走，抡锤的小幅晃动不会带着画面抖
+    // 初始视野：世界场地以原点为中心，镜头也从原点开始
+    const vhw = (this.field.right - this.field.left) / 2 / this.zoom;
+    const vhh = (this.field.bottom - this.field.top) / 2 / this.zoom;
+    this.view = w
+      ? { left: -vhw, right: vhw, top: -vhh, bottom: vhh }
+      : { left: this.field.left, right: this.field.right, top: this.field.top, bottom: this.field.bottom };
     this.talents = o.talents || {};
     this.talentTiers = o.talentTiers || {};
     this.mode = o.mode || 'normal';
@@ -345,8 +353,9 @@ export class Swing {
     this.target.x = x; this.target.y = y;
     this.clampPoint(this.target, this.world ? SWING.guardRadius : 0);
   }
-  // 手指在屏幕上的位置（相对视野左上角）：有镜头时先换算成世界坐标
-  setPointer(sx, sy) { this.setPivot(this.view.left + sx, this.view.top + sy); }
+  // 手指在屏幕上的位置：按当前镜头换算成世界坐标。镜头有死区，手指小幅移动时镜头不动，换算不会漂；
+  // 手指拖出死区后镜头按比例跟过去一部分，脑子仍停在手指下面，同时把更远的世界带进屏幕，边界够得着
+  setPointer(sx, sy) { this.setPivot(this.view.left + sx / this.zoom, this.view.top + sy / this.zoom); }
   release() { this.holding = false; this.stick = null; }
 
   setStick(dx, dy) {
@@ -362,7 +371,7 @@ export class Swing {
     this.stick.x = x; this.stick.y = y;
     this.placeStick();
   }
-  get stickGain() { return SWING.stickRadius * this.walkScale / (this.world ? 1 - this.world.k : 1); }
+  get stickGain() { return SWING.stickRadius * this.walkScale * SWING.stickGain; }
   placeStick() {
     const k = this.stickGain, st = this.stick, a = this.stickAnchor;
     this.target.x = a.x + st.x * k; this.target.y = a.y + st.y * k;
@@ -439,22 +448,43 @@ export class Swing {
   // 金币落到多低就收进袋里：矩形场地是场地底边，世界场地是视野底边
   floorY() { return this.world ? this.view.bottom : this.field.bottom; }
 
-  // 镜头：只跟脑子的低通位置走一部分。手指在屏幕上相对中心偏多少，脑子就停在世界里离中心多远的地方；
-  // 抡锤时镜头不动（画面是稳的），把手指的圆心往哪边挪，镜头就往哪边滑
+  // 镜头：旧版按比例跟着脑子的低通位置走（镜头 = camLP × camK），但加了一道死区：
+  // 脑子在屏幕上离镜头中心没超过 camDeadX / camDeadY 时镜头完全不动，抡锤转圈不会带着画面抖；
+  // 走出死区镜头才滑过去。跟的是按比例的位置，所以手指/摇杆到脑子的换算关系不变：
+  // 屏幕上脑子的位移仍约等于手指位移，世界边界也够得着（见 stickGain 和 setPointer）。
+  // 视野比屏幕大（zoom < 1），拉远之后场上看得更全，镜头移动折算到屏幕上也没那么明显。
+  // 最后还有一道硬约束：不管镜头多滞后，脑子都留在屏幕里。
   updateCamera(dt) {
     if (!this.world) return;
-    const p = this.pivot, lp = this.camLP, f = this.field;
+    const p = this.pivot, f = this.field;
+    const z = this.zoom;
+    const hw = (f.right - f.left) / 2 / z;       // 视野半宽（世界坐标）
+    const hh = (f.bottom - f.top) / 2 / z;
     const a = 1 - Math.exp(-dt / SWING.camLag);
-    lp.x += (p.x - lp.x) * a; lp.y += (p.y - lp.y) * a;
-    let cx = lp.x * this.world.k, cy = lp.y * this.world.k;
-    // 硬约束：不管镜头多滞后，脑子都要留在屏幕里
-    const hw = (f.right - f.left) / 2, hh = (f.bottom - f.top) / 2;
-    const lx = Math.max(40, hw - SWING.camMargin), ly = Math.max(60, hh - SWING.camMargin * 1.5);
-    if (p.x - cx > lx) cx = p.x - lx; else if (p.x - cx < -lx) cx = p.x + lx;
-    if (p.y - cy > ly) cy = p.y - ly; else if (p.y - cy < -ly) cy = p.y + ly;
-    this.cam.x = cx; this.cam.y = cy;
+    // 低通：抡锤时脑子的高频小晃动被滤掉，镜头只跟稳定的位移
+    const lp = this.camLP;
+    lp.x += (p.x - lp.x) * a;
+    lp.y += (p.y - lp.y) * a;
+    // 按比例跟随：镜头滑到脑子低通位置的这个比例处（不是 1:1，屏幕上脑子会比手指走得少一点）
+    const tx = lp.x * this.world.k, ty = lp.y * this.world.k;
+    // 死区：脑子离镜头中心没超过阈值就不动手机器；屏幕上极窄的对局也至少留出余量
+    const deadX = Math.min(SWING.camDeadX / z, hw * 0.55);
+    const deadY = Math.min(SWING.camDeadY / z, hh * 0.5);
+    const dx = p.x - this.cam.x, dy = p.y - this.cam.y;
+    if (dx > deadX || dx < -deadX || dy > deadY || dy < -deadY) {
+      this.cam.x += (tx - this.cam.x) * a;
+      this.cam.y += (ty - this.cam.y) * a;
+    }
+    // 硬约束：脑子离屏幕边缘至少 camMargin 像素
+    const mx = Math.max(40 / z, hw - SWING.camMargin / z);
+    const my = Math.max(60 / z, hh - SWING.camMargin / z);
+    if (p.x - this.cam.x > mx) this.cam.x = p.x - mx;
+    else if (p.x - this.cam.x < -mx) this.cam.x = p.x + mx;
+    if (p.y - this.cam.y > my) this.cam.y = p.y - my;
+    else if (p.y - this.cam.y < -my) this.cam.y = p.y + my;
     const v = this.view;
-    v.left = cx - hw; v.right = cx + hw; v.top = cy - hh; v.bottom = cy + hh;
+    v.left = this.cam.x - hw; v.right = this.cam.x + hw;
+    v.top = this.cam.y - hh; v.bottom = this.cam.y + hh;
   }
 
   // 屏幕尺寸变了（网页版里窗口大小、手机地址栏收起都会变）：field 只用来说明屏幕有多大，
@@ -733,7 +763,7 @@ export class Swing {
       jumpCd: 1.6, jumpZ: 0, jumpTx: 0, jumpTy: 0,
       ghostClock: this.rng.range(0, 1.2), phased: false,
       // 击飞保龄球物理 & 元素状态
-      knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0,
+      knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0, pushCd: 0,
       slowTimer: 0, slowAmt: 0, burnTimer: 0, burnDps: 0,
       // 僵尸王的召唤计时与主题 Boss 技能状态
       summon: SWING.bossSummonGap * 0.7,
@@ -1284,7 +1314,7 @@ export class Swing {
               vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, hp, maxHp: hp, r: 12, boss: false, dead: false,
               kind: 'shard', hue: 155, hitFlash: 0, chain: 0, born: this.time, baseSpeed: sp, shell: 0, maxShell: 0,
               fresh: SWING.freshTime, phase: 'approach', timer: 0, dashCd: 0, aim: a, summon: 0,
-              knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0, slowTimer: 0, slowAmt: 0, burnTimer: 0, burnDps: 0,
+              knockVx: 0, knockVy: 0, knockTimer: 0, knockCd: 0, pushCd: 0, slowTimer: 0, slowAmt: 0, burnTimer: 0, burnDps: 0,
             });
             this.events.push({ type: 'summon', x: o.x, y: o.y });
           }
@@ -1494,8 +1524,13 @@ export class Swing {
       const dirX = c.vx / sp, dirY = c.vy / sp;
       if (this.holding && this.whipCd <= 0 && sp >= minSp) {
         const dot = this.prevCoreDir ? (dirX * this.prevCoreDir.x + dirY * this.prevCoreDir.y) : 1;
-        const sharpTurn = dot < 0.72 && this.prevCoreSpeed > 900;
-        const surge = sp - this.prevCoreSpeed > 360;
+        // 转向的快慢和提速的快慢都按「每秒」算（60 帧下一帧转 44° 就是 46 弧度/秒、一帧提 360 就是 21600 像素/秒²）。
+        // 以前按「一帧」算：帧率一低，同一套动作一帧里转过的角度变大，匀速画圈也会不停触发甩鞭
+        const step = Math.max(dt, 1e-4);
+        const turnRate = this.prevCoreDir ? Math.acos(Math.max(-1, Math.min(1, dot))) / step : 0;
+        const accel = (sp - this.prevCoreSpeed) / step;
+        const sharpTurn = turnRate > 46 && this.prevCoreSpeed > 900;
+        const surge = accel > 21600;
         if (sharpTurn || surge) {
           this.whipTimer = this.whipWin;
           this.whipCd = SWING.whipCd;
@@ -1575,11 +1610,16 @@ export class Swing {
       s.fuse = SWING.bomberFuse;
       this.events.push({ type: 'bomberArm', x: s.x, y: s.y });
     }
+    // 刚被锤子击飞过的僵尸在 knockCd 秒内不再被锤子击飞：这段时间里锤子打上去只掉血、不往外推，
+    // 僵尸留在锤子的轨道里挨下一下，而不是每挨一下就被推出轨道、要追着打。
+    // 记在 pushCd 上，不借用 knockCd：那是保龄球撞击自己的受击冷却（见 updateKnock），两者不能互相屏蔽
+    if (SWING.knockCd > 0 && s.pushCd > 0) return;
     const mult = (isWhip ? 1.35 : 1) * (this.effect === 'gale' ? (this.ballStar >= 3 ? 1.62 : 1.3) : 1) * (s.boss ? 0.14 : 1);
     const kSp = clamp(SWING.knockBase * (0.65 + sp / 2400) * mult, 0, SWING.knockMax);
     s.knockVx = ux * kSp;
     s.knockVy = uy * kSp;
     s.knockTimer = s.boss ? 0.14 : 0.42;
+    if (SWING.knockCd > 0) s.pushCd = Math.max(s.pushCd || 0, SWING.knockCd);
   }
 
   updateKnock(s, dt) {
@@ -1798,6 +1838,7 @@ export class Swing {
       if (s.hitCd > 0) s.hitCd -= dt;
       if (s.fresh > 0) s.fresh -= dt;
       if (s.knockCd > 0) s.knockCd -= dt;
+      if (s.pushCd > 0) s.pushCd -= dt;
       if (s.hasteTimer > 0) s.hasteTimer -= dt;
       if (s.slowTimer > 0) { s.slowTimer -= dt; if (s.slowTimer <= 0) s.slowAmt = 0; }
       if (s.burnTimer > 0) {

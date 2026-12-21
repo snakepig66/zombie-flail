@@ -1,8 +1,9 @@
 // 浏览器实机验证：用真实的鼠标事件在调试页里完整打一局，最后回到主页。
 // 与单元测试的区别是：这里跑的是真正的动画帧循环、真实的指针事件、真实的画布绘制，
 // 只是把「人眼找按钮」换成了读游戏内部坐标。
-// 用法：node scripts/playthrough.mjs [宽=390] [高=844] [超时秒=420]
+// 用法：node scripts/playthrough.mjs [宽=390] [高=844] [超时秒=600]
 // 需要先把本地服务器跑起来：node scripts/serve.mjs 5178
+// 一局认真打要三五分钟；时间用到四分之三还没结束就松手，让僵尸把这一局打完，免得超时
 
 import { mkdirSync } from 'node:fs';
 
@@ -19,7 +20,7 @@ if (!chromium) { console.log('playwright-core not found; set PLAYWRIGHT_CORE'); 
 
 const W = Number(process.argv[2] || 390);
 const H = Number(process.argv[3] || 844);
-const timeout = Number(process.argv[4] || 420) * 1000;
+const timeout = Number(process.argv[4] || 600) * 1000;
 
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -77,7 +78,10 @@ const probe = () => page.evaluate(() => {
 });
 
 const started = Date.now();
-let whirls = 0, picks = 0, lastLog = 0, whirlAngle = 0;
+let whirls = 0, picks = 0, lastLog = 0, pressedAt = 0, gaveUp = false;
+// 手指按真实时间转圈，每秒 3.25 圈（和数值模拟里的机器人一样快），不受每次移动的进程往返耗时影响。
+// 锤子每转一圈才把每个方向扫一遍，转得慢僵尸就会从轨道另一头穿过去
+const OMEGA = 0.34 * 60;
 const seen = new Set();
 let st = await probe();
 console.log('起始场景：' + st.scene);
@@ -97,18 +101,25 @@ while (Date.now() - started < timeout) {
   if (st.scene !== 'play') break;
   seen.add(st.state + '/' + st.overlay);
   if (st.overlay === 'result' || st.overlay === 'revive') break;
+  if (!gaveUp && Date.now() - started > timeout * 0.75) {
+    gaveUp = true;
+    await page.mouse.up();
+    console.log('…认真打了 ' + Math.round((Date.now() - started) / 1000) + ' 秒（第 ' + st.wave + ' 波），松手让僵尸把这一局打完');
+    continue;
+  }
   if (st.cards && st.cards.length) {
     await clickAt(st.cards[0][0], st.cards[0][1]);
     picks++;
     await page.waitForTimeout(160);
     continue;
   }
-  if (st.whirl && !st.holding) {
+  if (st.whirl && !st.holding && !gaveUp) {
     // 用真实的鼠标按住，然后沿圆周移动，把链锤抡起来
     const [wx, wy] = st.whirl;
     const [cx, cy] = await toClient(wx, wy);
     await page.mouse.move(cx, cy);
     await page.mouse.down();
+    pressedAt = Date.now();
     whirls++;
     await page.waitForTimeout(60);
     continue;
@@ -116,8 +127,7 @@ while (Date.now() - started < timeout) {
   if (st.holding && st.whirl) {
     const [wx, wy] = st.whirl;
     const r = 54;
-    const a = whirlAngle;
-    whirlAngle += 0.5;
+    const a = (Date.now() - pressedAt) / 1000 * OMEGA;
     const [cx, cy] = await toClient(wx + Math.cos(a) * r, wy + Math.sin(a) * r);
     await page.mouse.move(cx, cy);
     await page.waitForTimeout(16);

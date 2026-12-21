@@ -146,10 +146,10 @@ for (let run = 1; run <= RUNS; run++) {
 if (new Set(seeds).size !== seeds.length) fail('「再来一局」没有换种子：' + seeds.join('、'));
 const avgWave = waves.reduce((x, y) => x + y, 0) / waves.length;
 console.log('ok   完整玩了 ' + RUNS + ' 局：各局到达 ' + waves.join('、') + ' 波，平均第 ' + avgWave.toFixed(1) + ' 波，击碎铁锅 ' + app.save.data.stats.shells + ' 层');
-// 数值模拟里同样的打法零天赋平均约 20 波（node tools/swingsim.mjs 200 0 spread world mid stick）。
-// 实测这个机器人（摇杆、每次升级后松手重按）单局均值 19.6 波，5 局平均低于 8 波的概率约千分之一：这里是抽样检查，
-// 平均连 8 波都到不了，说明打包产物的对局流程有问题
-if (avgWave < 8) fail('平均只到第 ' + avgWave.toFixed(1) + ' 波，明显低于数值模拟的 20 波左右，对局流程可能有问题');
+// 数值模拟里同样的打法零天赋平均约 29 波（node tools/swingsim.mjs 200 0 spread world mid stick）。
+// 2026-12-21 实测这个机器人（摇杆、每次升级后松手重按）两轮各 5 局：平均 31.2 波、27.2 波，单局最低 10 波，一局要认真打六七分钟。
+// 这里是抽样检查：5 局平均连 8 波都到不了，说明打包产物的对局流程有问题
+if (avgWave < 8) fail('平均只到第 ' + avgWave.toFixed(1) + ' 波，明显低于数值模拟的 29 波左右，对局流程可能有问题');
 
 // 6. 结算后回到主页
 const homeBtn = app.current.rects().home;

@@ -253,17 +253,24 @@ export function drawSwing(ctx, scene) {
 
   // 背景：每关一张场地背景图，没有图时是深夜的天空渐变。
   // scene.clearBg 为 true 时不画（主页的微缩对局直接画在夜空上）
+  // 顶部状态栏底下不裁画面：状态栏是一块从上往下渐隐的玻璃（见 drawSwingHud），脑子、链锤、从上面过来的僵尸
+  // 在它底下还看得见。中间有一版把这里改成了不透明的横条并裁掉横条以下的画面，屏幕顶部 100 多像素成了盲区：
+  // 脑子靠近顶部时锤子甩上去就不见了，上面来的僵尸要晚一秒才看得到
   ctx.save();
-  if (hasHud && hudTop > 0 && hudTop < h) {
-    ctx.fillStyle = '#080b20';
-    ctx.fillRect(0, 0, w, hudTop);
-    ctx.beginPath();
-    ctx.rect(0, hudTop - 1, w, h - (hudTop - 1));
-    ctx.clip();
+  if (scene.shake > 0) {
+    // 震屏用两条频率不同的正弦叠加，幅度按 shakeScale 收小。以前是每帧取随机数，画面每帧都在跳，
+    // 幅度又大（场上有击飞、连爆时 shake 能到十几），看起来就是「镜头一直在乱晃」
+    const t = num(scene.t, 0);
+    const amp = scene.shake * SWING.shakeScale;
+    const sx = (Math.sin(t * 57.1) * 0.65 + Math.sin(t * 93.7 + 1.3) * 0.35) * amp;
+    const sy = (Math.sin(t * 63.3 + 2.1) * 0.6 + Math.sin(t * 101.9) * 0.4) * amp;
+    ctx.translate(sx, sy);
   }
-  if (scene.shake > 0) ctx.translate((Math.random() - 0.5) * scene.shake, (Math.random() - 0.5) * scene.shake);
-  // 世界场地：下面画的全是世界坐标，镜头把它们平移到屏幕上
-  if (world) ctx.translate(-g.view.left, -g.view.top);
+  // 世界场地：下面画的全是世界坐标，镜头把它们平移到屏幕上。视野比屏幕大（zoom < 1），所以先缩小再平移
+  if (world) {
+    ctx.scale(g.zoom, g.zoom);
+    ctx.translate(-g.view.left, -g.view.top);
+  }
   const bgImg = scene.clearBg ? null : assetOf(scene, stageOf(g.wave).key);
   if (world) {
     drawWorldGround(ctx, g, bgImg);
@@ -1592,12 +1599,12 @@ function drawChain(ctx, scene) {
   // 链条与锤头的地面投影（偏移到右下方，营造真实悬空重量感）
   drawChainShadow(ctx, p.x, p.y, c.x, c.y, g.coreSize, s);
   drawLinks(ctx, p.x, p.y, c.x, c.y, s, hot);
-  drawHammer(ctx, c, hammer, g.coreSize, s, t, od, hot, g.whipTimer > 0, effInfo.color, g.effect);
+  drawHammer(ctx, c, p.x, p.y, hammer, g.coreSize, s, t, od, hot, g.whipTimer > 0, effInfo.color, g.effect);
   // 双锤：第二个锤头拴在第一个锤头后面
   if (h2) {
     drawChainShadow(ctx, c.x, c.y, h2.x, h2.y, g.coreSize * 0.9, s);
     drawLinks(ctx, c.x, c.y, h2.x, h2.y, s, Math.min(1, (g.core2Speed || 0) / SWING.launchRef));
-    drawHammer(ctx, h2, hammer, g.coreSize * 0.92, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef), false, effInfo.color, g.effect);
+    drawHammer(ctx, h2, c.x, c.y, hammer, g.coreSize * 0.92, s, t, od, Math.min(1, (g.core2Speed || 0) / SWING.launchRef), false, effInfo.color, g.effect);
   }
 }
 
@@ -1720,11 +1727,25 @@ function drawLinks(ctx, ax, ay, bx, by, s, hot) {
   ctx.restore();
 }
 
-// 一个锤头：保持表情正向朝上，随横向速度优雅微倾，高速叠加元素辉光，暴走使用纯程序化等离子火弧
-function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor, effect) {
+// 一个锤头。(fromX, fromY) 是这条链的另一端：贴图跟着链条的方向转，锤头朝着链条绷出去的方向。
+// 元素链锤在高速时叠加元素色的辉光，暴走时是程序化画的等离子火弧
+function drawHammer(ctx, c, fromX, fromY, hammer, r, s, t, od, hot, whip, effColor, effect) {
   ctx.save();
-  // 地面/空气辉光（融入元素色）
-  if (hot > 0.12 || od || effect === 'void' || effect === 'reaper') {
+  const plain = !effect || effect === 'none';
+  if (plain) {
+    // 最初的那把锤：甩得快时外层发一圈柔光。光晕跟着速度淡入淡出，锤头的轮廓始终清楚
+    if (hot > 0.15) {
+      ctx.globalAlpha = hot * 0.55;
+      const gr = r * (2.2 + hot);
+      const glow = ctx.createRadialGradient(c.x, c.y, r * 0.6, c.x, c.y, gr);
+      glow.addColorStop(0, od ? 'rgba(255,214,180,0.9)' : 'rgba(255,240,180,0.9)');
+      glow.addColorStop(1, od ? 'rgba(255,50,20,0)' : 'rgba(255,140,60,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(c.x, c.y, gr, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  } else if (hot > 0.12 || od || effect === 'void' || effect === 'reaper') {
+    // 元素链锤：融入元素色的辉光
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const rgb = hexToRgb(od ? '#ff5a2e' : (effColor || '#ffb03a'));
@@ -1749,17 +1770,22 @@ function drawHammer(ctx, c, hammer, r, s, t, od, hot, whip, effColor, effect) {
       for (let i = 0; i < 2; i++) { const a0 = i * Math.PI; ctx.beginPath(); ctx.arc(0, 0, r * 1.5, a0, a0 + 1.35); ctx.stroke(); }
       ctx.restore();
     }
-    // 表情始终朝上，随速度微倾（±0.26 rad），按原图比例绘制避免压扁宽型双月刃
     const maxD = effect === 'reaper' ? r * 3.1 : r * 2.7;
     const hw = hammer.width || 1, hh = hammer.height || 1;
     const k = maxD / Math.max(hw, hh);
     const dw = hw * k, dh = hh * k;
-    const tilt = Math.max(-0.26, Math.min(0.26, num(c.vx, 0) / 3400));
+    // 贴图跟着链条的方向转（从支点指向锤头）。这是「锤子拴在链子上甩」的全部视觉依据：
+    // 手指一带、链条一甩，锤头的朝向立刻跟着变，链子绷没绷、往哪边绷一眼就能看出来。
+    // 中间有一版把它改成了「脸始终朝上，只随横向速度倾斜」：物理一点没动，
+    // 但锤头看上去只是一张贴着拖尾平移的图，玩起来就是「没有弹簧感了」。
+    // 血月镰锤是横着的双月刃：长轴横在链条上（像链子末端横着一把镰），其余锤头的长轴顺着链条
+    const along = effect === 'reaper' ? Math.PI / 2 : 0;
+    // 甩得越快，顺着链条方向拉得越长一点（最多 8%）：像被离心力往外拽
     const stretch = 1 + hot * 0.08;
     ctx.save();
     ctx.translate(c.x, c.y);
-    ctx.rotate(tilt);
-    ctx.scale(stretch, 1 / Math.sqrt(stretch));
+    ctx.rotate(Math.atan2(c.y - fromY, c.x - fromX) + along);
+    if (along) ctx.scale(1 / Math.sqrt(stretch), stretch); else ctx.scale(stretch, 1 / Math.sqrt(stretch));
     ctx.drawImage(hammer, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
   } else if (effect === 'void') {
@@ -1864,15 +1890,17 @@ function drawSwingHud(ctx, scene) {
   const hud = screenRect(scene);
   const topH = hud.top;
   const t = num(scene.t, 0);
-  // 状态栏：高不透明深色玻璃，下沿一道黄铜细线与柔和投影，避免僵尸和链锤穿入状态栏文字底下
+  // 状态栏：一块从上往下渐隐的深色玻璃。上面一截要挡住状态栏和胶囊按钮，所以几乎不透明；
+  // 往下逐渐变透，下沿留一层薄纱让字读得清——脑子、链锤、从上面过来的僵尸在底下都还看得见。
+  // 前提是 drawSwing 不再把状态栏底下的画面裁掉
   const grad = ctx.createLinearGradient(0, 0, 0, topH);
-  grad.addColorStop(0, 'rgba(8,11,32,0.97)');
-  grad.addColorStop(0.82, 'rgba(11,15,42,0.94)');
-  grad.addColorStop(1, 'rgba(11,15,42,0.90)');
+  grad.addColorStop(0, 'rgba(8,11,32,0.96)');
+  grad.addColorStop(0.6, 'rgba(11,15,42,0.84)');
+  grad.addColorStop(1, 'rgba(11,15,42,0.58)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, topH);
   const drop = ctx.createLinearGradient(0, topH, 0, topH + 10 * s);
-  drop.addColorStop(0, 'rgba(4,6,18,0.38)');
+  drop.addColorStop(0, 'rgba(4,6,18,0.24)');
   drop.addColorStop(1, 'rgba(4,6,18,0)');
   ctx.fillStyle = drop;
   ctx.fillRect(0, topH, w, 10 * s);
@@ -2235,7 +2263,7 @@ function drawOffscreenRadar(ctx, scene, hudTop, s) {
   ctx.save();
   ctx.beginPath(); ctx.rect(0, hudTop, w, h - hudTop); ctx.clip();
   for (const tg of targets) {
-    const sx = tg.x - v.left, sy = tg.y - v.top;
+    const sx = (tg.x - v.left) * g.zoom, sy = (tg.y - v.top) * g.zoom;
     if (sx >= 14 && sx <= w - 14 && sy >= hudTop + 14 && sy <= h - 14) continue;
     const dx = sx - cx, dy = sy - cy;
     const a = Math.atan2(dy, dx);
@@ -2389,8 +2417,8 @@ export function drawFingerHint(ctx, scene) {
   const s = playScale(app);
   const stick = scene.control === 'stick';
   if (stick && scene.stick) return;
-  const cx = stick ? app.w / 2 : g.pivot.x - (g.world ? g.view.left : 0);
-  const cy = stick ? app.h - app.safeBottom - 150 * s : g.pivot.y - (g.world ? g.view.top : 0);
+  const cx = stick ? app.w / 2 : (g.pivot.x - (g.world ? g.view.left : 0)) * (g.world ? g.zoom : 1);
+  const cy = stick ? app.h - app.safeBottom - 150 * s : (g.pivot.y - (g.world ? g.view.top : 0)) * (g.world ? g.zoom : 1);
   const r = (stick ? SWING.stickRadius : 54) * s;
   const a = num(scene.t, 0) * 3.4;
   ctx.save();
@@ -2433,8 +2461,13 @@ export function drawPlayToast(ctx, scene) {
   ctx.save();
   ctx.globalAlpha = a;
   // big：通关这类重大提示用更大的字
-  const size = (t.big ? 46 : 24) * s;
+  let size = (t.big ? 46 : 24) * s;
   ctx.font = font(size, 900);
+  // 文字比屏幕还宽时按比例缩小字号。关卡名加上机关名（「第 2 关 · 墓地（招魂墓碑）」）有十几个字，
+  // 以前大字版直接画出屏幕，左右各被裁掉一截
+  const maxW = app.w - 32 * s;
+  const tw = ctx.measureText(t.text).width;
+  if (tw > maxW && tw > 0) { size *= maxW / tw; ctx.font = font(size, 900); }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
@@ -2446,6 +2479,16 @@ export function drawPlayToast(ctx, scene) {
   ctx.strokeText(t.text, app.w / 2, y);
   ctx.fillStyle = t.color;
   ctx.fillText(t.text, app.w / 2, y);
+  // 第二行：关卡机关、波次事件这类说明，用小一号的字放在主提示下面
+  if (t.sub) {
+    const subSize = Math.max(15 * s, size * 0.46);
+    const sy = y + size * 0.52 + subSize * 0.75;
+    ctx.font = font(subSize, 800);
+    ctx.lineWidth = Math.max(4, subSize * 0.26);
+    ctx.strokeText(t.sub, app.w / 2, sy);
+    ctx.fillStyle = '#fff3d6';
+    ctx.fillText(t.sub, app.w / 2, sy);
+  }
   ctx.restore();
 }
 

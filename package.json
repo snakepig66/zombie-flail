@@ -10,6 +10,7 @@
     "check": "node scripts/check.mjs",
     "serve": "node scripts/serve.mjs 5178",
     "sim": "node tools/swingsim.mjs 200 0",
-    "playthrough": "node scripts/playthrough.mjs 390 844 420"
+    "playthrough": "node scripts/playthrough.mjs 390 844 600",
+    "serve:api": "node server/save-api.mjs"
   }
 }

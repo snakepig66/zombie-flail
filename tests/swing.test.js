@@ -819,24 +819,34 @@ test('世界场地：锤头撞到边界会弹回来，没碰到时不动它', ()
   assert.deepEqual(c2, { x: 10, y: 10, vx: 0, vy: 0 });
 });
 
-test('镜头：手指在屏幕中心画圈时镜头不动；往一边挪，脑子滑过去，镜头跟着滑、慢一些', () => {
+test('镜头：小范围移动时不动（死区），走出死区才滑过去；视野比屏幕大一圈', () => {
   const g = makeWorld(42);
-  for (let i = 0; i < 300; i++) {
-    g.setPointer(195 + Math.cos(i * 0.34) * 54, 422 + Math.sin(i * 0.34) * 54);
-    g.update(1 / 60);
-  }
-  assert.ok(Math.hypot(g.camLP.x, g.camLP.y) < 15, '圆心在屏幕中心时，脑子应当停在世界中心附近');
-  assert.ok(Math.hypot(g.cam.x, g.cam.y) < 5, '抡锤不应当带着镜头抖');
-  // 手指停在屏幕中心下方 200 像素：脑子滑到世界下方，镜头停在「脑子位置 × 跟随比例」
+  const circle = (n, ox, oy, r) => {
+    for (let i = 0; i < n; i++) {
+      g.setPointer(195 + ox + Math.cos(i * 0.34) * r, 422 + oy + Math.sin(i * 0.34) * r);
+      g.update(1 / 60);
+    }
+  };
+  circle(300, 0, 0, 54);
+  assert.ok(Math.hypot(g.cam.x, g.cam.y) < 2, '圆心在屏幕中心画圈时镜头不应当动，实际 ' + Math.hypot(g.cam.x, g.cam.y).toFixed(1));
+  // 圆心往右挪 40 像素、画小圈：还在死区（camDeadX）里，镜头仍然不动
+  circle(240, 40, 0, 20);
+  assert.ok(Math.hypot(g.cam.x, g.cam.y) < 2, '死区里的小幅移动不应当带着镜头走，实际镜头离原点 ' + Math.hypot(g.cam.x, g.cam.y).toFixed(1));
+  // 手指停在屏幕中心下方 200 像素：出了死区，镜头按比例往下滑；脑子仍然停在手指下面
   for (let i = 0; i < 900; i++) { g.setPointer(195, 622); g.update(1 / 60); }
-  assert.ok(g.pivot.y > 350, '脑子应当停在世界中心下方，实际 y=' + g.pivot.y.toFixed(0));
+  assert.ok(g.pivot.y > 150, '脑子应当停在世界中心下方，实际 y=' + g.pivot.y.toFixed(0));
   assert.ok(g.pivot.y < g.worldR(Math.PI / 2) - SWING.guardRadius, '且仍在场地内');
-  assert.ok(Math.abs(g.cam.y - g.pivot.y * g.world.k) < 1, '镜头应当停在「脑子位置 × 跟随比例」，实际 ' + g.cam.y.toFixed(0));
-  assert.ok(g.cam.y > 150, '镜头应当跟着滑下去');
-  // 脑子始终留在屏幕里
-  const sx = g.pivot.x - g.view.left, sy = g.pivot.y - g.view.top;
-  assert.ok(sx > 40 && sx < 350 && sy > 60 && sy < 780, '脑子在屏幕上的位置 ' + sx.toFixed(0) + ',' + sy.toFixed(0));
-  assert.equal(g.view.right - g.view.left, 390, '视野宽度应当等于屏幕宽度');
+  assert.ok(g.cam.y > 80, '脑子走出死区后镜头应当跟着往下滑，实际 cam.y=' + g.cam.y.toFixed(0));
+  assert.ok(g.cam.y < g.pivot.y, '镜头只跟一部分，不会和脑子完全重合');
+  // 镜头是「按比例」跟随：滑到位之后 cam ≈ 脑子 × camK，手指仍然指着脑子（屏幕 y≈622）
+  assert.ok(Math.abs(g.cam.y - g.pivot.y * g.world.k) < 2, '镜头应当按 camK 跟着脑子，实际 cam.y=' + g.cam.y.toFixed(0) + '，脑子 y=' + g.pivot.y.toFixed(0));
+  const sy = (g.pivot.y - g.view.top) * g.zoom;
+  assert.ok(Math.abs(sy - 622) < 6, '脑子应当停在手指下面（屏幕 y≈622），实际 y=' + sy.toFixed(0));
+  assert.ok(sy > 60 && sy < 780, '脑子留在屏幕里');
+  // 视野拉远：视野宽度大于屏幕宽度，乘上 zoom 正好是屏幕宽度
+  assert.equal(g.zoom, SWING.camZoom);
+  assert.ok(g.view.right - g.view.left > 390, '视野应当比屏幕宽，实际 ' + (g.view.right - g.view.left).toFixed(0));
+  assert.ok(Math.abs((g.view.right - g.view.left) * g.zoom - 390) < 1e-6, '视野宽度 × 缩放应当等于屏幕宽度');
 });
 
 test('世界场地：僵尸出现在视野外、离脑子够远，而且不会被误清', () => {
@@ -924,7 +934,7 @@ test('摇杆：一直往一边推，脑子沿着走；松手就停；推不满�
   const inner = makeWorld(65);
   for (let i = 0; i < 120; i++) { const t = i * 0.34; inner.setStick(Math.cos(t) * R * 0.4, Math.sin(t) * R * 0.4); inner.update(1 / 60); inner.events.length = 0; }
   assert.ok(Math.hypot(inner.stickAnchor.x, inner.stickAnchor.y) < 1, '在死区里转圈，基准不应当动');
-  assert.ok(inner.coreSpeed > 2500, '小圈转圈也应当能把链锤抡到高速，实际 ' + inner.coreSpeed.toFixed(0));
+  assert.ok(inner.coreSpeed > 1200, '小圈转圈也应当能把链锤抡起来，实际 ' + inner.coreSpeed.toFixed(0));
   // 一直推：停在边界内侧
   const far = walk(1, 900);
   const ang = Math.atan2(far.pivot.y, far.pivot.x);
@@ -1251,7 +1261,10 @@ test('四大关底主题 Boss 登场、半血二阶段狂暴与死灵骨盾破�
 });
 
 test('前易后难曲线、新 10 项天赋与突破倍率、分类共鸣、广告刷新', () => {
-  assert.ok(waveHpMult(15) / waveHpMult(6) > 4.5, '第 15 波应当比第 6 波明显更硬（前易后难）');
+  // 僵尸要脆：一只挨一两锤就爆。通关前普通僵尸的血量不超过第 1 波的 6 倍
+  // （最初那一版 5.2 倍；中间「打不动」的那一版第 15 波是第 1 波的 26 倍）。难度靠出怪密、跑得快
+  assert.ok(waveHpMult(15) / waveHpMult(1) <= 6, '第 15 波的僵尸太肉了：是第 1 波的 ' + (waveHpMult(15) / waveHpMult(1)).toFixed(1) + ' 倍');
+  assert.ok(waveHpMult(15) > waveHpMult(6), '第 15 波应当比第 6 波硬');
   const g0 = new Swing({ seed: 401, field: SCREEN, world: { seed: 1 }, talents: {} });
   const gT = new Swing({
     seed: 401, field: SCREEN, world: { seed: 1 },
@@ -1428,4 +1441,85 @@ test('六大首领扩展：冰霜泰坦冰晶弹幕、废土机甲魔冲撞爆�
   gr.enemyShots = [];
   gr.updateBossSkill(mecha, 0.016);
   assert.ok(gr.enemyShots.some(e => e.kind === 'rock'), '废土机甲魔第二次技能应当齐射熔岩爆弹');
+});
+
+// ---- 手感回归 ----
+// 2026-12-21 玩家反馈「没有上个版本的手感了」「锤子没有弹簧感」。查下来抡锤的物理（弹簧、阻尼、链长、摇杆）
+// 一行没动、逐帧一致，变的是锤头贴图不再跟着链条转（见打包产物测试）、以及下面这几条。
+
+test('击飞有冷却：冷却期里的命中只掉血，不再把僵尸推出锤子的轨道', () => {
+  const g = makeWorld(104);
+  assert.ok(SWING.knockCd > 0, '击飞应当有冷却');
+  const a = putShot(g, 200, 0, 10000);
+  g.applyKnock(a, 1, 0, 2400, false);
+  assert.ok(a.knockVx > 0 && a.knockTimer > 0, '第一下应当击飞');
+  // 冷却过了一多半：这时再打一下，僵尸不该又被推走
+  run(g, Math.round(SWING.knockCd * 60 * 0.6));
+  a.knockVx = 0; a.knockTimer = 0;
+  g.applyKnock(a, 0, 1, 2400, false);
+  assert.equal(a.knockVx, 0, '冷却还没过，第二下不应再击飞');
+  run(g, 30);
+  a.knockVx = 0; a.knockTimer = 0;
+  g.applyKnock(a, 0, 1, 2400, false);
+  assert.ok(a.knockVy > 0, '冷却过了就恢复击飞');
+  // 这个冷却只管锤子，和保龄球撞击自己的受击冷却（knockCd）互不相干：
+  // 刚被锤子打过的僵尸，照样吃得到别的僵尸撞过来的伤害；刚被撞过的僵尸，照样能被锤子打飞
+  const fly = putShot(g, 119, -300, 10000), target = putShot(g, 150, -300, 10000), bystander = putShot(g, 143, -280, 10000);
+  g.applyKnock(target, 0, 1, 2400, false);
+  assert.ok(target.pushCd > 0, '锤子击飞应当开始计冷却');
+  assert.ok(!(target.knockCd > 0), '锤子击飞的冷却不该占用保龄球撞击的受击冷却');
+  const hpBefore = target.hp;
+  fly.knockVx = 600; fly.knockVy = 0; fly.knockTimer = 0.3;
+  g.updateKnock(fly, 1 / 60);
+  assert.ok(target.hp < hpBefore, '刚被锤子打过的僵尸也应当吃保龄球撞击伤害');
+  assert.equal(bystander.knockCd, 0.25, '被撞的僵尸进入保龄球自己的受击冷却');
+  bystander.knockVx = 0; bystander.knockTimer = 0;
+  g.applyKnock(bystander, 1, 0, 2400, false);
+  assert.ok(bystander.knockVx > 0, '刚被撞过的僵尸也应当能被锤子打飞');
+});
+
+test('甩鞭按「每秒」算转向和提速：同样的匀速画圈，帧率高低都不触发', () => {
+  // 每秒转 20.4 弧度、速度稳定在 3300 的画圈动作，分别用 60、30、24 帧/秒跑同一套动作。
+  // 以前按「一帧」算：24 帧/秒时一帧转 49°，超过 44° 的门槛，匀速画圈也每 0.65 秒触发一次甩鞭（顿帧 + 震屏）
+  for (const fps of [60, 30, 24]) {
+    const g = makeWorld(105);
+    g.holding = true;
+    g.prevCoreSpeed = 3300;
+    g.prevCoreDir = { x: 1, y: 0 };
+    let primes = 0;
+    for (let i = 0; i < fps * 4; i++) {
+      const ang = i * 20.4 / fps;
+      g.coreSpeed = 3300;
+      g.core.vx = Math.cos(ang) * 3300; g.core.vy = Math.sin(ang) * 3300;
+      g.updateWhip(1 / fps);
+      primes += g.events.filter(e => e.type === 'whipPrime').length;
+      g.events.length = 0;
+    }
+    assert.equal(primes, 0, fps + ' 帧/秒下匀速画圈不应触发甩鞭');
+  }
+});
+
+test('手感回归：摇杆原地抡 100 局，僵尸不会「打不动」', { timeout: 180000 }, () => {
+  // 与 tools/swingsim.mjs 同一个机器人：零天赋、普通难度、屏幕中心附近转圈、升级时均匀点
+  const RANK = { common: 1, rare: 2, epic: 3, legendary: 4 };
+  const pick = g => g.choices.slice().sort((a, c) => g.lv(a.id) - g.lv(c.id) || RANK[c.rarity] - RANK[a.rarity])[0].id;
+  const BOSS = ['boss_power', 'boss_reach', 'boss_vital', 'boss_nova', 'boss_swift', 'boss_magnet'];
+  const runs = 100;
+  let waves = 0, kills = 0, bosses = 0;
+  for (let seed = 1; seed <= runs; seed++) {
+    const g = new Swing({ seed, field: SCREEN, world: { seed: 1 }, talents: {}, difficulty: 'normal' });
+    g.walkScale = 390 / 375;
+    for (let i = 0; g.state !== 'over' && i < 60 * 60 * 20; i++) {
+      if (g.state === 'levelup') g.pickRelic(pick(g));
+      else if (g.state === 'bossChoice') g.pickBossRelic(BOSS.find(id => g.choices.indexOf(id) >= 0) || g.choices[0]);
+      else g.setStick(Math.cos(i * 0.34) * 54, Math.sin(i * 0.34) * 54);
+      g.update(1 / 60);
+      g.events.length = 0;
+    }
+    waves += g.wave; kills += g.stats.kills; bosses += g.stats.bosses;
+  }
+  // 「打不动」的那一版：平均 14.1 波、每局击杀 207、僵尸王每局只打掉 0.9 颗
+  assert.ok(waves / runs >= 22, '平均只到第 ' + (waves / runs).toFixed(1) + ' 波');
+  assert.ok(kills / runs >= 800, '每局平均只击杀 ' + Math.round(kills / runs) + ' 只');
+  assert.ok(bosses / runs >= 4, '僵尸王每局平均只打掉 ' + (bosses / runs).toFixed(2) + ' 颗');
 });

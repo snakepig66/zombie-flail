@@ -1,5 +1,9 @@
 node_modules/
 dist/
+# 本地运行时生成的 SQLite 存档（server/save-api.mjs 默认在当前目录建库）
+saves.db
+saves.db-wal
+saves.db-shm
 # 生图原图（约 70 MB）与开发截图（约 66 MB）不进仓库
 assets/raw/
 tools/shots/

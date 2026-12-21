@@ -1,0 +1,27 @@
+[Unit]
+Description=向僵尸抡锤 云端存档 API（SQLite）
+Documentation=https://game1.llmjar.cn/
+After=network.target
+
+[Service]
+Type=simple
+# 只监听 127.0.0.1，外部访问一律经过 nginx 的 /api/ 反向代理
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/xiangjiangshi-save
+Environment=NODE_ENV=production
+Environment=ZF_HOST=127.0.0.1
+Environment=ZF_PORT=8787
+Environment=ZF_DB=/var/lib/xiangjiangshi-save/saves.db
+ExecStart=/usr/bin/node /opt/xiangjiangshi-save/save-api.mjs
+Restart=on-failure
+RestartSec=2
+# 服务只需要写存档目录，其余文件系统只读
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/xiangjiangshi-save
+
+[Install]
+WantedBy=multi-user.target
