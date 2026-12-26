@@ -120,6 +120,7 @@ function readBody(req, limit) {
       req.removeListener('data', onData);
       req.removeListener('end', onEnd);
       req.removeListener('aborted', onAborted);
+      req.removeListener('error', onError);
       resolve(value);
     };
 
@@ -219,13 +220,18 @@ export function createSaveServer(opts = {}) {
     return null;
   }
 
-  // 身份解析并附加 Set-Cookie（过期/非法 cookie 不会重复下发）。
+  // 身份解析并附加 Set-Cookie（仅对符合 cookie 格式的 32 位十六进制 id 下发，避免发回无效 cookie）。
   function identify(req) {
     const identity = resolveIdentity(req);
     const extra = {};
     if (identity.error) return { identity, extra };
-    if (identity.setCookie) extra['Set-Cookie'] = buildCookie(identity.player, req);
+    if (identity.setCookie && PLAYER_COOKIE_RE.test(identity.player)) extra['Set-Cookie'] = buildCookie(identity.player, req);
     return { identity, extra };
+  }
+
+  function saveLastSeen(obj) {
+    const t = obj && Number(obj.lastSeen);
+    return Number.isFinite(t) && t > 0 ? t : 0;
   }
 
   function handleHealth(req, res, common) {
@@ -329,8 +335,28 @@ export function createSaveServer(opts = {}) {
       return;
     }
 
+    const force = parsed.force === true;
     const updatedAt = currentTime();
     try {
+      // 防止多标签页/乱序请求/网络抖动用旧 lastSeen 静默覆盖新进度；主动重置时带 force: true 放行。
+      if (!force) {
+        const existing = stmtGet.get(identity.player) || null;
+        if (existing) {
+          let existingSave = null;
+          try { existingSave = JSON.parse(existing.data); } catch { existingSave = null; }
+          const existingTs = saveLastSeen(existingSave);
+          const incomingTs = saveLastSeen(save);
+          if (existingTs > 0 && incomingTs > 0 && incomingTs < existingTs) {
+            sendJson(res, 409, {
+              ok: false,
+              error: 'stale_save',
+              updatedAt: Number(existing.updated_at) || 0,
+              serverLastSeen: existingTs,
+            }, headers);
+            return;
+          }
+        }
+      }
       stmtUpsert.run(identity.player, text, save.version, updatedAt, updatedAt);
     } catch (err) {
       console.error('save-api upsert failed:', err);

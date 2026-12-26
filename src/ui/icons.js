@@ -589,6 +589,7 @@ export function drawRelicIcon(ctx, relicId, x, y, s, rarityColor) {
 // 专属无贴图/兜底链锤图标（黑洞锤漩涡 / 血月镰锤双月刃），供链锤页与主页装备栏共用
 export function drawCustomHammerIcon(ctx, ballOrEffect, x, y, r, t) {
   const eff = typeof ballOrEffect === 'string' ? ballOrEffect : (ballOrEffect && ballOrEffect.effect) || 'none';
+  const wType = typeof ballOrEffect === 'object' && ballOrEffect ? (ballOrEffect.weaponType || '') : '';
   const tt = typeof t === 'number' && Number.isFinite(t) ? t : 0;
   if (eff === 'void') {
     ctx.save(); ctx.translate(x, y);
@@ -615,6 +616,96 @@ export function drawCustomHammerIcon(ctx, ballOrEffect, x, y, r, t) {
     rg.addColorStop(0, '#ffd8de'); rg.addColorStop(0.45, '#ff3a5e'); rg.addColorStop(1, '#4a0818');
     ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#20040c'; ctx.lineWidth = Math.max(1, r * 0.09); ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'sword' || eff === 'sword') {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.65 + Math.sin(tt * 3) * 0.08);
+    ctx.fillStyle = '#68f2e8'; ctx.strokeStyle = '#0d1b28'; ctx.lineWidth = Math.max(1, r * 0.09);
+    ctx.beginPath();
+    ctx.moveTo(r * 1.15, 0); ctx.lineTo(-r * 0.25, -r * 0.28); ctx.lineTo(-r * 0.45, 0); ctx.lineTo(-r * 0.25, r * 0.28); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(1, r * 0.08);
+    ctx.beginPath(); ctx.moveTo(-r * 0.25, 0); ctx.lineTo(r * 0.9, 0); ctx.stroke();
+    ctx.fillStyle = '#ffe27a';
+    ctx.fillRect(-r * 0.45, -r * 0.36, r * 0.16, r * 0.72);
+    ctx.strokeStyle = '#4f300a'; ctx.lineWidth = Math.max(1.5, r * 0.14); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-r * 0.46, 0); ctx.lineTo(-r * 0.88, 0); ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'boomerang') {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(tt * 1.8);
+    for (let i = 0; i < 3; i++) {
+      ctx.save(); ctx.rotate(i * (Math.PI * 2 / 3));
+      ctx.fillStyle = '#ffd966'; ctx.strokeStyle = '#2e1a08'; ctx.lineWidth = Math.max(1, r * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.24);
+      ctx.quadraticCurveTo(r * 0.9, -r * 0.7, r * 1.05, r * 0.28);
+      ctx.quadraticCurveTo(r * 0.48, -r * 0.06, 0, r * 0.18);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, 0, r * 0.26, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'orbit') {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = '#78b8ff'; ctx.lineWidth = Math.max(1.2, r * 0.12);
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2); ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      const a = tt * 1.8 + i * (Math.PI * 2 / 3);
+      const bx = Math.cos(a) * r * 0.78, by = Math.sin(a) * r * 0.78;
+      ctx.save(); ctx.translate(bx, by); ctx.rotate(a + Math.PI / 2);
+      ctx.fillStyle = '#a8f0ff'; ctx.beginPath();
+      ctx.moveTo(r * 0.36, 0); ctx.lineTo(-r * 0.18, -r * 0.14); ctx.lineTo(-r * 0.18, r * 0.14); ctx.closePath();
+      ctx.fill(); ctx.restore();
+    }
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'beam') {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.6);
+    ctx.strokeStyle = '#9c6626'; ctx.lineWidth = Math.max(2, r * 0.2); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-r * 0.9, 0); ctx.lineTo(r * 0.45, 0); ctx.stroke();
+    ctx.fillStyle = '#ffe27a';
+    ctx.beginPath(); ctx.moveTo(r * 0.35, -r * 0.34); ctx.lineTo(r * 0.72, 0); ctx.lineTo(r * 0.35, r * 0.34); ctx.lineTo(r * 0.48, 0); ctx.closePath(); ctx.fill();
+    const og = ctx.createRadialGradient(r * 0.68, -r * 0.08, 1, r * 0.68, 0, r * 0.38);
+    og.addColorStop(0, '#ffffff'); og.addColorStop(0.5, '#64d8ff'); og.addColorStop(1, '#1a68c8');
+    ctx.fillStyle = og; ctx.beginPath(); ctx.arc(r * 0.68, 0, r * 0.36, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#0e1b30'; ctx.lineWidth = Math.max(1, r * 0.08); ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'drone') {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(-0.2 + Math.sin(tt * 3) * 0.08);
+    ctx.fillStyle = '#7ce8ff'; ctx.strokeStyle = '#101b30'; ctx.lineWidth = Math.max(1, r * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(r * 0.95, 0); ctx.lineTo(-r * 0.65, -r * 0.72); ctx.lineTo(-r * 0.25, 0); ctx.lineTo(-r * 0.65, r * 0.72); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(r * 0.15, 0, r * 0.26, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'mine') {
+    ctx.save(); ctx.translate(x, y);
+    ctx.fillStyle = '#483a42'; ctx.strokeStyle = '#1b1014'; ctx.lineWidth = Math.max(1.2, r * 0.11);
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3;
+      ctx.fillStyle = '#ff8a4c';
+      ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78, r * 0.18, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#ffe27a'; ctx.beginPath(); ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
     return true;
   }

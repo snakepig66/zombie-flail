@@ -18,6 +18,9 @@
   var timer = null;
   var loaded = false;
   var pushing = false;
+  var pullOk = false;
+  var remoteTs = 0;
+  var pendingForce = false;
 
   function store(fn, fallback) {
     try { return fn(); } catch (e) { return fallback; }
@@ -85,6 +88,7 @@
       return res.ok ? res.json() : null;
     }).then(function (body) {
       if (!body) { finish(); return; }
+      pullOk = true;
       // 服务端认 cookie，返回的 player 才是真正的身份；本地 id 跟着更新，cookie 被清掉时还能接上
       if (/^[A-Za-z0-9_-]{16,64}$/.test(body.player || '')) {
         player = body.player;
@@ -94,20 +98,28 @@
       if (remote) {
         var local = readSave();
         var localTs = saveTime(local);
-        var remoteTs = saveTime(remote) || Number(body.updatedAt) || 0;
-        if (!local || remoteTs > localTs) {
+        var rTs = saveTime(remote) || Number(body.updatedAt) || 0;
+        remoteTs = rTs;
+        if (!local || rTs > localTs) {
           store(function () { localStorage.setItem(KEY, JSON.stringify(remote)); });
         }
+      } else {
+        remoteTs = 0;
       }
       finish();
     }).catch(function () { finish(); });
   }
+
+  var forceGen = 0;
 
   // 把当前 localStorage 里的存档推回云端。keepalive 用于页面隐藏 / 关闭时。
   function push(keepalive) {
     if (typeof fetch !== 'function') return;
     var save = readSave();
     if (!save) return;
+    var sendForce = pendingForce;
+    var sentGen = forceGen;
+    var payload = sendForce ? { save: save, force: true } : { save: save };
     pushing = true;
     try {
       fetch(apiBase + '/save', {
@@ -115,7 +127,14 @@
         credentials: 'same-origin',
         keepalive: !!keepalive,
         headers: headers({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ save: save }),
+        body: JSON.stringify(payload),
+      }).then(function (res) {
+        if (res && res.ok) {
+          pullOk = true;
+          var ts = saveTime(save);
+          remoteTs = sendForce ? ts : Math.max(remoteTs, ts);
+          if (sendForce && sentGen === forceGen) pendingForce = false;
+        }
       }).catch(function () {
         // 网络不好就等下一次写存档再推，本地存档不受影响
       }).then(function () { pushing = false; }, function () { pushing = false; });
@@ -130,8 +149,15 @@
   }
 
   // 游戏每次保存都会调用这个（见 src/core/platform.js）。防抖 1.2 秒，避免一帧里连写多次。
-  // 页面已经在后台时不等防抖：切后台的那一刻游戏可能刚写完最后一份存档，直接推上去。
-  window.__zfCloudPush = function () {
+  // 页面已经在后台或强制重置存档时不等防抖：切后台/重置的那一刻直接推上去。
+  window.__zfCloudPush = function (opts) {
+    if (opts && opts.force) {
+      pendingForce = true;
+      forceGen += 1;
+      if (timer) { clearTimeout(timer); timer = null; }
+      push(!!document.hidden);
+      return;
+    }
     if (timer) clearTimeout(timer);
     if (document.hidden) { timer = null; push(true); return; }
     timer = setTimeout(function () { timer = null; push(false); }, 1200);
@@ -147,8 +173,11 @@
     s.src = gameSrc;
     s.onerror = function () { if (boot) boot.textContent = '加载失败，请刷新页面重试'; };
     document.body.appendChild(s);
-    // 游戏启动后再兜底推一次：本地存档可能是离线期间攒下的，云端还没有
-    setTimeout(function () { if (!pushing) push(false); }, 2500);
+    // 只有拉取成功且本地确实比云端新（离线攒下了进度）时，才在启动后兜底补推一次。
+    // 拉取失败或超时绝不盲推，避免网络抖动时拿空存档/旧存档覆盖云端进度。
+    setTimeout(function () {
+      if (!pushing && pullOk && saveTime(readSave()) > remoteTs) push(false);
+    }, 2500);
   }
 
   if (boot && gameSrc) boot.textContent = '正在同步存档…';

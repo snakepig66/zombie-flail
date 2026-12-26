@@ -245,3 +245,29 @@ test('内存数据库服务可以创建并幂等关闭', async () => {
   await extra.close();
   await extra.close();
 });
+
+test('旧 lastSeen 的 POST 返回 409 stale_save，带 force:true 可重置覆盖', async () => {
+  const player = 'monotonic-player-0000';
+  const fresh = { version: 5, lastSeen: 5000, coins: 300 };
+  const stale = { version: 5, lastSeen: 1000, coins: 5 };
+  const r1 = await postSave(fresh, { 'x-player': player });
+  assert.equal(r1.res.status, 200);
+  assert.equal(r1.res.headers.get('set-cookie'), null, '非 32 位十六进制 X-Player 不应回发无效 cookie');
+
+  const r2 = await postSave(stale, { 'x-player': player });
+  assert.equal(r2.res.status, 409, '较旧存档应被拒绝');
+  assert.equal(r2.body.error, 'stale_save');
+  assert.equal(r2.body.serverLastSeen, 5000);
+
+  const kept = await getSave({ 'x-player': player });
+  assert.equal(kept.body.save.coins, 300, '服务端仍应保留新存档');
+
+  const forced = await fetch(`${base}/api/save`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-player': player },
+    body: JSON.stringify({ save: stale, force: true }),
+  });
+  assert.equal(forced.status, 200, '主动重置带 force:true 应放行');
+  const after = await getSave({ 'x-player': player });
+  assert.equal(after.body.save.coins, 5);
+});

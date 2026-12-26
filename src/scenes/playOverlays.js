@@ -5,7 +5,7 @@ import { TAU } from '../core/math.js';
 import { C, font } from '../ui/theme.js';
 import { woodPanel, brassButton, woodButton, roundRect, clipRound, outlinedText, fitText, wrapText, drawLines, medallion, titleText, shade } from '../ui/widgets.js';
 import { drawIcon, drawRelicIcon } from '../ui/icons.js';
-import { SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, SYNERGIES, BALL_EFFECT_INFO, CONTRACT_BY_ID, synergyHint } from '../game/data.js';
+import { SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, SYNERGIES, BALL_EFFECT_INFO, CONTRACT_BY_ID, BOSS_DEFS, synergyHint } from '../game/data.js';
 import { choiceRects, overlayRects, attrMaxScroll, playScale, rerollRect, pauseOverdriveRect } from './playLayout.js';
 // 把面板后面的对局压暗
 function dim(ctx, scene, alpha) {
@@ -499,8 +499,9 @@ export function drawResult(ctx, scene) {
   // 标题：通关和失败用不同的文案与颜色
   // 标题：通关后进入无尽模式，所以「已通关」和「差一点」要分开
   const isRush = res.mode === 'bossrush' || res.mode === 'goldrush';
+  const brTotal = res.bossRushTotal || BOSS_DEFS.length;
   const title = res.mode === 'bossrush'
-    ? (res.bossRushWon ? '首领讨伐通关！' : '击败 ' + (res.bossRushSlain || 0) + '/4 首领')
+    ? (res.bossRushWon ? '首领讨伐通关！' : '击败 ' + (res.bossRushSlain || 0) + '/' + brTotal + ' 首领')
     : res.mode === 'goldrush'
       ? '淘金狂潮结束'
       : res.won ? '已通关 · 无尽第 ' + res.wave + ' 波' : (res.wave >= 15 ? '差一点！' : '本局结束');
@@ -511,7 +512,7 @@ export function drawResult(ctx, scene) {
   ctx.fillStyle = C.creamDim;
   ctx.font = font(14 * s, 400);
   ctx.fillText(res.mode === 'bossrush' ? '首领进度' : res.mode === 'goldrush' ? '狂潮时长' : '到达', cx, top + 76 * s);
-  outlinedText(ctx, res.mode === 'bossrush' ? ((res.bossRushSlain || 0) + ' / 4') : res.mode === 'goldrush' ? '60 秒' : ('第 ' + res.wave + ' 波'), cx, top + 106 * s, 32 * s, C.brassLight);
+  outlinedText(ctx, res.mode === 'bossrush' ? ((res.bossRushSlain || 0) + ' / ' + brTotal) : res.mode === 'goldrush' ? '60 秒' : ('第 ' + res.wave + ' 波'), cx, top + 106 * s, 32 * s, C.brassLight);
   // 三项数据
   const stats = [['打爆', res.kills], ['等级', res.level], ['最高连击', res.maxCombo]];
   stats.forEach(([label, value], i) => {

@@ -1292,7 +1292,7 @@ test('前易后难曲线、新 10 项天赋与突破倍率、分类共鸣、广�
   assert.equal(g0.grantAdRerollAndRoll(), false, '超过每局广告刷新上限后不可继续刷新');
 });
 
-test('主线三难度倍率、首领讨伐连战四Boss通关、淘金狂潮限时免死结算', () => {
+test('主线三难度倍率、首领讨伐连战六Boss通关、淘金狂潮限时免死结算', () => {
   const n = new Swing({ seed: 501, field: SCREEN, world: { seed: 1 }, difficulty: 'normal' });
   const h = new Swing({ seed: 501, field: SCREEN, world: { seed: 1 }, difficulty: 'hard' });
   const x = new Swing({ seed: 501, field: SCREEN, world: { seed: 1 }, difficulty: 'hell' });
@@ -1522,4 +1522,160 @@ test('手感回归：摇杆原地抡 100 局，僵尸不会「打不动」', { t
   assert.ok(waves / runs >= 22, '平均只到第 ' + (waves / runs).toFixed(1) + ' 波');
   assert.ok(kills / runs >= 800, '每局平均只击杀 ' + Math.round(kills / runs) + ' 只');
   assert.ok(bosses / runs >= 4, '僵尸王每局平均只打掉 ' + (bosses / runs).toFixed(2) + ' 颗');
+});
+
+test('新武器流派：点按飞剑穿透往返二次斩击、回旋战刃悬停漩涡聚金、星环圣刃扩环雷暴', () => {
+  // 1) 青霄飞剑：点按发射穿透僵尸，飞抵终点旋斩再飞回造成第二次伤害
+  const sw = new Swing({ seed: 701, field: SCREEN, world: { seed: 1 }, weaponType: 'sword', effect: 'sword' });
+  sw.toSpawn = 0; sw.goldAt = -1; sw.grace = 0; sw.lives = 99;
+  const target = { id: 9001, x: sw.pivot.x + 120, y: sw.pivot.y, vx: 0, vy: 0, hp: 1000, maxHp: 1000, r: 18, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 };
+  const far = { id: 9002, x: sw.pivot.x + 185, y: sw.pivot.y, vx: 0, vy: 0, hp: 1000, maxHp: 1000, r: 18, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 };
+  sw.shots = [target, far];
+  sw.events.length = 0;
+  assert.equal(sw.fireAt(sw.pivot.x + 220, sw.pivot.y), true);
+  assert.ok(sw.events.some(e => e.type === 'swordFire'), '发射飞剑应当抛出 swordFire 事件');
+  assert.equal(sw.projectiles.length, 1);
+  // 推进足够帧让飞剑飞出穿透两只僵尸并飞回主角身边归鞘
+  let outHp = 1000;
+  for (let i = 0; i < 65; i++) {
+    sw.update(1 / 60);
+    if (i === 12) outHp = target.hp;
+  }
+  assert.ok(outHp < 1000 && far.hp < 1000, '飞剑去程应当穿透沿途两只僵尸');
+  assert.ok(target.hp < outHp, '飞剑回鞘途应当造成第二次斩击伤害');
+  assert.equal(sw.projectiles.length, 0, '飞剑应当顺利飞回主角身边归鞘');
+
+  // 2) 回旋战刃：飞抵终点悬停绞杀并磁吸金币，★3 漩涡卷拢僵尸
+  const gl = new Swing({ seed: 702, field: SCREEN, world: { seed: 1 }, weaponType: 'boomerang', effect: 'gale', ballStar: 3 });
+  gl.toSpawn = 0; gl.goldAt = -1; gl.grace = 0; gl.lives = 99;
+  const gTarget = { id: 9101, x: gl.pivot.x + 200, y: gl.pivot.y, vx: 0, vy: 0, hp: 1000, maxHp: 1000, r: 18, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 };
+  gl.shots = [gTarget];
+  gl.coins = [{ x: gl.pivot.x + 150, y: gl.pivot.y, vx: 0, vy: 0, value: 1, done: false, age: 0, pull: false }];
+  assert.equal(gl.fireAt(gl.pivot.x + 200, gl.pivot.y), true);
+  for (let i = 0; i < 95; i++) gl.update(1 / 60);
+  assert.ok(gTarget.hp < 960, '回旋战刃应当击中目标');
+  assert.equal(gl.projectiles.length, 0, '回旋战刃应当自动飞回手中');
+
+  // 3) 星环圣刃：点按触发扩环爆发与 ★3 滞留雷暴残环
+  const ob = new Swing({ seed: 703, field: SCREEN, world: { seed: 1 }, weaponType: 'orbit', effect: 'shock', ballStar: 3 });
+  ob.toSpawn = 0; ob.goldAt = -1; ob.grace = 0; ob.lives = 99;
+  const oTarget = { id: 9201, x: ob.pivot.x + 140, y: ob.pivot.y, vx: 0, vy: 0, hp: 1000, maxHp: 1000, r: 18, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 };
+  ob.shots = [oTarget];
+  ob.events.length = 0;
+  assert.equal(ob.fireAt(ob.pivot.x + 140, ob.pivot.y), true);
+  assert.ok(ob.events.some(e => e.type === 'orbitBurst'));
+  assert.equal(ob.orbitRings.length, 1, '★3 星环扩环应当留下滞留雷暴残环');
+  for (let i = 0; i < 45; i++) ob.update(1 / 60);
+  assert.ok(oTarget.hp < 1000, '星环圣刃与残环应当击中周围僵尸');
+  assert.ok(ob.orbitBlades.length >= 3);
+
+  // 4) 苍穹雷杖：瞬发穿透雷光束，双锤变三连扇形激光，★3 追加天罚落雷
+  const bm = new Swing({ seed: 704, field: SCREEN, world: { seed: 1 }, weaponType: 'beam', effect: 'shock', ballStar: 3 });
+  bm.toSpawn = 0; bm.goldAt = -1; bm.grace = 0; bm.lives = 99;
+  const b1 = { id: 9301, x: bm.pivot.x + 120, y: bm.pivot.y, vx: 0, vy: 0, hp: 1000, maxHp: 1000, r: 18, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 };
+  const b2 = { id: 9302, x: bm.pivot.x + 280, y: bm.pivot.y, vx: 0, vy: 0, hp: 1000, maxHp: 1000, r: 18, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 };
+  bm.shots = [b1, b2];
+  bm.events.length = 0;
+  assert.equal(bm.fireAt(bm.pivot.x + 300, bm.pivot.y), true);
+  assert.ok(bm.events.some(e => e.type === 'beamFire'));
+  assert.equal(bm.beams.length, 1);
+  assert.ok(b1.hp < 1000 && b2.hp < 1000, '雷光束应当无延迟穿透沿途全部僵尸');
+  assert.ok(bm.skyStrikes.length >= 1, '★3 苍穹雷杖应当额外触发天罚落雷');
+  bm.addTwin();
+  bm.fireAt(bm.pivot.x + 300, bm.pivot.y);
+  assert.equal(bm.beams.length, 4, '拿双锤后雷光束应当齐射三道扇形激光');
+
+  // 5) 哨卫浮游炮：自动索敌开火、点按标记集火加速、★3 第 5 发追踪冰爆导弹
+  const dr = new Swing({ seed: 705, field: SCREEN, world: { seed: 1 }, weaponType: 'drone', effect: 'frost', ballStar: 3 });
+  dr.toSpawn = 0; dr.goldAt = -1; dr.grace = 0; dr.lives = 99;
+  const dTgt = { id: 9401, x: dr.pivot.x + 150, y: dr.pivot.y, vx: 0, vy: 0, hp: 1000, maxHp: 1000, r: 18, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 };
+  dr.shots = [dTgt];
+  assert.equal(dr.fireAt(dTgt.x, dTgt.y), true);
+  assert.ok(dr.focusMark, '点按应当放置集火信标');
+  for (let i = 0; i < 110; i++) dr.update(1 / 60);
+  assert.ok(dr.drones.length >= 2, '浮游炮数量应 >= 2');
+  assert.ok(dTgt.hp < 960, '浮游炮自动索敌寒霜弹与冰爆导弹应当持续造成伤害');
+
+  // 6) 爆裂震雷器：点按布雷、连环引爆与主动震荡波、★3 留下焦土
+  const mn = new Swing({ seed: 706, field: SCREEN, world: { seed: 1 }, weaponType: 'mine', effect: 'burn', ballStar: 3 });
+  mn.toSpawn = 0; mn.goldAt = -1; mn.grace = 0; mn.lives = 99;
+  const mTgt = { id: 9501, x: mn.pivot.x + 160, y: mn.pivot.y, vx: 0, vy: 0, hp: 1000, maxHp: 1000, r: 18, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 };
+  mn.shots = [mTgt];
+  assert.equal(mn.fireAt(mn.pivot.x + 150, mn.pivot.y), true);
+  assert.equal(mn.fireAt(mn.pivot.x + 185, mn.pivot.y), true);
+  assert.equal(mn.mines.length, 2, '应当成功布设 2 枚感应地雷');
+  // 点按主角自身主动震荡波引爆全部地雷
+  assert.equal(mn.fireAt(mn.pivot.x, mn.pivot.y), true);
+  assert.equal(mn.mines.length, 0, '主动震荡波应当连环引爆场上全部地雷');
+  assert.ok(mTgt.hp < 960, '连环地雷爆炸应当重创目标');
+  assert.ok(mn.mineFires.length >= 1, '★3 爆裂震雷器应当留下灼烧焦土');
+});
+
+test('手感优化：飞剑彻底取消拖动自动追踪、点按绝杀与长按普通分层、地雷满雷不误爆', () => {
+  // 1) 飞剑：拖动走位绝不自动发射追踪剑（只靠护体剑圈自保）；
+  //    新鲜点按射出 empowered 绝杀飞剑（无扇角偏移，直达落点 + 准星），
+  //    原地长按仅发射普通飞剑（empowered: false，带轻微扇角）
+  const sw = new Swing({ seed: 801, field: SCREEN, world: { seed: 1 }, weaponType: 'sword', effect: 'sword', ballStar: 0 });
+  sw.toSpawn = 0; sw.goldAt = -1; sw.grace = 0; sw.lives = 99;
+  sw.shots = [{ id: 1, x: sw.pivot.x + 180, y: sw.pivot.y, vx: 0, vy: 0, hp: 500, maxHp: 500, r: 18, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 }];
+  sw.setAltMove(-50, 0);
+  assert.equal(sw.fireAuto(), false, '飞剑拖动走位不应再自动发射追踪飞剑');
+  assert.equal(sw.projectiles.length, 0, '未手动点按时飞剑槽应全部保留');
+  assert.equal(sw.fireAt(sw.pivot.x + 260, sw.pivot.y - 40), true, '手动点按可立刻射出绝杀飞剑');
+  assert.equal(sw.projectiles[0].empowered, true, '新鲜点按飞剑应带 empowered 绝杀强化');
+  assert.ok(sw.tapMarks.length >= 1, '手动点按应产生准星锁敌反馈');
+  // 原地长按只射出普通飞剑（不享绝杀强化），且带轻微扇角避免重叠
+  const sw2 = new Swing({ seed: 803, field: SCREEN, world: { seed: 1 }, weaponType: 'sword', effect: 'sword', ballStar: 0 });
+  sw2.fireAt(sw2.pivot.x + 220, sw2.pivot.y, { hold: true });
+  sw2.fireAt(sw2.pivot.x + 220, sw2.pivot.y, { hold: true });
+  assert.equal(sw2.projectiles[0].empowered, false, '原地长按不应触发点按绝杀强化');
+  assert.equal(sw2.projectiles[1].empowered, false, '原地长按连发不应触发点按绝杀强化');
+  assert.notEqual(sw2.projectiles[0].ang, sw2.projectiles[1].ang, '按住连发飞剑应带轻微扇角');
+
+  // 2) 地雷自动拖走位到达 mineMax 时不误爆雷阵
+  const mn = new Swing({ seed: 802, field: SCREEN, world: { seed: 1 }, weaponType: 'mine', effect: 'burn', ballStar: 0 });
+  mn.toSpawn = 0; mn.goldAt = -1; mn.grace = 0; mn.lives = 99;
+  for (let i = 0; i < mn.mineMax; i++) {
+    assert.equal(mn.fireAt(mn.pivot.x + 80 + i * 60, mn.pivot.y, { allowDetonate: false }), true);
+  }
+  assert.equal(mn.mines.length, mn.mineMax);
+  mn.shots = [{ id: 2, x: mn.pivot.x - 140, y: mn.pivot.y, vx: 0, vy: 0, hp: 500, maxHp: 500, r: 18, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 }];
+  assert.equal(mn.fireAuto(), false, '自动布雷满上限时不应误触发全引爆');
+  assert.equal(mn.mines.length, mn.mineMax, '原有雷阵应保持完好');
+  assert.equal(mn.fireAt(mn.pivot.x, mn.pivot.y), true, '玩家手动点按自身仍可主动引爆');
+  assert.equal(mn.mines.length, 0);
+});
+
+test('七大流派满屏大招：万剑归宗等清屏破壳、自然充能、广告解锁上限与未看完保护', () => {
+  const types = ['flail', 'sword', 'boomerang', 'orbit', 'beam', 'drone', 'mine'];
+  for (const wt of types) {
+    const g = new Swing({ seed: 901, field: SCREEN, world: { seed: 1 }, weaponType: wt });
+    g.toSpawn = 0; g.goldAt = -1; g.grace = 0; g.lives = 5;
+    // 放入铁锅尸与普通尸及敌方酸液弹
+    const z1 = { id: 1, x: g.pivot.x + 80, y: g.pivot.y, vx: 0, vy: 0, hp: 20, maxHp: 20, r: 16, shell: 2, maxShell: 2, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 };
+    const z2 = { id: 2, x: g.pivot.x - 100, y: g.pivot.y + 40, vx: 0, vy: 0, hp: 20, maxHp: 20, r: 16, shell: 0, maxShell: 0, boss: false, dead: false, hue: 40, hitFlash: 0, born: 0, baseSpeed: 0 };
+    g.shots = [z1, z2];
+    g.enemyShots = [{ x: g.pivot.x + 40, y: g.pivot.y, px: 0, py: 0, vx: -50, vy: 0, r: 10, deflected: false, life: 3, dead: false }];
+    assert.equal(g.castUltimate(), false, wt + ' 无充能时不应释放大招');
+    // 广告解锁 1 次大招
+    assert.equal(g.grantUltAd(), true);
+    assert.equal(g.ultCharges, 1);
+    assert.equal(g.ultAdLeft, 1);
+    assert.equal(g.castUltimate(), true, wt + ' 解锁后应当成功释放大招');
+    assert.equal(g.enemyShots.length, 0, wt + ' 大招应清空敌方弹幕');
+    assert.equal(z1.shell, 0, wt + ' 大招应瞬时震碎全场铁锅');
+    assert.ok(g.shield > 0.5, wt + ' 大招施放期间应提供短暂保护');
+    assert.equal(g.stats.ults, 1);
+    // 推进大招完整持续时间
+    for (let i = 0; i < 140; i++) g.update(1 / 60);
+    assert.equal(g.ultActive, null, wt + ' 大招结束后应复位状态');
+    assert.ok(g.stats.kills >= 1, wt + ' 满屏大招应当击杀场上僵尸');
+    // 验证每局广告次数上限
+    assert.equal(g.grantUltAd(), true);
+    assert.equal(g.grantUltAd(), false, '超过每局广告上限后不应继续发奖');
+    // 验证击杀自然充能
+    g.ultCharges = 0; g.ultCharge = 0;
+    g.addUltCharge(100);
+    assert.equal(g.ultCharges, 1, '自然充能满 100 应获得 1 次大招');
+  }
 });

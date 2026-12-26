@@ -888,7 +888,7 @@ exports.Music = Music;
 __modules[6] = function(exports) {
 // 本地存档：记录玩家的长期进度。带版本号与字段补全，旧存档在新增字段后也能正常读取。
 
-const { BALLS, BALL_BY_ID, DIFFICULTY_BY_ID, HERO_SKIN_BY_ID } = __require(7);
+const { BALLS, BALL_BY_ID, BALL_MAX_LEVEL, DIFFICULTY_BY_ID, HERO_SKIN_BY_ID } = __require(7);
 
 const KEY = 'marble_realm_save_v1';
 const SAVE_VERSION = 5;
@@ -921,9 +921,10 @@ function defaultSave() {
     modes: { day: '', bossrushTries: 0, goldrushTries: 0, bossrushBonus: 0, goldrushBonus: 0, bossrushBest: 0, goldrushBest: 0, bossrushCleared: false },
     // 营地巡逻挂机进度、建筑等级与荒原空投冷却
     camp: { lastClaim: Date.now(), tower: 0, forge: 0, depot: 0, quickDay: '', quickUsed: 0, quickAdUsed: 0, lastAirdrop: 0 },
-    // 已解锁的弹珠、当前装备与锻造星级（0~5）
+    // 已解锁的武器、当前装备、强化等级（1~20）与锻造星级（0~5）
     balls: [FIRST_BALL],
     ball: FIRST_BALL,
+    ballLevels: {},
     ballStars: {},
     // 可选主角形象（默认脑核进化；圣辉女武神免费开放）
     heroSkins: ['classic', 'valkyrie'],
@@ -994,6 +995,14 @@ function migrate(raw) {
       if (Number.isFinite(v) && v > 0) out.ballStars[id] = Math.min(5, v);
     }
   }
+  out.ballLevels = {};
+  if (raw.ballLevels && typeof raw.ballLevels === 'object') {
+    for (const id of Object.keys(raw.ballLevels)) {
+      if (!BALL_BY_ID[id]) continue;
+      const v = Math.floor(raw.ballLevels[id]);
+      if (Number.isFinite(v) && v > 1) out.ballLevels[id] = Math.min(BALL_MAX_LEVEL, v);
+    }
+  }
   out.heroSkins = Array.isArray(raw.heroSkins) ? raw.heroSkins.filter(id => HERO_SKIN_BY_ID[id]) : [];
   if (out.heroSkins.indexOf('classic') < 0) out.heroSkins.unshift('classic');
   if (out.heroSkins.indexOf('valkyrie') < 0) out.heroSkins.push('valkyrie');
@@ -1026,15 +1035,19 @@ class Save {
   // 标记为待写入。真正的写入延迟到 save()，避免一帧内多次写盘。
   mark() { this.dirty = true; }
 
-  save() {
+  save(opts) {
     this.dirty = false;
-    this.data.lastSeen = Date.now();
-    this.platform.write(KEY, this.data);
+    const now = Date.now();
+    const prev = (this.data && typeof this.data.lastSeen === 'number' && Number.isFinite(this.data.lastSeen)) ? this.data.lastSeen : 0;
+    this.data.lastSeen = opts && opts.force ? Math.max(now, prev) : now;
+    this.platform.write(KEY, this.data, opts);
   }
 
   reset() {
+    const prev = (this.data && typeof this.data.lastSeen === 'number' && Number.isFinite(this.data.lastSeen)) ? this.data.lastSeen : 0;
     this.data = defaultSave();
-    this.save();
+    this.data.lastSeen = Math.max(Date.now(), prev + 1);
+    this.save({ force: true });
   }
 
   addCoins(n) {
@@ -1233,7 +1246,47 @@ const ELITE_DEFS = [
   { id: 'e_bomber', kind: 'bomber', name: '爆裂督军', color: '#ff9e4a' },
 ];
 
-// 链锤（玩家装备的武器）：id、名称、解锁价（含可选钻石价）、锤头色、元素特效、被动说明、★3 觉醒说明、数值修正
+// 武器类型元数据：决定战斗操控方式与新手引导文案
+const WEAPON_TYPES = {
+  flail: { tag: '链锤', color: '#ffb03a', guide1: '按住屏幕，推摇杆抡起链锤', guide2: '转圈是原地抡，一直往一边推会带着脑子走', guide3: '甩得越快越痛，别让僵尸碰到脑子' },
+  sword: { tag: '飞剑', color: '#68f2e8', guide1: '点按任意处射出「绝杀飞剑」，落点触发十字斩', guide2: '点按享 1.85x 伤害与暴击+30%，长按仅发普通剑', guide3: '拖动走位不自动追踪，未出鞘剑圈贴身自保' },
+  boomerang: { tag: '回旋', color: '#ffd966', guide1: '点按屏幕任意位置，掷出回旋战刃', guide2: '抵达终点悬停绞杀，回归途中顺带聚金', guide3: '按住拖动可走位躲避并自动连掷' },
+  orbit: { tag: '星环', color: '#78b8ff', guide1: '走位用环绕光刃持续割草', guide2: '点按任意位置瞬间扩环爆刺释放雷弧', guide3: '按住拖动可维持广域雷暴剑圈' },
+  beam: { tag: '雷杖', color: '#64d8ff', guide1: '点按任意位置瞬发穿透雷光束', guide2: '无延迟直击沿途全尸潮并连锁跳电', guide3: '按住拖动可边走位边持续扫射激光' },
+  drone: { tag: '浮游', color: '#7ce8ff', guide1: '浮游炮自动索敌高频点射寒霜弹', guide2: '点按任意位置放置集火信标大幅提速', guide3: '按住拖动可走位风筝尸潮' },
+  mine: { tag: '雷阵', color: '#ff8a4c', guide1: '点按空投感应地雷，踩雷连环爆', guide2: '拖动走位可沿途连续铺设地雷阵', guide3: '满雷或点按自身触发主动震荡引爆' },
+};
+
+// 七大流派满屏清怪大招（支持局内充能或观看激励视频解锁 1 次；每局广告最多解锁 2 次）
+const ULTIMATES = {
+  flail: { id: 'flail', name: '天崩陨锤', short: '陨锤', sub: '炽焰天降 · 震碎全场', color: '#ff9e4a', glow: '#ffe27a', dur: 2.0, desc: '12 道巨锤虚影与终极陨锤砸爆全场' },
+  sword: { id: 'sword', name: '万剑归宗', short: '万剑', sub: '剑气纵横 · 满屏贯杀', color: '#68f2e8', glow: '#e2ffff', dur: 2.1, desc: '巨剑镇场与 64 柄灵剑覆盖斩尽尸潮' },
+  boomerang: { id: 'boomerang', name: '八荒飓风刃', short: '飓风', sub: '风暴席卷 · 聚怪吸金', color: '#ffd966', glow: '#fff4c2', dur: 2.3, desc: '12 道金刃卷起满屏龙卷风聚杀吸金' },
+  orbit: { id: 'orbit', name: '星河陨落阵', short: '星阵', sub: '万象星环 · 雷霆绞杀', color: '#78b8ff', glow: '#e2f2ff', dur: 2.1, desc: '三层逆旋星环剑阵连爆全屏雷霆' },
+  beam: { id: 'beam', name: '九天神雷劫', short: '雷劫', sub: '雷霆万钧 · 贯日灭世', color: '#64d8ff', glow: '#ecfbff', dur: 2.1, desc: '24 道天罚巨雷与 12 道交叉光束清屏' },
+  drone: { id: 'drone', name: '极寒歼灭阵', short: '歼灭', sub: '冰封锁定 · 齐射湮灭', color: '#7ce8ff', glow: '#f0fcff', dur: 2.0, desc: '全屏锁定 36 枚冰爆导弹齐射冰封' },
+  mine: { id: 'mine', name: '末日核爆', short: '核爆', sub: '地毯轰炸 · 终末焦土', color: '#ff8a4c', glow: '#ffe59c', dur: 2.0, desc: '14 枚重型爆弹与终极核爆波横扫全场' },
+};
+const ULT_CONFIG = {
+  chargePerKill: 2.2,    // 每击杀 1 只普通僵尸积攒的大招能量（约 46 杀自然满格）
+  chargePerBoss: 55,     // 击杀首领奖励大招能量
+  maxCharges: 2,         // 同时最多储存的大招次数
+  adMaxPerRun: 2,        // 每局最多通过激励视频解锁的大招次数
+};
+
+// 武器表（保留导出名 BALLS 兼容存档与测试）：前 8 把为链锤（flail），后 6 把为全新操作武器
+const BALL_MAX_LEVEL = 20;
+const BALL_LEVEL_MILESTONES = [
+  { lv: 5, label: '暴击 +3%', key: 'crit', val: 0.03 },
+  { lv: 10, label: '大招充能 +20%', key: 'ultCharge', val: 0.20 },
+  { lv: 15, label: '暴伤 +25%', key: 'critMult', val: 0.25 },
+  { lv: 20, label: '大招威力 +35%', key: 'ultDmg', val: 0.35 },
+];
+function ballLevelCost(lv) {
+  const cur = Math.max(1, Math.floor(lv || 1));
+  if (cur >= BALL_MAX_LEVEL) return null;
+  return Math.round(60 * Math.pow(1.36, cur - 1));
+}
 const BALL_MAX_STAR = 5;
 const BALL_STAR_COSTS = [
   { coins: 600, ore: 5 },
@@ -1243,14 +1296,21 @@ const BALL_STAR_COSTS = [
   { coins: 12000, ore: 70 },
 ];
 const BALLS = [
-  { id: 'amber', name: '生锈铁锤', cost: 0, core: '#ffb03a', effect: 'none', passive: '扎实沉重，击飞与甩鞭稳定', star3Desc: '★3觉醒：甩鞭额外伤害 +15%', mods: {} },
-  { id: 'jade', name: '青铜锤', cost: 800, core: '#58d68d', effect: 'shock', passive: '伤害 +10% · 雷霆连锁闪电', star3Desc: '★3觉醒：闪电链额外多跳 1 只', mods: { atk: 0.10 } },
-  { id: 'ocean', name: '寒冰锤', cost: 3000, core: '#4fb3ff', effect: 'frost', passive: '爆炸 +12% · 霜冻减速打断', star3Desc: '★3觉醒：18% 概率冻结目标 0.9s', mods: { chain: 0.12 } },
-  { id: 'crimson', name: '赤焰锤', cost: 8000, core: '#ff5a4e', effect: 'burn', passive: '暴击 +8% · 烈焰灼烧引爆', star3Desc: '★3觉醒：灼烧死亡触发范围火环', mods: { crit: 0.08 } },
-  { id: 'stardust', name: '轻羽锤', cost: 20000, core: '#e6d6ff', effect: 'gale', passive: '发力 +20% · 疾风强甩击飞', star3Desc: '★3觉醒：击飞初速度 +25%', mods: { hand: 0.2 } },
-  { id: 'sol', name: '黄金锤', cost: 50000, core: '#ffe27a', effect: 'gold', passive: '金币 +25% · 点金震荡收割', star3Desc: '★3觉醒：触发点金额外掉 2 金币', mods: { gold: 0.25, atk: 0.06 } },
-  { id: 'void', name: '黑洞锤', cost: 28000, costGems: 40, core: '#a06eff', effect: 'void', passive: '伤害 +12% · 黑洞引力聚怪', star3Desc: '★3觉醒：引力范围 +40% 且持续灼伤', mods: { atk: 0.12 } },
-  { id: 'reaper', name: '血月镰锤', cost: 60000, costGems: 80, core: '#ff4d6d', effect: 'reaper', passive: '暴击 +12% · 血月斩击穿透', star3Desc: '★3觉醒：暴击触发猩红冲击波并无视盾牌', mods: { crit: 0.12 } },
+  { id: 'amber', weaponType: 'flail', name: '生锈铁锤', cost: 0, core: '#ffb03a', effect: 'none', passive: '扎实沉重，击飞与甩鞭稳定', star3Desc: '★3觉醒：甩鞭额外伤害 +15%', mods: {} },
+  { id: 'jade', weaponType: 'flail', name: '青铜锤', cost: 800, core: '#58d68d', effect: 'shock', passive: '伤害 +10% · 雷霆连锁闪电', star3Desc: '★3觉醒：闪电链额外多跳 1 只', mods: { atk: 0.10 } },
+  { id: 'ocean', weaponType: 'flail', name: '寒冰锤', cost: 3000, core: '#4fb3ff', effect: 'frost', passive: '爆炸 +12% · 霜冻减速打断', star3Desc: '★3觉醒：18% 概率冻结目标 0.9s', mods: { chain: 0.12 } },
+  { id: 'crimson', weaponType: 'flail', name: '赤焰锤', cost: 8000, core: '#ff5a4e', effect: 'burn', passive: '暴击 +8% · 烈焰灼烧引爆', star3Desc: '★3觉醒：灼烧死亡触发范围火环', mods: { crit: 0.08 } },
+  { id: 'stardust', weaponType: 'flail', name: '轻羽锤', cost: 20000, core: '#e6d6ff', effect: 'gale', passive: '发力 +20% · 疾风强甩击飞', star3Desc: '★3觉醒：击飞初速度 +25%', mods: { hand: 0.2 } },
+  { id: 'sol', weaponType: 'flail', name: '黄金锤', cost: 50000, core: '#ffe27a', effect: 'gold', passive: '金币 +25% · 点金震荡收割', star3Desc: '★3觉醒：触发点金额外掉 2 金币', mods: { gold: 0.25, atk: 0.06 } },
+  { id: 'void', weaponType: 'flail', name: '黑洞锤', cost: 28000, costGems: 40, core: '#a06eff', effect: 'void', passive: '伤害 +12% · 黑洞引力聚怪', star3Desc: '★3觉醒：引力范围 +40% 且持续灼伤', mods: { atk: 0.12 } },
+  { id: 'reaper', weaponType: 'flail', name: '血月镰锤', cost: 60000, costGems: 80, core: '#ff4d6d', effect: 'reaper', passive: '暴击 +12% · 血月斩击穿透', star3Desc: '★3觉醒：暴击触发猩红冲击波并无视盾牌', mods: { crit: 0.12 } },
+  // ---- 新武器流派（全新点按/投掷/环绕操作） ----
+  { id: 'sword', weaponType: 'sword', name: '青霄飞剑', cost: 0, core: '#68f2e8', effect: 'sword', passive: '点按御剑穿透 · 飞回二次斩击', star3Desc: '★3觉醒：额外 +1 把飞剑并加速归鞘', mods: {} },
+  { id: 'glaive', weaponType: 'boomerang', name: '回旋战刃', cost: 3600, core: '#ffd966', effect: 'gale', passive: '点按掷出回旋 · 终点悬停绞杀吸金', star3Desc: '★3觉醒：终点生成风暴漩涡卷拢尸潮', mods: { hand: 0.12 } },
+  { id: 'mine', weaponType: 'mine', name: '爆裂震雷器', cost: 5200, costGems: 8, core: '#ff8a4c', effect: 'burn', passive: '点按布设感应雷 · 连环爆裂震荡波', star3Desc: '★3觉醒：爆炸范围 +35% 并留灼烧焦土', mods: { crit: 0.06 } },
+  { id: 'staff', weaponType: 'beam', name: '苍穹雷杖', cost: 6800, costGems: 10, core: '#64d8ff', effect: 'shock', passive: '瞬发穿透雷光束 · 按住持续扫射', star3Desc: '★3觉醒：光束命中额外劈下 2 道天罚落雷', mods: { atk: 0.06 } },
+  { id: 'drone', weaponType: 'drone', name: '哨卫浮游炮', cost: 9600, costGems: 12, core: '#7ce8ff', effect: 'frost', passive: '自动索敌寒霜弹 · 点按标记全炮集火', star3Desc: '★3觉醒：每 5 发齐射 1 枚追踪冰爆导弹', mods: { atk: 0.05 } },
+  { id: 'orbit', weaponType: 'orbit', name: '星环圣刃', cost: 12000, costGems: 15, core: '#78b8ff', effect: 'shock', passive: '光刃常驻护体 · 点按扩环雷霆突刺', star3Desc: '★3觉醒：扩环留下 1s 雷暴残环麻痹敌人', mods: { atk: 0.08 } },
 ];
 const BALL_BY_ID = {};
 for (const b of BALLS) BALL_BY_ID[b.id] = b;
@@ -1265,6 +1325,7 @@ const BALL_EFFECT_INFO = {
   gold: { tag: '点金', color: '#ffe27a' },
   void: { tag: '引力', color: '#b488ff' },
   reaper: { tag: '血月', color: '#ff5277' },
+  sword: { tag: '御剑', color: '#68f2e8' },
 };
 
 // 每日活跃度宝箱
@@ -1318,7 +1379,7 @@ const ACHIEVEMENTS = [
   { id: 'a_combo', name: '连锁反应', desc: '单局打出 20 连击', stat: 'maxCombo', target: 20, coins: 200 },
   { id: 'a_ball1', name: '军火库', desc: '解锁 3 种链锤', stat: 'ballCount', target: 3, coins: 300 },
   { id: 'a_ball2', name: '链锤大全', desc: '收集 6 种链锤', stat: 'ballCount', target: 6, gems: 50 },
-  { id: 'a_ball3', name: '神兵阁主', desc: '解锁全部 8 种链锤', stat: 'ballCount', target: 8, gems: 80 },
+  { id: 'a_ball3', name: '神兵阁主', desc: '解锁 8 把武器', stat: 'ballCount', target: 8, gems: 80 },
   { id: 'a_coin', name: '小有积蓄', desc: '累计获得 10000 金币', stat: 'coinsEarned', target: 10000, coins: 500 },
   { id: 'a_talent', name: '精益求精', desc: '任意天赋升到 10 级', stat: 'maxTalent', target: 10, coins: 400 },
   { id: 'a_win', name: '通关！', desc: '撑过全部 15 波', stat: 'runsWon', target: 1, gems: 60 },
@@ -1427,7 +1488,7 @@ const SWING = {
   critMult: 2,
   gravity: 900,         // 链锤受到的重力（会让它自然垂在支点下方）
   airDrag: 0.985,       // 空气阻力，每帧保留的速度比例
-  minHitSpeed: 600,     // 低于这个速度扫到僵尸不算命中
+  minHitSpeed: 440,     // 低于这个速度扫到僵尸不算命中（适度下调避免轻划与换向变成哑锤）
   launchRef: 2400,      // 伤害的参考速度：达到它时伤害为 1 倍
   sparkSpeed: 1800,     // 超过这个速度开始甩出火星
   powerMax: 4,           // 甩得飞快时伤害最多到这个倍数
@@ -1494,10 +1555,10 @@ const SWING = {
   camMargin: 72,         // 硬约束：不管镜头怎么动，脑子离屏幕边缘至少这么远（屏幕像素）
   shakeScale: 0.3,       // 震屏幅度系数：以前的幅度是按 1 调的，太晃
   farLimit: 1200,        // 僵尸离脑子这么远就消散（世界比屏幕大，旧的「飞出场地 160」会把刚出生的僵尸清掉）
-  pivotSpring: 520,     // 支点追手指的弹簧强度
-  pivotDamp: 0.82,      // 支点的阻尼（每帧保留的速度比例）
-  pivotMaxSpeed: 900,   // 支点追手指的最高速度：手指甩得比它快，链锤才会被甩出去
-  handPower: 9,         // 手指拖拽力直接作用在链锤上的强度
+  pivotSpring: 640,     // 支点追手指的弹簧强度
+  pivotDamp: 0.80,      // 支点的阻尼（每帧保留的速度比例）
+  pivotMaxSpeed: 960,   // 支点追手指的最高速度：手指甩得比它快，链锤才会被甩出去
+  handPower: 10.8,      // 手指拖拽力直接作用在链锤上的强度
   // 规则层每一步走多久（秒）。抡锤的手感是按「一步 1/60 秒」调出来的：链子每一步才把锤头拉回链长一次，
   // 步长一变，同样一圈里拉的次数就变了，锤子就不是同一把锤子。
   // 实测同样的画圈：显示帧率掉到 30 时锤速只剩四成、机器人第 2 波就败（60 帧能到 30 波），20 帧第 1 波都过不去；
@@ -1508,7 +1569,7 @@ const SWING = {
   // ---- 摇杆操作 ----
   stickRadius: 60,      // 摇杆推到头的距离（屏幕像素，按 375 宽的手机换算）
   stickWalk: 280,       // 推满时脑子的行走速度（世界像素/秒，按 375 宽换算）
-  stickDead: 0.2,       // 推杆没有超过这个比例（0~1）时不行走，只是原地抡锤
+  stickDead: 0.15,      // 推杆没有超过这个比例（0~1）时不行走，只是原地抡锤
   stickDrift: 34,       // 推杆朝向的平均值超过这个百分比（0~100）才算在往一边走
   // 推杆推到头的偏移换算成脑子在世界里的位移（再乘一个手感系数）。镜头有死区，正常抡锤时镜头不动，
   // 所以屏幕上脑子扫过的幅度约等于推杆幅度 × stickGain × camZoom（约 1.23 倍）；走远了镜头再按比例跟。
@@ -1565,9 +1626,9 @@ const SWING = {
   novaCombo: 25,         // 每多少连击触发一次
   novaDamage: 1.5,       // 冲击波伤害是连锁伤害的多少倍
   // ---- 甩鞭暴击 & 击飞保龄球 ----
-  whipMinSpeed: 1350,    // 触发甩鞭蓄势所需的最低锤速
-  whipWindow: 0.48,      // 甩鞭蓄势持续时间（秒）
-  whipCd: 0.65,          // 甩鞭蓄势冷却
+  whipMinSpeed: 1050,   // 触发甩鞭蓄势所需的最低锤速
+  whipWindow: 0.52,     // 甩鞭蓄势持续时间（秒）
+  whipCd: 0.58,         // 甩鞭蓄势冷却
   whipMult: 1.55,        // 甩鞭命中伤害倍率
   knockBase: 340,        // 非致死命中的基础击飞速度
   knockMax: 700,         // 击飞速度上限
@@ -1634,6 +1695,7 @@ const SWING = {
   godPulseGap: 10,
 };
 
+exports.ballLevelCost = ballLevelCost;
 exports.synergyHint = synergyHint;
 exports.RARITY = RARITY;
 exports.RARITY_KEYS = RARITY_KEYS;
@@ -1651,6 +1713,11 @@ exports.HERO_SKINS = HERO_SKINS;
 exports.HERO_SKIN_BY_ID = HERO_SKIN_BY_ID;
 exports.BOSS_DEFS = BOSS_DEFS;
 exports.ELITE_DEFS = ELITE_DEFS;
+exports.WEAPON_TYPES = WEAPON_TYPES;
+exports.ULTIMATES = ULTIMATES;
+exports.ULT_CONFIG = ULT_CONFIG;
+exports.BALL_MAX_LEVEL = BALL_MAX_LEVEL;
+exports.BALL_LEVEL_MILESTONES = BALL_LEVEL_MILESTONES;
 exports.BALL_MAX_STAR = BALL_MAX_STAR;
 exports.BALL_STAR_COSTS = BALL_STAR_COSTS;
 exports.BALLS = BALLS;
@@ -1784,6 +1851,20 @@ const ASSET_FILES = {
   "icon_twin": "icon_twin.png",
   "icon_wind": "icon_wind.png",
   "share_card": "share_card.jpg",
+  "vfx_ult_cyclone": "vfx_ult_cyclone.png",
+  "vfx_ult_frost": "vfx_ult_frost.png",
+  "vfx_ult_galaxy": "vfx_ult_galaxy.png",
+  "vfx_ult_lightning": "vfx_ult_lightning.png",
+  "vfx_ult_meteor": "vfx_ult_meteor.png",
+  "vfx_ult_nuke": "vfx_ult_nuke.png",
+  "vfx_ult_slash": "vfx_ult_slash.png",
+  "vfx_ult_sword": "vfx_ult_sword.png",
+  "weapon_drone": "weapon_drone.png",
+  "weapon_glaive": "weapon_glaive.png",
+  "weapon_mine": "weapon_mine.png",
+  "weapon_orbit": "weapon_orbit.png",
+  "weapon_staff": "weapon_staff.png",
+  "weapon_sword": "weapon_sword.png",
   "zombie_bag": "zombie_bag.png",
   "zombie_basic": "zombie_basic.png",
   "zombie_bomber": "zombie_bomber.png",
@@ -1808,7 +1889,7 @@ __modules[11] = function(exports) {
 // 只操作存档，不涉及绘制。
 
 const { Save } = __require(6);
-const { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES, BALL_MAX_STAR, BALL_STAR_COSTS, HERO_SKIN_BY_ID } = __require(7);
+const { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES, BALL_MAX_LEVEL, BALL_MAX_STAR, BALL_STAR_COSTS, ballLevelCost, HERO_SKIN_BY_ID } = __require(7);
 const { talentCost, talentPower } = __require(12);
 
 class Meta {
@@ -2028,14 +2109,70 @@ class Meta {
     return { ok: true, star: star + 1 };
   }
 
-  // 开局时使用的弹珠被动：0 星直接返回原对象（兼容单测）；升星后原属性 ×(1+15%×星) 并额外追加伤害 +6%×星
+  ballLevel(id) {
+    const v = (this.data.ballLevels && this.data.ballLevels[id]) || 1;
+    return Math.max(1, Math.min(BALL_MAX_LEVEL, Math.floor(v)));
+  }
+
+  ballLevelCost(id) {
+    return ballLevelCost(this.ballLevel(id));
+  }
+
+  upgradeBallLevel(id, steps) {
+    if (!BALL_BY_ID[id]) return { ok: false, reason: 'no-ball' };
+    if (!this.ownBall(id)) return { ok: false, reason: 'locked' };
+    const want = Math.max(1, Math.floor(steps || 1));
+    let lv = this.ballLevel(id);
+    if (lv >= BALL_MAX_LEVEL) return { ok: false, reason: 'maxed', level: lv };
+    let gained = 0, spent = 0, lastCost = null;
+    while (gained < want && lv < BALL_MAX_LEVEL) {
+      const c = ballLevelCost(lv);
+      if (this.data.coins < c) { lastCost = c; break; }
+      this.save.addCoins(-c);
+      spent += c;
+      lv += 1;
+      gained += 1;
+    }
+    if (gained === 0) return { ok: false, reason: 'poor', cost: lastCost || ballLevelCost(lv), level: lv };
+    if (!this.data.ballLevels) this.data.ballLevels = {};
+    this.data.ballLevels[id] = lv;
+    this.save.mark();
+    this.save.save();
+    return { ok: true, level: lv, gained, spent };
+  }
+
+  ballUpgradeStats(id, lvOpt, starOpt) {
+    const level = Math.max(1, Math.min(BALL_MAX_LEVEL, Math.floor(lvOpt != null ? lvOpt : this.ballLevel(id))));
+    const star = Math.max(0, Math.min(BALL_MAX_STAR, Math.floor(starOpt != null ? starOpt : this.ballStar(id))));
+    const lvGain = level - 1;
+    return {
+      level,
+      star,
+      passiveMult: 1 + 0.15 * star,
+      atk: 0.05 * lvGain + 0.06 * star,
+      hand: 0.015 * lvGain,
+      crit: level >= 5 ? 0.03 : 0,
+      critMult: level >= 15 ? 0.25 : 0,
+      ultCharge: level >= 10 ? 0.20 : 0,
+      ultDmg: (level >= 20 ? 0.35 : 0) + (star >= 5 ? 0.25 : 0),
+    };
+  }
+
+  // 开局时使用的武器加成：Lv.1 且 0 星直接返回原对象（兼容单测）；强化/升星后合并成长与里程碑
   ballMods() {
     const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
+    const lv = this.ballLevel(b.id);
     const star = this.ballStar(b.id);
-    if (star <= 0) return b.mods;
+    if (lv <= 1 && star <= 0) return b.mods;
+    const st = this.ballUpgradeStats(b.id, lv, star);
     const out = {};
-    for (const k of Object.keys(b.mods || {})) out[k] = b.mods[k] * (1 + 0.15 * star);
-    out.atk = (out.atk || 0) + 0.06 * star;
+    for (const k of Object.keys(b.mods || {})) out[k] = b.mods[k] * st.passiveMult;
+    out.atk = (out.atk || 0) + st.atk;
+    if (st.hand > 0) out.hand = (out.hand || 0) + st.hand;
+    if (st.crit > 0) out.crit = (out.crit || 0) + st.crit;
+    if (st.critMult > 0) out.critMult = (out.critMult || 0) + st.critMult;
+    if (st.ultCharge > 0) out.ultCharge = (out.ultCharge || 0) + st.ultCharge;
+    if (st.ultDmg > 0) out.ultDmg = (out.ultDmg || 0) + st.ultDmg;
     return out;
   }
 
@@ -2043,6 +2180,12 @@ class Meta {
   ballEffect() {
     const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
     return b.effect || 'none';
+  }
+
+  // 开局时使用的武器类型（flail / sword / boomerang / orbit）
+  weaponType() {
+    const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
+    return b.weaponType || 'flail';
   }
 
   // ---- 主角形象（脑核进化 / 女性主角皮肤） ----
@@ -2668,7 +2811,7 @@ class Home {
     }));
     const entries = [
       { id: 'talents', label: '天赋', icon: 'up' },
-      { id: 'balls', label: '链锤', icon: 'ball' },
+      { id: 'balls', label: '武器', icon: 'ball' },
       { id: 'quests', label: '任务', icon: 'scroll' },
       { id: 'checkin', label: '签到', icon: 'calendar' },
       { id: 'daily', label: '每日挑战', icon: 'bolt' },
@@ -3068,8 +3211,12 @@ class Home {
         const c = this.app.meta.ballStarCost && this.app.meta.ballStarCost(bid);
         return c && d.coins >= c.coins && (d.ore || 0) >= c.ore;
       });
+      const canLv = this.app.meta.ballLevelCost && (() => {
+        const c = this.app.meta.ballLevelCost(d.ball);
+        return c != null && d.coins >= c;
+      })();
       const canHero = HERO_SKINS.some(h => this.app.meta.ownHero && !this.app.meta.ownHero(h.id) && d.coins >= h.cost && (!h.costGems || d.gems >= h.costGems));
-      return canBuy || canStar || canHero;
+      return canBuy || canLv || canStar || canHero;
     }
     return false;
   }
@@ -3212,7 +3359,8 @@ class Home {
     ctx.strokeStyle = 'rgba(243,207,109,0.45)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    if (!drawSprite(ctx, this.app.assets, 'hammer_' + ball.id, bx + 20 * s, by, 26 * s)) {
+    const iconKey = ball.weaponType && ball.weaponType !== 'flail' ? ('weapon_' + ball.id) : ('hammer_' + ball.id);
+    if (!drawSprite(ctx, this.app.assets, iconKey, bx + 20 * s, by, 26 * s)) {
       if (!drawCustomHammerIcon(ctx, ball, bx + 20 * s, by, 10.5 * s, this.t)) {
         drawIcon(ctx, 'ball', bx + 20 * s, by, 12 * s, ball.core);
       }
@@ -4606,6 +4754,7 @@ function drawRelicIcon(ctx, relicId, x, y, s, rarityColor) {
 // 专属无贴图/兜底链锤图标（黑洞锤漩涡 / 血月镰锤双月刃），供链锤页与主页装备栏共用
 function drawCustomHammerIcon(ctx, ballOrEffect, x, y, r, t) {
   const eff = typeof ballOrEffect === 'string' ? ballOrEffect : (ballOrEffect && ballOrEffect.effect) || 'none';
+  const wType = typeof ballOrEffect === 'object' && ballOrEffect ? (ballOrEffect.weaponType || '') : '';
   const tt = typeof t === 'number' && Number.isFinite(t) ? t : 0;
   if (eff === 'void') {
     ctx.save(); ctx.translate(x, y);
@@ -4632,6 +4781,96 @@ function drawCustomHammerIcon(ctx, ballOrEffect, x, y, r, t) {
     rg.addColorStop(0, '#ffd8de'); rg.addColorStop(0.45, '#ff3a5e'); rg.addColorStop(1, '#4a0818');
     ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#20040c'; ctx.lineWidth = Math.max(1, r * 0.09); ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'sword' || eff === 'sword') {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.65 + Math.sin(tt * 3) * 0.08);
+    ctx.fillStyle = '#68f2e8'; ctx.strokeStyle = '#0d1b28'; ctx.lineWidth = Math.max(1, r * 0.09);
+    ctx.beginPath();
+    ctx.moveTo(r * 1.15, 0); ctx.lineTo(-r * 0.25, -r * 0.28); ctx.lineTo(-r * 0.45, 0); ctx.lineTo(-r * 0.25, r * 0.28); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(1, r * 0.08);
+    ctx.beginPath(); ctx.moveTo(-r * 0.25, 0); ctx.lineTo(r * 0.9, 0); ctx.stroke();
+    ctx.fillStyle = '#ffe27a';
+    ctx.fillRect(-r * 0.45, -r * 0.36, r * 0.16, r * 0.72);
+    ctx.strokeStyle = '#4f300a'; ctx.lineWidth = Math.max(1.5, r * 0.14); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-r * 0.46, 0); ctx.lineTo(-r * 0.88, 0); ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'boomerang') {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(tt * 1.8);
+    for (let i = 0; i < 3; i++) {
+      ctx.save(); ctx.rotate(i * (Math.PI * 2 / 3));
+      ctx.fillStyle = '#ffd966'; ctx.strokeStyle = '#2e1a08'; ctx.lineWidth = Math.max(1, r * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.24);
+      ctx.quadraticCurveTo(r * 0.9, -r * 0.7, r * 1.05, r * 0.28);
+      ctx.quadraticCurveTo(r * 0.48, -r * 0.06, 0, r * 0.18);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, 0, r * 0.26, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'orbit') {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = '#78b8ff'; ctx.lineWidth = Math.max(1.2, r * 0.12);
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2); ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      const a = tt * 1.8 + i * (Math.PI * 2 / 3);
+      const bx = Math.cos(a) * r * 0.78, by = Math.sin(a) * r * 0.78;
+      ctx.save(); ctx.translate(bx, by); ctx.rotate(a + Math.PI / 2);
+      ctx.fillStyle = '#a8f0ff'; ctx.beginPath();
+      ctx.moveTo(r * 0.36, 0); ctx.lineTo(-r * 0.18, -r * 0.14); ctx.lineTo(-r * 0.18, r * 0.14); ctx.closePath();
+      ctx.fill(); ctx.restore();
+    }
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'beam') {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.6);
+    ctx.strokeStyle = '#9c6626'; ctx.lineWidth = Math.max(2, r * 0.2); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-r * 0.9, 0); ctx.lineTo(r * 0.45, 0); ctx.stroke();
+    ctx.fillStyle = '#ffe27a';
+    ctx.beginPath(); ctx.moveTo(r * 0.35, -r * 0.34); ctx.lineTo(r * 0.72, 0); ctx.lineTo(r * 0.35, r * 0.34); ctx.lineTo(r * 0.48, 0); ctx.closePath(); ctx.fill();
+    const og = ctx.createRadialGradient(r * 0.68, -r * 0.08, 1, r * 0.68, 0, r * 0.38);
+    og.addColorStop(0, '#ffffff'); og.addColorStop(0.5, '#64d8ff'); og.addColorStop(1, '#1a68c8');
+    ctx.fillStyle = og; ctx.beginPath(); ctx.arc(r * 0.68, 0, r * 0.36, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#0e1b30'; ctx.lineWidth = Math.max(1, r * 0.08); ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'drone') {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(-0.2 + Math.sin(tt * 3) * 0.08);
+    ctx.fillStyle = '#7ce8ff'; ctx.strokeStyle = '#101b30'; ctx.lineWidth = Math.max(1, r * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(r * 0.95, 0); ctx.lineTo(-r * 0.65, -r * 0.72); ctx.lineTo(-r * 0.25, 0); ctx.lineTo(-r * 0.65, r * 0.72); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(r * 0.15, 0, r * 0.26, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    return true;
+  }
+  if (wType === 'mine') {
+    ctx.save(); ctx.translate(x, y);
+    ctx.fillStyle = '#483a42'; ctx.strokeStyle = '#1b1014'; ctx.lineWidth = Math.max(1.2, r * 0.11);
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3;
+      ctx.fillStyle = '#ff8a4c';
+      ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78, r * 0.18, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#ffe27a'; ctx.beginPath(); ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
     return true;
   }
@@ -5283,7 +5522,7 @@ __modules[25] = function(exports) {
 
 const { Rng } = __require(18);
 const { clamp } = __require(3);
-const { SWING, SWING_RELICS, SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, RARITY_KEYS, SYNERGIES, HERO_FORMS, BOSS_DEFS, ELITE_DEFS, DIFFICULTY_BY_ID, SPECIAL_MODES, CONTRACTS, CONTRACT_BY_ID } = __require(7);
+const { SWING, SWING_RELICS, SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, RARITY_KEYS, SYNERGIES, HERO_FORMS, BOSS_DEFS, ELITE_DEFS, DIFFICULTY_BY_ID, SPECIAL_MODES, CONTRACTS, CONTRACT_BY_ID, ULTIMATES, ULT_CONFIG } = __require(7);
 const { talentPower, talentResonance } = __require(12);
 const { stageOf } = __require(26);
 
@@ -5330,6 +5569,27 @@ class Swing {
     this.diffDef = DIFFICULTY_BY_ID[this.difficulty];
     this.mods = o.mods || {};
     this.effect = o.effect || 'none';     // 装备链锤的元素特效（每日/好友挑战为 'none'）
+    this.weaponType = o.weaponType || 'flail'; // 武器操控流派：flail / sword / boomerang / orbit
+    this.projectiles = [];                // 飞剑 / 回旋战刃飞行弹体
+    this.orbitAngle = 0;                  // 悬浮剑阵 / 星环公转相位
+    this.orbitBlades = [];                // 星环圣刃实时位置表
+    this.orbitExpand = 0;                 // 星环点按扩环脉冲（1 -> 0）
+    this.orbitBurstCd = 0;
+    this.orbitRings = [];                 // 星环 ★3 觉醒滞留雷暴残环
+    this.orbitHitMap = new Map();         // 星环/护体飞剑按目标 id 节流冷却
+    this.beams = [];                      // 雷电法杖/激光束瞬发光束与余辉
+    this.skyStrikes = [];                 // 雷杖 ★3 觉醒天罚落雷特效
+    this.drones = [];                     // 哨卫浮游炮无人机实例
+    this.droneShots = [];                 // 浮游炮发射的子弹/追踪冰爆弹
+    this.focusMark = null;                // 浮游炮点按集火信标 { x, y, timer }
+    this.mines = [];                      // 地雷阵已部署感应雷
+    this.mineFires = [];                  // 地雷 ★3 觉醒灼烧焦土区
+    this.shockwaves = [];                 // 主动引爆震荡波特效
+    this.altMove = { x: 0, y: 0 };        // 非链锤模式下拖动摇杆的移动方向
+    this.altHoldTimer = 0;                // 非链锤模式按住连发计时
+    this.swordSeq = 0;                    // 飞剑连发扇形偏移计数
+    this.swordSeqAt = -10;
+    this.tapMarks = [];                   // 手动精准点按锁敌准星特效（强化「点哪打哪」反馈）
     this.heroSkin = o.heroSkin || 'classic';
     this.heroShieldBonus = (o.heroBonus && o.heroBonus.shieldBonus) || 0;
     this.heroXpBonus = (o.heroBonus && o.heroBonus.xpBonus) || 0;
@@ -5337,6 +5597,12 @@ class Swing {
     this.overdriveMode = o.overdriveMode === 'manual' ? 'manual' : 'auto';
     this.overdriveReadySent = false;
     this.overdriveExtend = 0;
+    // 满屏清怪大招状态（万剑归宗等 7 大流派专属大招，可自然充能或看激励视频解锁）
+    this.ultCharges = 0;
+    this.ultCharge = 0;
+    this.ultAdLeft = ULT_CONFIG.adMaxPerRun;
+    this.ultActive = null;                // { id, name, color, glow, t, dur, nextTick, step, totalSteps }
+    this.ultFx = [];                      // 满屏大招视觉实体（飞剑/陨锤/飓风刃/核弹/雷柱）
     this.level = 1;
     this.xp = 0;
     this.pending = 0;                     // 待领取的升级次数
@@ -5422,7 +5688,7 @@ class Swing {
       kills: 0, bosses: 0, bossLeaks: 0, crits: 0, bounces: 0, maxCombo: 0, coins: 0,
       relics: 0, pickups: 0, damage: 0, shells: 0, maxHit: 0, chainKills: 0,
       whips: 0, knockKills: 0, wallSlams: 0, deflects: 0, barrels: 0, perfectWaves: 0, pickupsGot: 0,
-      synergies: 0, contracts: 0,
+      synergies: 0, contracts: 0, ults: 0,
     };
     // demo：主页标题区里的展示对局。僵尸更密，也不会失败
     this.demo = !!o.demo;
@@ -5496,6 +5762,325 @@ class Swing {
     if (this.overdrive > 0 || this.charge < 100) return false;
     this.startOverdrive();
     return true;
+  }
+  get ultDef() { return ULTIMATES[this.weaponType] || ULTIMATES.flail; }
+  addUltCharge(n) {
+    if (this.demo || !n || n <= 0) return;
+    if (this.ultCharges >= ULT_CONFIG.maxCharges) { this.ultCharge = 0; return; }
+    this.ultCharge += n * (1 + (this.mods.ultCharge || 0));
+    while (this.ultCharge >= 100 && this.ultCharges < ULT_CONFIG.maxCharges) {
+      this.ultCharge -= 100;
+      this.ultCharges += 1;
+      this.events.push({ type: 'ultReady', name: this.ultDef.name, color: this.ultDef.color, charges: this.ultCharges });
+    }
+    if (this.ultCharges >= ULT_CONFIG.maxCharges) this.ultCharge = 0;
+  }
+  grantUltAd() {
+    if (this.ultAdLeft <= 0 || this.ultCharges >= ULT_CONFIG.maxCharges) return false;
+    this.ultAdLeft -= 1;
+    this.ultCharges += 1;
+    this.events.push({ type: 'ultReady', name: this.ultDef.name, color: this.ultDef.color, charges: this.ultCharges, ad: true });
+    return true;
+  }
+  castUltimate() {
+    if (this.state !== 'aim' || this.ultCharges <= 0 || this.ultActive) return false;
+    const def = this.ultDef;
+    this.ultCharges -= 1;
+    this.stats.ults = (this.stats.ults || 0) + 1;
+    this.ultActive = { id: def.id, name: def.name, sub: def.sub || '', color: def.color, glow: def.glow, t: 0, dur: def.dur, nextTick: 0.14, step: 0, flash: 1, megaDone: false };
+    this.ultFx = [];
+    // 施放期间免疫贴脸伤并清掉敌方弹幕，保证大招释放永远爽快不暴毙
+    this.shield = Math.max(this.shield, def.dur + 0.3);
+    this.enemyShots = this.enemyShots.filter(e => e.deflected);
+    // 瞬时清屏震波：破除全场铁锅/骨盾/前盾，让随后弹雨直接秒杀
+    for (const o of this.shots) {
+      if (o.dead || o.fresh > 0) continue;
+      if (o.shell > 0) {
+        this.stats.shells += o.shell;
+        this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.shell, byChain: true });
+        o.shell = 0;
+      }
+      if (o.boneShield > 0) {
+        this.events.push({ type: 'crack', x: o.x, y: o.y, left: 0, n: o.boneShield, byChain: true });
+        o.boneShield = 0;
+      }
+      if (o.frontShield) o.frontShield = false;
+    }
+    this.events.push({ type: 'ultCast', id: def.id, name: def.name, color: def.color, x: this.pivot.x, y: this.pivot.y });
+    return true;
+  }
+  _ultStrikeArea(cx, cy, r, dmgMul, slowAmt) {
+    const dmg = this.atk * dmgMul * (1 + (this.mods.ultDmg || 0));
+    for (const o of this.shots) {
+      if (o.dead || o.fresh > 0) continue;
+      const d = Math.hypot(o.x - cx, o.y - cy);
+      if (d <= r + o.r) {
+        if (o.shell > 0) { this.stats.shells += o.shell; o.shell = 0; }
+        if (o.boneShield > 0) o.boneShield = 0;
+        if (o.frontShield) o.frontShield = false;
+        const vsBoss = o.boss || o.elite ? this.bossDmgMult * 0.72 : 1;
+        const hitD = dmg * vsBoss;
+        o.hp -= hitD; o.hitFlash = 0.14; this.stats.damage += hitD;
+        if (hitD > (this.stats.maxHit || 0)) this.stats.maxHit = Math.round(hitD);
+        if (slowAmt) { o.slowTimer = Math.max(o.slowTimer || 0, 1.0); o.slowAmt = Math.max(o.slowAmt || 0, slowAmt); }
+        if (o.hp <= 0) this.explode(o, 1, true);
+      }
+    }
+    for (const b of this.barrels) {
+      if (!b.dead && Math.hypot(b.x - cx, b.y - cy) <= r + b.r) this.detonateBarrel(b, 0);
+    }
+    for (const e of this.enemyShots) {
+      if (!e.dead && !e.deflected && Math.hypot(e.x - cx, e.y - cy) <= r + e.r) e.dead = true;
+    }
+  }
+  _pickUltPos(margin) {
+    const live = this.shots.filter(o => !o.dead && !(o.fresh > 0));
+    if (live.length > 0 && this.rng.chance(0.75)) {
+      const z = live[Math.floor(this.rng.next() * live.length)];
+      return { x: z.x + this.rng.range(-24, 24), y: z.y + this.rng.range(-24, 24) };
+    }
+    const v = this.view || this.field;
+    const m = margin || 40;
+    return {
+      x: this.rng.range(v.left + m, Math.max(v.left + m + 1, v.right - m)),
+      y: this.rng.range(v.top + m + 40, Math.max(v.top + m + 41, v.bottom - m)),
+    };
+  }
+  updateUlt(dt) {
+    // 手动精准点按准星淡出
+    if (this.tapMarks && this.tapMarks.length) {
+      for (let i = this.tapMarks.length - 1; i >= 0; i--) {
+        this.tapMarks[i].t += dt;
+        if (this.tapMarks[i].t >= this.tapMarks[i].dur) this.tapMarks.splice(i, 1);
+      }
+    }
+    // 推进大招视觉实体生命周期
+    for (let i = this.ultFx.length - 1; i >= 0; i--) {
+      const f = this.ultFx[i];
+      f.t += dt;
+      if (f.kind === 'sword' || f.kind === 'missile') {
+        const k = Math.min(1, f.t / Math.max(0.01, f.dur));
+        f.x = f.sx + (f.tx - f.sx) * k;
+        f.y = f.sy + (f.ty - f.sy) * k;
+        if (!f.hit && k >= 0.82) {
+          f.hit = true;
+          this._ultStrikeArea(f.tx, f.ty, f.r, f.dmgMul, f.kind === 'missile' ? 0.55 : 0);
+          if (f.ultId === 'sword' && this.rng.chance(0.45)) {
+            this.ultFx.push({
+              kind: 'slash', ultId: 'sword', x: f.tx, y: f.ty, ang: f.ang, len: 130 * this.walkScale,
+              t: 0, dur: 0.24, color: f.color,
+            });
+          }
+          if (f.big || this.rng.chance(0.35)) {
+            this.events.push({ type: 'ultImpact', id: f.ultId, x: f.tx, y: f.ty, color: f.color, r: f.r, big: !!f.big });
+          }
+        }
+      } else if (f.kind === 'giantSword') {
+        const k = Math.min(1, f.t / Math.max(0.01, f.dur));
+        const slam = Math.min(1, k / 0.42);
+        const ease = slam * slam;
+        f.y = f.sy + (f.ty - f.sy) * ease;
+        if (!f.hit && slam >= 1) {
+          f.hit = true;
+          this._ultStrikeArea(f.tx, f.ty, 360 * this.walkScale, 5.2, 0.35);
+          this.ultFx.push({ kind: 'ring', ultId: 'sword', x: f.tx, y: f.ty, r: 460 * this.walkScale, t: 0, dur: 0.58, color: '#68f2e8' });
+          this.events.push({ type: 'ultImpact', id: 'sword', x: f.tx, y: f.ty, color: '#e2ffff', r: 280 * this.walkScale, big: true });
+        }
+      } else if (f.kind === 'glaive') {
+        f.ang += dt * (f.spd || 5.2);
+        const k = Math.min(1, f.t / Math.max(0.01, f.dur));
+        const rad = (0.28 + 0.72 * Math.sin(k * Math.PI)) * f.orbitR;
+        f.x = this.pivot.x + Math.cos(f.ang) * rad;
+        f.y = this.pivot.y + Math.sin(f.ang) * rad;
+        f.spin += dt * 32;
+      }
+      if (f.t >= f.dur) this.ultFx.splice(i, 1);
+    }
+    const u = this.ultActive;
+    if (!u) return;
+    u.t += dt;
+    if (u.flash > 0) u.flash = Math.max(0, u.flash - dt * 3.8);
+    // 清空敌方未反弹弹幕
+    this.enemyShots = this.enemyShots.filter(e => e.deflected);
+    const v = this.view || this.field;
+    const vcx = (v.left + v.right) / 2, vcy = (v.top + v.bottom) / 2;
+    const vw = Math.max(320, v.right - v.left), vh = Math.max(500, v.bottom - v.top);
+    if (u.id === 'sword') {
+      // 万剑归宗：巨型天剑镇场 + 64 柄灵剑分波斜雨齐坠 + 满屏纵横剑痕
+      if (!u.megaDone) {
+        u.megaDone = true;
+        this.ultFx.push({
+          kind: 'giantSword', ultId: 'sword', x: vcx, sx: vcx, tx: vcx,
+          sy: vcy - vh * 0.62, y: vcy - vh * 0.62, ty: vcy + 20 * this.walkScale,
+          ang: Math.PI / 2, r: 360 * this.walkScale, t: 0, dur: 1.05, color: u.color, hit: false,
+        });
+        // 首波 6 道全屏贯杀剑痕
+        for (let k = 0; k < 6; k++) {
+          this.ultFx.push({
+            kind: 'slash', ultId: 'sword',
+            x: vcx + this.rng.range(-vw * 0.3, vw * 0.3),
+            y: vcy + this.rng.range(-vh * 0.3, vh * 0.3),
+            ang: this.rng.range(-0.9, 0.9),
+            len: Math.max(vw, vh) * 1.15,
+            t: 0, dur: 0.42, color: u.color,
+          });
+        }
+      }
+      while (u.step < 64 && u.t >= u.nextTick) {
+        u.nextTick += 0.055;
+        // 每波齐发 4 柄高速飞剑形成密不透风的剑雨幕墙
+        for (let b = 0; b < 4 && u.step < 64; b++) {
+          u.step += 1;
+          const tgt = this._pickUltPos(20);
+          const diag = u.step % 3 === 0 ? Math.PI * 0.5 + this.rng.range(-0.35, 0.35)
+            : u.step % 3 === 1 ? Math.PI * 0.32 + this.rng.range(-0.22, 0.22)
+              : Math.PI * 0.68 + this.rng.range(-0.22, 0.22);
+          const dist = Math.max(vw, vh) * 0.72;
+          const sx = tgt.x - Math.cos(diag) * dist, sy = tgt.y - Math.sin(diag) * dist;
+          this.ultFx.push({
+            kind: 'sword', ultId: 'sword', sx, sy, x: sx, y: sy, tx: tgt.x, ty: tgt.y,
+            ang: diag, r: 96 * this.walkScale, dmgMul: 1.9,
+            t: 0, dur: 0.28 + this.rng.range(0, 0.12), color: u.color, hit: false,
+          });
+        }
+        if (u.step % 16 === 0) {
+          this.ultFx.push({ kind: 'ring', ultId: 'sword', x: vcx, y: vcy, r: vw * 1.05, t: 0, dur: 0.52, color: u.color });
+          this.events.push({ type: 'swordFire', x: vcx, y: vcy });
+        }
+      }
+      if (u.step >= 64 && u.t >= u.dur - 0.35 && u.step < 65) {
+        u.step = 65;
+        this._ultStrikeArea(vcx, vcy, Math.max(vw, vh) * 0.75, 2.8, 0.2);
+        this.ultFx.push({ kind: 'ring', ultId: 'sword', x: vcx, y: vcy, r: Math.max(vw, vh) * 0.75, t: 0, dur: 0.48, color: '#ffffff' });
+        this.events.push({ type: 'ultImpact', id: 'sword', x: vcx, y: vcy, color: u.color, r: 260, big: true });
+      }
+    } else if (u.id === 'flail') {
+      // 天崩陨锤：12 道巨型金焰锤影依次重砸全场 + 终极中央灭世陨锤
+      while (u.step < 12 && u.t >= u.nextTick) {
+        u.nextTick += 0.11;
+        u.step += 1;
+        const tgt = this._pickUltPos(38);
+        this.ultFx.push({ kind: 'meteor', ultId: 'flail', x: tgt.x, y: tgt.y, r: 165 * this.walkScale, t: 0, dur: 0.52, color: u.color });
+        this._ultStrikeArea(tgt.x, tgt.y, 165 * this.walkScale, 3.8, 0.3);
+        this.events.push({ type: 'ultImpact', id: 'flail', x: tgt.x, y: tgt.y, color: u.color, r: 165 * this.walkScale, big: true });
+      }
+      if (!u.megaDone && u.t >= u.dur - 0.55) {
+        u.megaDone = true;
+        this.ultFx.push({ kind: 'meteor', ultId: 'flail', x: vcx, y: vcy, r: 340 * this.walkScale, t: 0, dur: 0.65, color: '#ffe27a', mega: true });
+        this._ultStrikeArea(vcx, vcy, 360 * this.walkScale, 5.5, 0.4);
+        this.events.push({ type: 'ultImpact', id: 'flail', x: vcx, y: vcy, color: '#ffe27a', r: 340 * this.walkScale, big: true });
+      }
+    } else if (u.id === 'boomerang') {
+      // 八荒飓风刃：12 道巨型金刃卷起满屏双层龙卷风聚怪吸金绞杀
+      if (u.step === 0) {
+        u.step = 1;
+        for (let i = 0; i < 12; i++) {
+          this.ultFx.push({
+            kind: 'glaive', ultId: 'boomerang', ang: i * (Math.PI * 2 / 12),
+            orbitR: (i % 2 === 0 ? 290 : 185) * this.walkScale, spd: i % 2 === 0 ? 5.2 : -6.6,
+            x: this.pivot.x, y: this.pivot.y, spin: 0, t: 0, dur: u.dur, color: u.color,
+          });
+        }
+        for (const c of this.coins) c.pull = true;
+        for (const pk of this.pickups) if (!pk.done) this.collectPickup(pk);
+      }
+      if (u.t >= u.nextTick) {
+        u.nextTick += 0.16;
+        for (const o of this.shots) {
+          if (o.dead || o.fresh > 0 || o.boss || o.kind === 'gold') continue;
+          const dx = this.pivot.x - o.x, dy = this.pivot.y - o.y;
+          const d = Math.hypot(dx, dy) || 1;
+          o.x += (dx / d) * 44; o.y += (dy / d) * 44;
+        }
+        this.ultFx.push({ kind: 'ring', ultId: 'boomerang', x: this.pivot.x, y: this.pivot.y, r: 340 * this.walkScale, t: 0, dur: 0.36, color: u.color });
+        this._ultStrikeArea(this.pivot.x, this.pivot.y, 380 * this.walkScale, 1.85, 0.28);
+        this.events.push({ type: 'ultImpact', id: 'boomerang', x: this.pivot.x, y: this.pivot.y, color: u.color, r: 280 * this.walkScale });
+      }
+    } else if (u.id === 'orbit') {
+      // 星河陨落阵：三层逆旋星环连爆 12 道全屏雷霆震波
+      if (!u.megaDone) {
+        u.megaDone = true;
+        for (let i = 0; i < 18; i++) {
+          this.ultFx.push({
+            kind: 'glaive', ultId: 'orbit', ang: i * (Math.PI * 2 / 18),
+            orbitR: (140 + (i % 3) * 95) * this.walkScale, spd: i % 2 === 0 ? 4.8 : -5.6,
+            x: this.pivot.x, y: this.pivot.y, spin: 0, t: 0, dur: u.dur, color: u.color,
+          });
+        }
+      }
+      while (u.step < 12 && u.t >= u.nextTick) {
+        u.nextTick += 0.13;
+        u.step += 1;
+        const rad = (140 + (u.step % 4) * 92) * this.walkScale;
+        this.ultFx.push({ kind: 'ring', ultId: 'orbit', x: this.pivot.x, y: this.pivot.y, r: rad, t: 0, dur: 0.52, color: u.color });
+        this._ultStrikeArea(this.pivot.x, this.pivot.y, rad, 2.35, 0.4);
+        this.events.push({ type: 'ultImpact', id: 'orbit', x: this.pivot.x, y: this.pivot.y, color: u.color, r: rad, big: u.step % 4 === 0 });
+      }
+    } else if (u.id === 'beam') {
+      // 九天神雷劫：24 道天罚巨雷柱 + 12 道贯通全场高能蓝白雷光束
+      while (u.step < 24 && u.t >= u.nextTick) {
+        u.nextTick += 0.08;
+        for (let b = 0; b < 2 && u.step < 24; b++) {
+          u.step += 1;
+          const tgt = this._pickUltPos(24);
+          this.skyStrikes.push({ x: tgt.x, y: tgt.y, life: 0.44, maxLife: 0.44, big: true, seed: u.step * 17 });
+          this._ultStrikeArea(tgt.x, tgt.y, 128 * this.walkScale, 2.9, 0.48);
+          if (u.step % 2 === 0) {
+            const ba = (u.step / 24) * Math.PI * 2;
+            const rng = Math.max(vw, vh) * 0.95;
+            const bx = this.pivot.x + Math.cos(ba) * rng, by = this.pivot.y + Math.sin(ba) * rng;
+            this.beams.push({ x1: this.pivot.x, y1: this.pivot.y, x2: bx, y2: by, w: 38 * this.walkScale, life: 0.34, maxLife: 0.34, od: false });
+            this.strikeCircle(this.pivot.x, this.pivot.y, bx, by, 32 * this.walkScale, Math.cos(ba), Math.sin(ba), 2.5 * (1 + (this.mods.ultDmg || 0)), { noKnock: true, hitSet: new Set() });
+          }
+          if (u.step % 4 === 0) this.events.push({ type: 'ultImpact', id: 'beam', x: tgt.x, y: tgt.y, color: u.color, r: 128 * this.walkScale, big: true });
+        }
+      }
+    } else if (u.id === 'drone') {
+      // 极寒歼灭阵：36 枚追踪冰爆导弹从四方齐射冰封全场
+      while (u.step < 36 && u.t >= u.nextTick) {
+        u.nextTick += 0.068;
+        for (let b = 0; b < 3 && u.step < 36; b++) {
+          u.step += 1;
+          const tgt = this._pickUltPos(24);
+          const sa = (u.step / 36) * Math.PI * 2;
+          const sx = this.pivot.x + Math.cos(sa) * 90 * this.walkScale;
+          const sy = this.pivot.y + Math.sin(sa) * 90 * this.walkScale;
+          this.ultFx.push({
+            kind: 'missile', ultId: 'drone', sx, sy, x: sx, y: sy, tx: tgt.x, ty: tgt.y,
+            ang: Math.atan2(tgt.y - sy, tgt.x - sx), r: 132 * this.walkScale, dmgMul: 2.35,
+            t: 0, dur: 0.34 + this.rng.range(0, 0.1), color: u.color, hit: false,
+          });
+        }
+      }
+      if (!u.megaDone && u.t >= u.dur - 0.5) {
+        u.megaDone = true;
+        this.ultFx.push({ kind: 'ring', ultId: 'drone', x: vcx, y: vcy, r: Math.max(vw, vh) * 0.72, t: 0, dur: 0.55, color: '#a8f2ff' });
+        this._ultStrikeArea(vcx, vcy, Math.max(vw, vh) * 0.72, 2.8, 0.75);
+        this.events.push({ type: 'ultImpact', id: 'drone', x: vcx, y: vcy, color: u.color, r: 260, big: true });
+      }
+    } else if (u.id === 'mine') {
+      // 末日核爆：14 枚重型爆弹覆盖轰炸 + 终极全屏核爆波
+      while (u.step < 14 && u.t >= u.nextTick) {
+        u.nextTick += 0.088;
+        u.step += 1;
+        const tgt = this._pickUltPos(36);
+        const br = 178 * this.walkScale;
+        this.ultFx.push({ kind: 'nuke', ultId: 'mine', x: tgt.x, y: tgt.y, r: br, t: 0, dur: 0.58, color: u.color });
+        this.mineFires.push({ x: tgt.x, y: tgt.y, r: br * 0.65, life: 1.8, maxLife: 1.8, tick: 0 });
+        if (this.mineFires.length > 10) this.mineFires.shift();
+        this._ultStrikeArea(tgt.x, tgt.y, br, 3.6, 0);
+        this.events.push({ type: 'ultImpact', id: 'mine', x: tgt.x, y: tgt.y, color: u.color, r: br, big: true });
+      }
+      if (!u.megaDone && u.t >= u.dur - 0.55) {
+        u.megaDone = true;
+        const bigR = Math.max(vw, vh) * 0.85;
+        u.flash = 0.85;
+        this.ultFx.push({ kind: 'nuke', ultId: 'mine', x: vcx, y: vcy, r: bigR, t: 0, dur: 0.72, color: '#fff2b0', mega: true });
+        this._ultStrikeArea(vcx, vcy, bigR, 4.8, 0);
+        this.events.push({ type: 'ultImpact', id: 'mine', x: vcx, y: vcy, color: '#ffe59c', r: bigR, big: true });
+      }
+    }
+    if (u.t >= u.dur) this.ultActive = null;
   }
   acceptContract(id) {
     const def = CONTRACT_BY_ID[id];
@@ -5585,7 +6170,7 @@ class Swing {
   get critChance() {
     return Math.min(0.85, SWING.critChance + 0.06 * this.lv('scope') + 0.015 * this.tp('crit') + this.heroForm.crit * this.evolveScale + (this.mods.crit || 0) + this.contractAdd('crit'));
   }
-  get critMult() { return SWING.critMult + 0.30 * this.lv('heavy') + 0.06 * this.tp('crit') + this.contractAdd('critMult'); }
+  get critMult() { return SWING.critMult + 0.30 * this.lv('heavy') + 0.06 * this.tp('crit') + (this.mods.critMult || 0) + this.contractAdd('critMult'); }
   get luck() { return 0.02 * this.tp('luck') + (this.mods.luck || 0); }
   // 局内金币倍率：拾荒天赋与财运共鸣统一在结算 finishRun() 中乘算，避免双重平方膨胀
   get goldMult() { return (1 + 0.20 * this.lv('magnet') + (this.mods.gold || 0) + 0.8 * this.bossCount('boss_magnet')) * this.contractMult('coinMult', 1); }
@@ -6805,8 +7390,8 @@ class Swing {
         const step = Math.max(dt, 1e-4);
         const turnRate = this.prevCoreDir ? Math.acos(Math.max(-1, Math.min(1, dot))) / step : 0;
         const accel = (sp - this.prevCoreSpeed) / step;
-        const sharpTurn = turnRate > 46 && this.prevCoreSpeed > 900;
-        const surge = accel > 21600;
+        const sharpTurn = turnRate > 32 && this.prevCoreSpeed > 680;
+        const surge = accel > 13500;
         if (sharpTurn || surge) {
           this.whipTimer = this.whipWin;
           this.whipCd = SWING.whipCd;
@@ -7035,6 +7620,7 @@ class Swing {
     this.updateCamera(dt);
     this.updatePivot(dt);
     this.updateCore(dt);
+    this.updateUlt(dt);
     this.updateStageObjs(dt);
     // 周期刷新炸药桶（荒地油桶遍地加快刷新）
     if (this.world && !this.demo && this.wave >= 2) {
@@ -7288,6 +7874,30 @@ class Swing {
         }
       }
     }
+    if (this.weaponType !== 'flail') {
+      const mx = this.altMove.x, my = this.altMove.y;
+      const mlen = Math.hypot(mx, my);
+      if (mlen > 0.08) {
+        const spd = SWING.stickWalk * this.walkScale * 1.05 * Math.min(1, mlen);
+        this.pivot.vx = (mx / mlen) * spd;
+        this.pivot.vy = (my / mlen) * spd;
+        this.pivot.x += this.pivot.vx * dt;
+        this.pivot.y += this.pivot.vy * dt;
+        this.target.x = this.pivot.x; this.target.y = this.pivot.y;
+      } else {
+        const damp = Math.pow(0.75, dt * 60);
+        this.pivot.vx *= damp; this.pivot.vy *= damp;
+        this.pivot.x += this.pivot.vx * dt; this.pivot.y += this.pivot.vy * dt;
+      }
+      if (this.world) {
+        const n = this.clampPoint(this.pivot, SWING.guardRadius + 4);
+        if (n) {
+          const vn = this.pivot.vx * n.x + this.pivot.vy * n.y;
+          if (vn > 0) { this.pivot.vx -= vn * n.x; this.pivot.vy -= vn * n.y; }
+        }
+      }
+      return;
+    }
     // 支点像被一根硬弹簧拉着追手指：加速度正比于差距，再用阻尼收敛。
     // 这样手指突然一甩，支点会先冲过头再弹回来，把动量传给链锤。
     const p = this.pivot, t = this.target;
@@ -7325,6 +7935,10 @@ class Swing {
 
   // 链锤：被链子拴在支点上。链子只能拉、不能推，所以链锤可以自由飘动，直到链子绷直。
   updateCore(dt) {
+    if (this.weaponType !== 'flail') {
+      this.updateAltWeapons(dt);
+      return;
+    }
     const c = this.core;
     const p = this.pivot;
     const len = this.chainLen;
@@ -7427,8 +8041,758 @@ class Swing {
   }
 
   collide() {
+    if (this.weaponType !== 'flail') return;
     this.collideHead(this.core, this.coreSpeed || 0, 1);
     if (this.core2) this.collideHead(this.core2, this.core2Speed || 0, SWING.twinDamage);
+  }
+
+  // ---- 新武器流派：点按飞剑 / 回旋战刃 / 星环圣刃 ----
+  get swordMax() {
+    return 3 + (this.twin ? 2 : 0) + (this.weaponType === 'sword' && this.ballStar >= 3 ? 1 : 0) + (this.overdrive > 0 ? 2 : 0);
+  }
+  get boomerangMax() {
+    return 1 + (this.twin ? 1 : 0) + (this.overdrive > 0 ? 1 : 0);
+  }
+  get orbitMax() {
+    return 3 + (this.twin ? 2 : 0) + Math.min(2, Math.floor(this.lv('giant') / 2)) + (this.overdrive > 0 ? 2 : 0);
+  }
+  get droneMax() {
+    return 2 + (this.twin ? 1 : 0) + (this.overdrive > 0 ? 2 : 0);
+  }
+  get mineMax() {
+    return 5 + (this.twin ? 3 : 0) + (this.overdrive > 0 ? 3 : 0);
+  }
+  get projScale() {
+    return 1 + 0.14 * this.lv('giant') + 0.02 * this.tp('balls') + (this.stack('boss_reach', 0.45, 0.2) - 1) + (this.overdrive > 0 ? 0.25 : 0);
+  }
+  get fireRateMult() {
+    return Math.min(2.8, 1 + 0.10 * this.lv('wind') + 0.04 * this.tp('bounce') + (this.stack('boss_swift', 0.4, 0.2) - 1) + (this.overdrive > 0 ? 0.4 : 0));
+  }
+  setAltMove(dx, dy) {
+    const r = SWING.stickRadius * this.walkScale || 1;
+    let x = dx / r, y = dy / r;
+    const len = Math.hypot(x, y);
+    if (len > 1) { x /= len; y /= len; }
+    this.altMove.x = x; this.altMove.y = y;
+  }
+  findNearestTarget(maxDist) {
+    const p = this.pivot;
+    const lim = maxDist || 460 * this.walkScale;
+    let best = null, bestD = lim;
+    let bestGold = null, bestGoldD = lim;
+    for (const s of this.shots) {
+      if (s.dead || s.fresh > 0) continue;
+      const d = Math.hypot(s.x - p.x, s.y - p.y);
+      if (s.kind === 'gold') {
+        if (d < bestGoldD) { bestGoldD = d; bestGold = s; }
+      } else if (d < bestD) {
+        bestD = d; best = s;
+      }
+    }
+    return best || bestGold;
+  }
+  fireAuto() {
+    if (this.state !== 'aim') return false;
+    const p = this.pivot;
+    if (this.weaponType === 'boomerang' || this.weaponType === 'beam') {
+      // 飞剑彻底取消拖动自动追踪：纯靠玩家手动点按「绝杀灵剑」或走位护体剑圈；
+      // 纯自动索敌追踪流派定位专属于「哨卫浮游炮」
+      if (this.weaponType === 'boomerang' && this.projectiles.length >= Math.max(1, this.boomerangMax - 1) && this.boomerangMax > 1) return false;
+      const range = (this.weaponType === 'boomerang' ? 235 : 250) * this.walkScale;
+      const tgt = this.findNearestTarget(range);
+      if (!tgt) return false;
+      return this.fireAt(tgt.x, tgt.y, { auto: true });
+    }
+    if (this.weaponType === 'mine') {
+      // 自动拖走位布雷：满雷时不再误爆自己布置的雷阵，改为朝追兵前侧补雷
+      if (this.mines.length >= this.mineMax) return false;
+      const tgt = this.findNearestTarget(320 * this.walkScale);
+      let mx = p.x, my = p.y;
+      if (tgt) {
+        const dx = tgt.x - p.x, dy = tgt.y - p.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const lead = Math.min(d * 0.55, 68 * this.walkScale);
+        mx = p.x + (dx / d) * lead;
+        my = p.y + (dy / d) * lead;
+      } else if (Math.hypot(this.altMove.x, this.altMove.y) > 0.08) {
+        mx = p.x - this.altMove.x * 26 * this.walkScale;
+        my = p.y - this.altMove.y * 26 * this.walkScale;
+      }
+      // 与现有地雷保持间距，避免拖走位时叠在同一像素
+      for (const m of this.mines) {
+        if (!m.dead && Math.hypot(m.x - mx, m.y - my) < 52 * this.walkScale) return false;
+      }
+      return this.fireAt(mx, my, { allowDetonate: false });
+    }
+    return false;
+  }
+  fireAtScreen(sx, sy, opts) {
+    if (!this.world) return this.fireAt(sx, sy, opts);
+    return this.fireAt(this.view.left + sx / this.zoom, this.view.top + sy / this.zoom, opts);
+  }
+  fireAt(wx, wy, opts) {
+    if (this.state !== 'aim') return false;
+    const p = this.pivot;
+    let dx = wx - p.x, dy = wy - p.y;
+    let dist = Math.hypot(dx, dy);
+    if (dist < 4) {
+      // 点击角色正中时，朝最近的僵尸发射；场上无僵尸则向右上方发射
+      const best = this.findNearestTarget(1e9);
+      if (best) { dx = best.x - p.x; dy = best.y - p.y; dist = Math.hypot(dx, dy) || 1; }
+      else { dx = 0; dy = -1; dist = 1; }
+    }
+    const nx = dx / dist, ny = dy / dist;
+    const ang = Math.atan2(ny, nx);
+    const isAuto = !!(opts && opts.auto);
+    if (this.weaponType === 'sword') {
+      if (this.projectiles.length >= this.swordMax) return false;
+      // 彻底拉开「点按」与「按住」定位（拖动已完全禁止自动追踪发剑）：
+      // - 新鲜点按（Tap）：严格朝指尖落点射出「绝杀灵剑」，1.85x 高伤、暴击+30%、落点十字青金剑气斩
+      // - 原地长按（Hold）：仅按手指方向连射普通飞剑，0.85x 伤、无十字斩、带轻微扇角
+      const isHold = !!(opts && opts.hold);
+      const isEmpowered = !isAuto && !isHold;
+      const offsets = [0, -0.11, 0.11, -0.20, 0.20];
+      if (this.time - this.swordSeqAt > 0.55) this.swordSeq = 0;
+      const spread = isHold && this.projectiles.length > 0 ? offsets[this.swordSeq % offsets.length] : 0;
+      this.swordSeq += 1;
+      this.swordSeqAt = this.time;
+      const sa = ang + spread;
+      const sx = Math.cos(sa), sy = Math.sin(sa);
+      const spd = (isEmpowered ? 920 : 680) * this.fireRateMult;
+      const range = (isEmpowered ? clamp(dist, 120, 500) : clamp(dist, 120, 340)) * this.walkScale;
+      const r = (isEmpowered ? 16 : 11) * this.projScale;
+      this.projectiles.push({
+        kind: 'sword',
+        x: p.x + sx * 16, y: p.y + sy * 16, px: p.x, py: p.y,
+        vx: sx * spd, vy: sy * spd, ang: sa,
+        spd, range, traveled: 0, state: 'out', spinTimer: 0,
+        r, trail: [], hitOut: new Set(), hitBack: new Set(),
+        empowered: isEmpowered, tx: wx, ty: wy,
+      });
+      if (isEmpowered && this.tapMarks) {
+        this.tapMarks.push({ x: wx, y: wy, t: 0, dur: 0.42, color: '#68f2e8' });
+        if (this.tapMarks.length > 6) this.tapMarks.shift();
+      }
+      this.events.push({ type: 'swordFire', x: p.x + sx * 20, y: p.y + sy * 20, a: sa, empowered: isEmpowered });
+      return true;
+    }
+    if (this.weaponType === 'boomerang') {
+      if (this.projectiles.length >= this.boomerangMax) return false;
+      const spd = (isAuto ? 490 : 620) * this.fireRateMult;
+      const range = (isAuto ? clamp(dist, 150, 240) : clamp(dist, 160, 410)) * this.walkScale;
+      const r = (isAuto ? 18 : 25) * this.projScale;
+      const curveSign = (this.projectiles.length % 2 === 0 ? 1 : -1);
+      const launchAng = ang - curveSign * 0.06;
+      this.projectiles.push({
+        kind: 'boomerang',
+        x: p.x + Math.cos(launchAng) * 18, y: p.y + Math.sin(launchAng) * 18, px: p.x, py: p.y,
+        vx: Math.cos(launchAng) * spd, vy: Math.sin(launchAng) * spd, ang: launchAng, curveSign,
+        spd, range, traveled: 0, state: 'out', hover: isAuto ? 0.18 : 0.40, hoverTick: 0, spin: 0,
+        vortex: this.ballStar >= 3 || !isAuto, empowered: !isAuto,
+        r, trail: [], hitOut: new Set(), hitBack: new Set(),
+      });
+      if (!isAuto && this.tapMarks) {
+        this.tapMarks.push({ x: wx, y: wy, t: 0, dur: 0.5, color: '#ffd966' });
+        if (this.tapMarks.length > 6) this.tapMarks.shift();
+      }
+      this.events.push({ type: 'glaiveThrow', x: p.x + nx * 22, y: p.y + ny * 22, a: ang });
+      return true;
+    }
+    if (this.weaponType === 'orbit') {
+      if (this.orbitBurstCd > 0) return false;
+      this.orbitExpand = 1.0;
+      this.orbitBurstCd = 0.42;
+      // 点按爆发立刻清零冷却，让全部星环光刃同时外扩斩击一次
+      this.orbitHitMap.clear();
+      if (this.ballStar >= 3) {
+        this.orbitRings.push({ x: p.x, y: p.y, r: 165 * this.walkScale * this.projScale, life: 1.0, maxLife: 1.0, tick: 0 });
+        if (this.orbitRings.length > 3) this.orbitRings.shift();
+      }
+      this.events.push({ type: 'orbitBurst', x: p.x, y: p.y, a: ang });
+      return true;
+    }
+    if (this.weaponType === 'beam') {
+      const range = (isAuto ? 260 : 450) * this.walkScale * (this.overdrive > 0 ? 1.25 : 1);
+      const halfW = (this.overdrive > 0 ? 30 : isAuto ? 11 : 22) * this.projScale;
+      const spread = this.twin && !isAuto ? [-0.22, 0, 0.22] : [0];
+      const dmgMul = (this.overdrive > 0 ? 2.05 : isAuto ? 0.72 : 1.75) * (this.twin && !isAuto ? 0.85 : 1);
+      let firstHit = null;
+      for (const off of spread) {
+        const ba = ang + off;
+        const bx = p.x + Math.cos(ba) * range, by = p.y + Math.sin(ba) * range;
+        const nx = Math.cos(ba), ny = Math.sin(ba);
+        const startX = p.x + nx * 20, startY = p.y + ny * 20;
+        const hits = this.strikeCircle(startX, startY, bx, by, halfW, nx, ny, dmgMul, { noKnock: true, hitSet: new Set(), bonusCrit: isAuto ? 0 : 0.2 });
+        this.beams.push({ x1: startX, y1: startY, x2: bx, y2: by, w: halfW * 1.45, life: 0.22, maxLife: 0.22, od: this.overdrive > 0 });
+        if (hits && !firstHit) {
+          firstHit = { x: bx, y: by };
+        }
+      }
+      // 雷杖 ★3 觉醒：沿主光束附近随机落 2 道天罚雷击（优先劈活着的僵尸）
+      if (this.ballStar >= 3 && !this.demo) {
+        const cands = this.shots.filter(o => !o.dead && !(o.fresh > 0) && o.kind !== 'gold' && Math.hypot(o.x - p.x, o.y - p.y) <= range + 40);
+        for (let k = 0; k < Math.min(2, cands.length); k++) {
+          const z = cands[Math.floor(this.rng.next() * cands.length)];
+          if (!z || z.dead) continue;
+          const sDmg = this.atk * 1.65 * (z.boss || z.elite ? this.bossDmgMult : 1);
+          z.hp -= sDmg; z.hitFlash = 0.14; z.slowTimer = Math.max(z.slowTimer || 0, 0.5); z.slowAmt = Math.max(z.slowAmt || 0, 0.4);
+          this.stats.damage += sDmg;
+          this.skyStrikes.push({ x: z.x, y: z.y, life: 0.26, maxLife: 0.26 });
+          if (z.hp <= 0) this.explode(z, 0, false);
+        }
+      }
+      this.events.push({ type: 'beamFire', x: p.x + nx * 24, y: p.y + ny * 24, a: ang });
+      return true;
+    }
+    if (this.weaponType === 'drone') {
+      this.focusMark = { x: wx, y: wy, timer: 4.0, r: 78 * this.walkScale };
+      this.events.push({ type: 'droneMark', x: wx, y: wy });
+      return true;
+    }
+    if (this.weaponType === 'mine') {
+      // 点击自身周围或雷数已满时：主动触发震荡波并连环引爆全部已部署地雷（自动走位布雷时不误爆）
+      const allowDet = !(opts && opts.allowDetonate === false);
+      const nearSelf = Math.hypot(wx - p.x, wy - p.y) < 52 * this.walkScale;
+      if (allowDet && this.mines.length > 0 && (nearSelf || this.mines.length >= this.mineMax)) {
+        this.detonateAllMines(wx, wy);
+        return true;
+      }
+      if (this.mines.length >= this.mineMax) return false;
+      let mx = wx, my = wy;
+      if (this.world) {
+        const pt = { x: mx, y: my };
+        this.clampPoint(pt, 24);
+        mx = pt.x; my = pt.y;
+      }
+      this.mines.push({
+        x: mx, y: my,
+        r: 20 * this.projScale,
+        trigR: 54 * this.projScale,
+        blastR: 138 * this.projScale * (this.ballStar >= 3 ? 1.35 : 1) * (1 + 0.14 * this.lv('chain')),
+        life: 16, arm: 0.2,
+      });
+      this.events.push({ type: 'mineDrop', x: mx, y: my });
+      return true;
+    }
+    return false;
+  }
+  updateAltWeapons(dt) {
+    const p = this.pivot;
+    this.orbitAngle += dt * (this.weaponType === 'orbit' ? 4.8 : 2.6) * this.fireRateMult;
+    if (this.orbitBurstCd > 0) this.orbitBurstCd = Math.max(0, this.orbitBurstCd - dt);
+    if (this.orbitExpand > 0) this.orbitExpand = Math.max(0, this.orbitExpand - dt * 2.2);
+    // 清理冷却表
+    for (const [k, v] of this.orbitHitMap) {
+      if (v - dt <= 0) this.orbitHitMap.delete(k);
+      else this.orbitHitMap.set(k, v - dt);
+    }
+    // 同步 core 到主角身边，避免部分旧特效/雷达读取 NaN
+    this.core.x = p.x; this.core.y = p.y; this.core.px = p.x; this.core.py = p.y;
+    this.core.vx = 0; this.core.vy = 0; this.coreSpeed = 0;
+
+    if (this.weaponType === 'sword') {
+      this.updateSwords(dt);
+    } else if (this.weaponType === 'boomerang') {
+      this.updateBoomerangs(dt);
+    } else if (this.weaponType === 'orbit') {
+      this.updateOrbitBlades(dt);
+    } else if (this.weaponType === 'beam') {
+      this.updateBeams(dt);
+    } else if (this.weaponType === 'drone') {
+      this.updateDrones(dt);
+    } else if (this.weaponType === 'mine') {
+      this.updateMines(dt);
+    }
+  }
+  updateDrones(dt) {
+    const p = this.pivot;
+    if (this.focusMark) {
+      this.focusMark.timer -= dt;
+      if (this.focusMark.timer <= 0) this.focusMark = null;
+    }
+    const want = this.droneMax;
+    while (this.drones.length < want) {
+      this.drones.push({ x: p.x, y: p.y, a: 0, cd: 0.12 * this.drones.length, shotsFired: 0 });
+    }
+    if (this.drones.length > want) this.drones.length = want;
+    const rad = 60 * this.walkScale;
+    const marked = !!this.focusMark;
+    for (let i = 0; i < this.drones.length; i++) {
+      const dr = this.drones[i];
+      const ang = this.orbitAngle * 0.55 + (i / Math.max(1, want)) * Math.PI * 2;
+      const tx = p.x + Math.cos(ang) * rad, ty = p.y + Math.sin(ang) * rad;
+      dr.x += (tx - dr.x) * Math.min(1, dt * 8);
+      dr.y += (ty - dr.y) * Math.min(1, dt * 8);
+      // 选目标：优先集火信标圈内敌人，否则锁定射程内最近目标
+      let best = null, bestD = 430 * this.walkScale;
+      for (const s of this.shots) {
+        if (s.dead || s.fresh > 0) continue;
+        const dFromDr = Math.hypot(s.x - dr.x, s.y - dr.y);
+        if (dFromDr > 430 * this.walkScale) continue;
+        const score = marked
+          ? Math.hypot(s.x - this.focusMark.x, s.y - this.focusMark.y) * 0.45 + dFromDr * 0.3
+          : dFromDr;
+        if (score < bestD) { bestD = score; best = s; }
+      }
+      if (best) dr.a = Math.atan2(best.y - dr.y, best.x - dr.x);
+      else if (marked) dr.a = Math.atan2(this.focusMark.y - dr.y, this.focusMark.x - dr.x);
+      else dr.a = ang + Math.PI / 2;
+      dr.cd -= dt;
+      if (dr.cd <= 0 && (best || marked)) {
+        const fireGap = (marked ? 0.24 : 0.38) / this.fireRateMult / (this.overdrive > 0 ? 1.45 : 1);
+        dr.cd = fireGap;
+        dr.shotsFired += 1;
+        const missile = this.ballStar >= 3 && dr.shotsFired % 5 === 0;
+        const spd = (missile ? 540 : 680) * (this.overdrive > 0 ? 1.2 : 1);
+        this.droneShots.push({
+          x: dr.x + Math.cos(dr.a) * 14, y: dr.y + Math.sin(dr.a) * 14,
+          px: dr.x, py: dr.y,
+          vx: Math.cos(dr.a) * spd, vy: Math.sin(dr.a) * spd,
+          r: (missile ? 11 : 7) * this.projScale,
+          life: 1.2, missile,
+        });
+        this.events.push({ type: 'droneFire', x: dr.x, y: dr.y, missile });
+      }
+    }
+    for (let i = this.droneShots.length - 1; i >= 0; i--) {
+      const sh = this.droneShots[i];
+      sh.px = sh.x; sh.py = sh.y;
+      sh.life -= dt;
+      if (sh.missile && this.shots.length) {
+        let tgt = null, minD = 340;
+        for (const o of this.shots) {
+          if (o.dead || o.fresh > 0) continue;
+          const d = Math.hypot(o.x - sh.x, o.y - sh.y);
+          if (d < minD) { minD = d; tgt = o; }
+        }
+        if (tgt) {
+          const sp = Math.hypot(sh.vx, sh.vy) || 540;
+          const da = Math.atan2(tgt.y - sh.y, tgt.x - sh.x);
+          sh.vx += (Math.cos(da) * sp - sh.vx) * Math.min(1, dt * 8);
+          sh.vy += (Math.sin(da) * sp - sh.vy) * Math.min(1, dt * 8);
+        }
+      }
+      sh.x += sh.vx * dt; sh.y += sh.vy * dt;
+      const len = Math.hypot(sh.vx, sh.vy) || 1;
+      const hit = this.strikeCircle(sh.px, sh.py, sh.x, sh.y, sh.r, sh.vx / len, sh.vy / len, sh.missile ? 1.7 : 0.88, { noKnock: !sh.missile, hitSet: new Set() });
+      if (hit > 0) {
+        if (sh.missile) {
+          // 冰爆导弹范围炸裂并减速
+          const br = 92 * this.projScale;
+          for (const o of this.shots) {
+            if (o.dead || o.fresh > 0) continue;
+            if (Math.hypot(o.x - sh.x, o.y - sh.y) <= br + o.r) {
+              const md = this.atk * 1.15 * (o.boss || o.elite ? this.bossDmgMult : 1);
+              o.hp -= md; o.hitFlash = 0.12; o.slowTimer = Math.max(o.slowTimer || 0, 0.9); o.slowAmt = Math.max(o.slowAmt || 0, 0.45);
+              this.stats.damage += md;
+              if (o.hp <= 0) this.explode(o, 0, false);
+            }
+          }
+          this.shockwaves.push({ x: sh.x, y: sh.y, r: br, color: '#68d4ff', life: 0.28, maxLife: 0.28 });
+        }
+        this.droneShots.splice(i, 1);
+        continue;
+      }
+      if (sh.life <= 0) this.droneShots.splice(i, 1);
+    }
+  }
+  detonateMine(m, depth) {
+    if (m.dead) return;
+    m.dead = true;
+    const br = m.blastR || 138;
+    const dmg = this.atk * (this.overdrive > 0 ? 3.2 : 2.5);
+    this.shockwaves.push({ x: m.x, y: m.y, r: br, color: '#ff8a4c', life: 0.34, maxLife: 0.34 });
+    this.events.push({ type: 'mineBoom', x: m.x, y: m.y, radius: br });
+    if (this.ballStar >= 3) {
+      this.mineFires.push({ x: m.x, y: m.y, r: br * 0.72, life: 1.2, maxLife: 1.2, tick: 0 });
+      if (this.mineFires.length > 6) this.mineFires.shift();
+    }
+    for (const o of this.shots) {
+      if (o.dead || o.fresh > 0) continue;
+      const dx = o.x - m.x, dy = o.y - m.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d <= br + o.r) {
+        if (o.shell > 0) { this.stats.shells += o.shell; o.shell = 0; }
+        const vsBoss = o.boss || o.elite ? this.bossDmgMult : 1;
+        const hitD = dmg * vsBoss;
+        o.hp -= hitD; o.hitFlash = 0.14; this.stats.damage += hitD;
+        o.burnTimer = Math.max(o.burnTimer || 0, 2.0);
+        o.burnDps = Math.max(o.burnDps || 0, this.atk * 0.35);
+        if (o.hp <= 0) this.explode(o, depth > 0 ? 1 : 0, false);
+        else if (!o.boss) this.applyKnock(o, dx / d, dy / d, 1800, true);
+      }
+    }
+    for (const b of this.barrels) {
+      if (!b.dead && Math.hypot(b.x - m.x, b.y - m.y) <= br + b.r) this.detonateBarrel(b, 0);
+    }
+    for (const e of this.enemyShots) {
+      if (!e.dead && !e.deflected && Math.hypot(e.x - m.x, e.y - m.y) <= br + e.r) e.dead = true;
+    }
+    // 连环链爆其他相邻地雷
+    if (depth < 3) {
+      for (const other of this.mines) {
+        if (!other.dead && Math.hypot(other.x - m.x, other.y - m.y) <= br * 1.1) {
+          this.detonateMine(other, depth + 1);
+        }
+      }
+    }
+  }
+  detonateAllMines(wx, wy) {
+    const p = this.pivot;
+    this.shockwaves.push({ x: p.x, y: p.y, r: 150 * this.walkScale, color: '#ffe27a', life: 0.32, maxLife: 0.32 });
+    this.events.push({ type: 'mineWave', x: wx, y: wy });
+    for (const m of this.mines.slice()) this.detonateMine(m, 0);
+    this.mines = this.mines.filter(m => !m.dead);
+  }
+  updateMines(dt) {
+    for (const m of this.mines) {
+      if (m.dead) continue;
+      if (m.arm > 0) m.arm -= dt;
+      m.life -= dt;
+      if (m.life <= 0) { this.detonateMine(m, 0); continue; }
+      if (m.arm <= 0) {
+        for (const o of this.shots) {
+          if (o.dead || o.fresh > 0 || o.kind === 'gold') continue;
+          if (Math.hypot(o.x - m.x, o.y - m.y) <= m.trigR + o.r) {
+            this.detonateMine(m, 0);
+            break;
+          }
+        }
+      }
+    }
+    this.mines = this.mines.filter(m => !m.dead);
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      this.shockwaves[i].life -= dt;
+      if (this.shockwaves[i].life <= 0) this.shockwaves.splice(i, 1);
+    }
+    for (let i = this.mineFires.length - 1; i >= 0; i--) {
+      const f = this.mineFires[i];
+      f.life -= dt; f.tick -= dt;
+      if (f.tick <= 0) {
+        f.tick = 0.25;
+        for (const o of this.shots) {
+          if (o.dead || o.fresh > 0 || o.kind === 'gold') continue;
+          if (Math.hypot(o.x - f.x, o.y - f.y) <= f.r + o.r) {
+            const fd = this.atk * 0.55;
+            o.hp -= fd; o.hitFlash = 0.08; this.stats.damage += fd;
+            if (o.hp <= 0) this.explode(o, 0, false);
+          }
+        }
+      }
+      if (f.life <= 0) this.mineFires.splice(i, 1);
+    }
+  }
+  updateBeams(dt) {
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      this.beams[i].life -= dt;
+      if (this.beams[i].life <= 0) this.beams.splice(i, 1);
+    }
+    for (let i = this.skyStrikes.length - 1; i >= 0; i--) {
+      this.skyStrikes[i].life -= dt;
+      if (this.skyStrikes[i].life <= 0) this.skyStrikes.splice(i, 1);
+    }
+  }
+  updateSwords(dt) {
+    const p = this.pivot;
+    // 护体未发射飞剑缓慢环绕，擦碰贴身僵尸造成轻斩击退
+    const idleN = Math.max(0, this.swordMax - this.projectiles.length);
+    const idleR = 44 * this.walkScale;
+    this.orbitBlades = [];
+    for (let i = 0; i < idleN; i++) {
+      const a = this.orbitAngle + (i / Math.max(1, idleN)) * Math.PI * 2;
+      const bx = p.x + Math.cos(a) * idleR, by = p.y + Math.sin(a) * idleR;
+      this.orbitBlades.push({ x: bx, y: by, a: a + Math.PI / 2, r: 10 * this.projScale });
+      this.strikeCircle(bx, by, bx, by, 11 * this.projScale, -Math.sin(a), Math.cos(a), 0.72, { map: this.orbitHitMap, cd: 0.35, noWhip: true });
+    }
+    // 飞行中的飞剑：射出穿透 -> 顶点瞬旋 -> 跟踪回鞘二次穿透
+    const fastRet = this.ballStar >= 3 ? 1.38 : 1.15;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const s = this.projectiles[i];
+      s.px = s.x; s.py = s.y;
+      s.trail.push({ x: s.x, y: s.y });
+      if (s.trail.length > 10) s.trail.shift();
+      if (s.state === 'out') {
+        s.x += s.vx * dt; s.y += s.vy * dt;
+        s.traveled += s.spd * dt;
+        const len = Math.hypot(s.vx, s.vy) || 1;
+        this.strikeCircle(s.px, s.py, s.x, s.y, s.r, s.vx / len, s.vy / len, s.empowered ? 1.85 : 0.85, { hitSet: s.hitOut, pierceShell: false, canWhip: false, bonusCrit: s.empowered ? 0.30 : 0 });
+        // 撞场地边界或飞满射程进入短暂旋斩再飞回
+        let hitWall = false;
+        if (this.world) {
+          const d = Math.hypot(s.x, s.y);
+          if (d > this.worldR(Math.atan2(s.y, s.x)) - 12) hitWall = true;
+        } else {
+          const f = this.field;
+          if (s.x < f.left || s.x > f.right || s.y < f.top || s.y > f.bottom) hitWall = true;
+        }
+        if (s.traveled >= s.range || hitWall) {
+          s.state = 'spin';
+          s.spinTimer = s.empowered ? 0.14 : 0.08;
+          // 手动精准点按绝杀剑抵达落点时触发十字剑气范围斩击
+          if (s.empowered) {
+            this._ultStrikeArea(s.x, s.y, 70 * this.walkScale * this.projScale, 0.95, 0);
+            this.ultFx.push({ kind: 'slash', ultId: 'sword', x: s.x, y: s.y, ang: s.ang + Math.PI / 4, len: 112 * this.walkScale, t: 0, dur: 0.22, color: '#68f2e8' });
+            this.ultFx.push({ kind: 'slash', ultId: 'sword', x: s.x, y: s.y, ang: s.ang - Math.PI / 4, len: 112 * this.walkScale, t: 0, dur: 0.22, color: '#ffe27a' });
+          }
+          this.events.push({ type: 'wall', x: s.x, y: s.y });
+        }
+      } else if (s.state === 'spin') {
+        s.spinTimer -= dt;
+        s.ang += dt * 36;
+        this.strikeCircle(s.x, s.y, s.x, s.y, s.r * 1.45, Math.cos(s.ang), Math.sin(s.ang), s.empowered ? 1.1 : 0.55, { hitSet: s.hitBack });
+        if (s.spinTimer <= 0) {
+          s.state = 'back';
+          s.hitBack.clear();
+        }
+      } else {
+        const dx = p.x - s.x, dy = p.y - s.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const retSpd = s.spd * fastRet;
+        s.vx = (dx / d) * retSpd; s.vy = (dy / d) * retSpd;
+        s.ang = Math.atan2(s.vy, s.vx);
+        s.x += s.vx * dt; s.y += s.vy * dt;
+        this.strikeCircle(s.px, s.py, s.x, s.y, s.r * 1.08, dx / d, dy / d, s.empowered ? 1.40 : 0.68, { hitSet: s.hitBack });
+        if (d <= Math.max(24, retSpd * dt + 8)) {
+          this.projectiles.splice(i, 1);
+        }
+      }
+    }
+  }
+  updateBoomerangs(dt) {
+    const p = this.pivot;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const b = this.projectiles[i];
+      b.px = b.x; b.py = b.y;
+      b.spin += dt * 22;
+      b.trail.push({ x: b.x, y: b.y });
+      if (b.trail.length > 12) b.trail.shift();
+      if (b.state === 'out') {
+        // 轻微侧向曲线，飞行轨迹像真实回旋刃，并精准扫过点击点
+        const turn = b.curveSign * 0.32 * dt;
+        const ca = Math.cos(turn), sa = Math.sin(turn);
+        const nvx = b.vx * ca - b.vy * sa, nvy = b.vx * sa + b.vy * ca;
+        b.vx = nvx; b.vy = nvy;
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        b.traveled += b.spd * dt;
+        const len = Math.hypot(b.vx, b.vy) || 1;
+        this.strikeCircle(b.px, b.py, b.x, b.y, b.r, b.vx / len, b.vy / len, b.empowered ? 1.68 : 0.78, { hitSet: b.hitOut, noKnock: true, bonusCrit: b.empowered ? 0.2 : 0 });
+        let hitWall = false;
+        if (this.world) {
+          if (Math.hypot(b.x, b.y) > this.worldR(Math.atan2(b.y, b.x)) - 16) hitWall = true;
+        } else {
+          const f = this.field;
+          if (b.x < f.left + 8 || b.x > f.right - 8 || b.y < f.top + 8 || b.y > f.bottom - 8) hitWall = true;
+        }
+        if (b.traveled >= b.range || hitWall) {
+          b.state = 'hover';
+          b.hoverTick = 0;
+        }
+      } else if (b.state === 'hover') {
+        b.hover -= dt;
+        b.hoverTick -= dt;
+        if (b.vortex) {
+          for (const o of this.shots) {
+            if (o.dead || o.fresh > 0 || o.boss || o.kind === 'gold') continue;
+            const dx = b.x - o.x, dy = b.y - o.y;
+            const d = Math.hypot(dx, dy) || 1;
+            if (d < 155 && d > 16) { o.x += (dx / d) * 240 * dt; o.y += (dy / d) * 240 * dt; }
+          }
+        }
+        if (b.hoverTick <= 0) {
+          b.hoverTick = 0.095;
+          this.strikeCircle(b.x, b.y, b.x, b.y, b.r * 1.45, Math.cos(b.spin), Math.sin(b.spin), 1.15, { noKnock: true });
+        }
+        if (b.hover <= 0) {
+          b.state = 'back';
+          b.hitBack.clear();
+        }
+      } else {
+        const dx = p.x - b.x, dy = p.y - b.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const retSpd = b.spd * 1.28;
+        b.vx = (dx / d) * retSpd; b.vy = (dy / d) * retSpd;
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        this.strikeCircle(b.px, b.py, b.x, b.y, b.r * 1.12, dx / d, dy / d, 1.45, { hitSet: b.hitBack });
+        // 回归途中顺带磁吸金币
+        for (const c of this.coins) {
+          if (!c.done && Math.hypot(c.x - b.x, c.y - b.y) < 120) c.pull = true;
+        }
+        if (d <= Math.max(26, retSpd * dt + 8)) {
+          this.projectiles.splice(i, 1);
+        }
+      }
+      // 飞刃擦过补给道具也能直接拾取
+      for (const pk of this.pickups) {
+        if (!pk.done && Math.hypot(pk.x - b.x, pk.y - b.y) <= pk.r + b.r + 8) this.collectPickup(pk);
+      }
+    }
+  }
+  updateOrbitBlades(dt) {
+    const p = this.pivot;
+    const count = this.orbitMax;
+    const baseR = 76 + (this.holding ? 38 : 0) + this.orbitExpand * 96;
+    const rad = Math.min(230, baseR) * this.walkScale * (0.95 + this.projScale * 0.12);
+    const hitR = 16 * this.projScale;
+    const prev = this.orbitBlades;
+    const next = [];
+    for (let i = 0; i < count; i++) {
+      const a = this.orbitAngle + (i / count) * Math.PI * 2;
+      const bx = p.x + Math.cos(a) * rad, by = p.y + Math.sin(a) * rad;
+      const old = prev[i];
+      const px = old ? old.x : bx, py = old ? old.y : by;
+      next.push({ x: bx, y: by, px, py, a: a + Math.PI / 2, r: hitR, rad });
+      const mul = this.orbitExpand > 0.25 ? 1.55 : 1.08;
+      this.strikeCircle(px, py, bx, by, hitR, -Math.sin(a), Math.cos(a), mul, { map: this.orbitHitMap, cd: this.orbitExpand > 0.25 ? 0.16 : 0.24 });
+    }
+    this.orbitBlades = next;
+    // ★3 觉醒滞留雷暴残环
+    for (let i = this.orbitRings.length - 1; i >= 0; i--) {
+      const rg = this.orbitRings[i];
+      rg.life -= dt;
+      rg.tick -= dt;
+      if (rg.tick <= 0) {
+        rg.tick = 0.26;
+        for (const o of this.shots) {
+          if (o.dead || o.fresh > 0 || o.kind === 'gold') continue;
+          const d = Math.hypot(o.x - rg.x, o.y - rg.y);
+          if (Math.abs(d - rg.r) <= 46 || d < rg.r) {
+            const dmg = this.atk * 0.72 * (o.boss || o.elite ? this.bossDmgMult : 1);
+            o.hp -= dmg; o.hitFlash = 0.1; o.slowTimer = Math.max(o.slowTimer || 0, 0.5); o.slowAmt = Math.max(o.slowAmt || 0, 0.35);
+            this.stats.damage += dmg;
+            if (o.hp <= 0) this.explode(o, 0, false);
+          }
+        }
+      }
+      if (rg.life <= 0) this.orbitRings.splice(i, 1);
+    }
+  }
+  // 飞剑/回旋刃/星环共用线段碰撞与全套元素/破盾/炸桶/反杀结算（不影响链锤原有 collideHead）
+  strikeCircle(ax, ay, bx, by, R, dirX, dirY, mul, opts) {
+    const o = opts || {};
+    const abx = bx - ax, aby = by - ay;
+    const ab2 = abx * abx + aby * aby;
+    let hits = 0;
+    // 1) 斩断/反弹酸液弹
+    for (const e of this.enemyShots) {
+      if (e.dead || e.deflected) continue;
+      let t = ab2 > 0 ? ((e.x - ax) * abx + (e.y - ay) * aby) / ab2 : 0;
+      t = clamp(t, 0, 1);
+      const qx = ax + abx * t, qy = ay + aby * t;
+      const rr = R + e.r + 6;
+      if ((e.x - qx) ** 2 + (e.y - qy) ** 2 > rr * rr) continue;
+      e.deflected = true; e.life = 2.6;
+      let best = null, bestD = 420;
+      for (const s of this.shots) {
+        if (s.dead || s.fresh > 0 || s.kind === 'gold') continue;
+        const d = Math.hypot(s.x - e.x, s.y - e.y);
+        if (d < bestD) { bestD = d; best = s; }
+      }
+      const aimA = best ? Math.atan2(best.y - e.y, best.x - e.x) : Math.atan2(-e.vy, -e.vx);
+      e.vx = Math.cos(aimA) * SWING.acidDeflectSpeed;
+      e.vy = Math.sin(aimA) * SWING.acidDeflectSpeed;
+      this.stats.deflects++;
+      if (this.overdrive <= 0) this.addCharge(6 * this.chargeMult);
+      this.events.push({ type: 'deflectAcid', x: e.x, y: e.y });
+    }
+    // 2) 引爆炸药桶与摧毁招魂墓碑
+    for (const b of this.barrels) {
+      if (b.dead) continue;
+      let t = ab2 > 0 ? ((b.x - ax) * abx + (b.y - ay) * aby) / ab2 : 0;
+      t = clamp(t, 0, 1);
+      const qx = ax + abx * t, qy = ay + aby * t;
+      if ((b.x - qx) ** 2 + (b.y - qy) ** 2 <= (R + b.r) ** 2) this.detonateBarrel(b, 0);
+    }
+    if (this.stageObjs && this.stageObjs.length) {
+      for (const obj of this.stageObjs) {
+        if (obj.dead || obj.kind !== 'tomb') continue;
+        let t = ab2 > 0 ? ((obj.x - ax) * abx + (obj.y - ay) * aby) / ab2 : 0;
+        t = clamp(t, 0, 1);
+        const qx = ax + abx * t, qy = ay + aby * t;
+        if ((obj.x - qx) ** 2 + (obj.y - qy) ** 2 <= (R + obj.r) ** 2 && !(obj.hitCd > 0)) {
+          obj.hitCd = 0.1;
+          const tDmg = this.atk * mul;
+          obj.hp -= tDmg; obj.hitFlash = 0.14;
+          this.events.push({ type: 'hit', x: obj.x, y: obj.y, dmg: tDmg, crit: false, whip: false });
+          if (obj.hp <= 0) {
+            obj.dead = true;
+            this.dropCoins(obj.x, obj.y, 6);
+            this.events.push({ type: 'stageObjBreak', kind: 'tomb', x: obj.x, y: obj.y });
+            this.gainXp(3);
+          }
+        }
+      }
+    }
+    // 3) 打击僵尸
+    for (const s of this.shots) {
+      if (s.dead || s.fresh > 0) continue;
+      if (o.hitSet && o.hitSet.has(s.id)) continue;
+      if (o.map && o.map.has(s.id)) continue;
+      let t = ab2 > 0 ? ((s.x - ax) * abx + (s.y - ay) * aby) / ab2 : 0;
+      t = clamp(t, 0, 1);
+      const qx = ax + abx * t, qy = ay + aby * t;
+      const rr = R + s.r;
+      if ((s.x - qx) ** 2 + (s.y - qy) ** 2 > rr * rr) continue;
+      if (o.hitSet) o.hitSet.add(s.id);
+      if (o.map) o.map.set(s.id, o.cd || 0.25);
+      // 幽灵虚化：飞剑/光刃带灵能穿透可命中
+      if (s.boneShield > 0) {
+        const n = Math.min(s.boneShield, 1 + this.extraBreak);
+        s.boneShield -= n; s.hitFlash = 0.12;
+        this.events.push({ type: 'crack', x: s.x, y: s.y, left: s.boneShield, n });
+        hits++; continue;
+      }
+      const shatterOn = this.hasSynergy('shatter') && s.slowTimer > 0;
+      const crit = this.rng.next() < Math.min(0.95, this.critChance + (shatterOn ? 0.20 : 0) + (o.bonusCrit || 0));
+      if (s.shell > 0) {
+        const n = Math.min(s.shell, 1 + this.lv('break') + this.extraBreak + (crit ? SWING.pierceCrit : 0) + (shatterOn ? 1 : 0));
+        s.shell -= n; s.hitFlash = 0.12; this.stats.shells += n;
+        this.events.push({ type: 'crack', x: s.x, y: s.y, left: s.shell, n, crit });
+        this.applyElementalHit(s, false);
+        this.applyKnock(s, dirX, dirY, 1000, false);
+        hits++; continue;
+      }
+      // 飞剑/回旋可正面削盾（不反弹）
+      let blocked = false;
+      if (s.frontShield && this.weaponType !== 'sword') {
+        const hitAng = Math.atan2(qy - s.y, qx - s.x);
+        let diff = hitAng - (s.facing || 0);
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= 1.1) { blocked = true; this.events.push({ type: 'shieldBlock', x: s.x, y: s.y }); }
+      }
+      const vsBoss = s.boss || s.elite ? this.bossDmgMult : 1;
+      const vsArmor = s.frontShield || s.kind === 'shielder' ? this.breakDmgMult : 1;
+      const dmg = this.atk * mul * (crit ? this.critMult : 1) * (blocked ? 0.4 : 1) * vsBoss * vsArmor;
+      s.hp -= dmg; s.hitFlash = 0.12; this.stats.damage += dmg;
+      if (dmg > (this.stats.maxHit || 0)) this.stats.maxHit = Math.round(dmg);
+      if (crit) {
+        this.stats.crits++;
+        if (this.hasSynergy('crit_inferno')) {
+          const anyBurn = s.burnTimer > 0 || this.shots.some(z => !z.dead && z.burnTimer > 0 && Math.hypot(z.x - s.x, z.y - s.y) <= 110);
+          if (anyBurn) {
+            const infDmg = this.atk * 1.8;
+            for (const z of this.shots) {
+              if (z === s || z.dead || z.fresh > 0) continue;
+              if (Math.hypot(z.x - s.x, z.y - s.y) <= 125 + z.r) {
+                z.hp -= infDmg; z.hitFlash = 0.12; this.stats.damage += infDmg;
+                if (z.hp <= 0) this.explode(z, 1, false);
+              }
+            }
+            this.events.push({ type: 'critInferno', x: s.x, y: s.y });
+          }
+        }
+      }
+      this.events.push({ type: 'hit', x: s.x, y: s.y, dmg, crit, whip: false });
+      this.applyElementalHit(s, false);
+      if (s.hp <= 0) this.explode(s, 0);
+      else if (!o.noKnock) this.applyKnock(s, dirX, dirY, this.weaponType === 'boomerang' ? 1450 : 950, false);
+      hits++;
+    }
+    if (hits) {
+      if (hits > this.bestSwing) this.bestSwing = hits;
+      this.stats.bounces += hits;
+    }
+    return hits;
   }
 
   // 一个锤头对场上僵尸、弹丸与炸药桶的碰撞。sp 是它这一帧的速度，mul 是它的伤害系数（第二个锤头低一些）
@@ -7644,6 +9008,9 @@ class Swing {
     if (this.overdrive <= 0 && kind !== 'shard') {
       this.addCharge((SWING.chargeKill + Math.min(this.combo, 25) * SWING.chargeCombo) * this.chargeMult);
     }
+    // 满屏大招充能（自然击杀积攒，与看广告解锁双轨并行）
+    if (s.boss) this.addUltCharge(ULT_CONFIG.chargePerBoss);
+    else if (kind !== 'shard') this.addUltCharge(ULT_CONFIG.chargePerKill);
     // 狂怒强化与嗜血天赋：攒满一定击杀数回血（满血则给金币和充能）
     const leechGain = this.lv('leech') + 0.1 * this.tp('leech');
     if (leechGain > 0 && kind !== 'shard') {
@@ -8205,10 +9572,10 @@ __modules[28] = function(exports) {
 const { C, font } = __require(16);
 const { roundRect, outlinedText, progressBar, glassButton, woodPanel } = __require(19);
 const { drawIcon } = __require(20);
-const { SWING, BALL_EFFECT_INFO, CONTRACT_BY_ID, HERO_SKIN_BY_ID } = __require(7);
+const { SWING, BALL_EFFECT_INFO, CONTRACT_BY_ID, HERO_SKIN_BY_ID, BOSS_DEFS, WEAPON_TYPES, ULTIMATES } = __require(7);
 const { xpNeed } = __require(25);
 const { stageOf } = __require(26);
-const { pauseRect, playScale, overdriveBtnRect, contractRects } = __require(29);
+const { pauseRect, playScale, overdriveBtnRect, ultBtnRect, contractRects } = __require(29);
 
 function hue(h, s, l, a) {
   return 'hsla(' + (h | 0) + ',' + (s == null ? 85 : s) + '%,' + (l == null ? 60 : l) + '%,' + (a == null ? 1 : a) + ')';
@@ -8468,6 +9835,17 @@ function drawSwing(ctx, scene) {
     ctx.translate(sx, sy);
   }
   // 世界场地：下面画的全是世界坐标，镜头把它们平移到屏幕上。视野比屏幕大（zoom < 1），所以先缩小再平移
+  // 大招期间叠加短暂的电影感微缩放冲击（纯粹画面变换，不改动规则坐标）
+  let ultZoom = 1;
+  if (g.ultActive) {
+    const uk = Math.max(0, Math.min(1, g.ultActive.t / Math.max(0.01, g.ultActive.dur)));
+    ultZoom = 1 + 0.065 * Math.sin(Math.min(1, uk * 2.4) * Math.PI);
+  }
+  if (ultZoom > 1.001) {
+    ctx.translate(w / 2, h / 2);
+    ctx.scale(ultZoom, ultZoom);
+    ctx.translate(-w / 2, -h / 2);
+  }
   if (world) {
     ctx.scale(g.zoom, g.zoom);
     ctx.translate(-g.view.left, -g.view.top);
@@ -8543,8 +9921,18 @@ function drawSwing(ctx, scene) {
   scene.particles.drawText(ctx);
   drawFx(ctx, scene);
 
-  // 链条与链锤画在最上面：它们是主角
-  drawChain(ctx, scene);
+  // 满屏大招压暗背景 + 巨型法阵底盘（让亮色剑雨/雷劫/核爆瞬间炸裂）
+  if (g.ultActive) drawUltBackdrop(ctx, scene, g, s);
+
+  // 链条与链锤 / 飞剑 / 回旋战刃 / 星环圣刃画在最上面：它们是主角武器
+  if (!g.weaponType || g.weaponType === 'flail') drawChain(ctx, scene);
+  else drawAltWeapon(ctx, scene);
+
+  // 手动精准点按锁敌准星（强化「点哪打哪」手感反馈）
+  if (g.tapMarks && g.tapMarks.length) drawTapMarks(ctx, g, s);
+
+  // 满屏大招视觉实体（万剑归宗/陨锤/飓风刃/核弹/星环）
+  if (g.ultFx && g.ultFx.length) drawUltFx(ctx, scene, g, s);
 
   ctx.restore();
 
@@ -9830,80 +11218,66 @@ function drawChainShadow(ctx, ax, ay, bx, by, r, s) {
 // head 是锤头的当前位置，trail 是它最近十几帧的位置（从旧到新）
 function drawTrail(ctx, head, trail, base, od, t, effectColor) {
   if (!trail || trail.length <= 2) return;
-  // 只保留链锤真的在动的部分：从尾部起，去掉速度太慢时堆在原地的点
+  // 过滤静止时堆叠在原地的点，避免急停或慢速挥动时拖尾鼓成色块
   const pts = [head];
-  for (let i = trail.length - 1; i >= 0; i--) pts.push(trail[i]);
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const prev = pts[pts.length - 1];
+    if (Math.hypot(trail[i].x - prev.x, trail[i].y - prev.y) >= 1.5) pts.push(trail[i]);
+  }
+  if (pts.length <= 2) return;
   // 按离链锤的距离决定每一节的粗细与透明度
   const lens = [0];
   for (let i = 1; i < pts.length; i++) lens.push(lens[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
   const total = lens[lens.length - 1] || 1;
   ctx.save();
-  ctx.lineCap = 'butt';
+  ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // 每一小段用平头直线连接。圆头会让相邻两段在接缝处叠出一块亮斑。
-  // 段的两端各向外延伸一点盖住接缝，粗细按两端各自离链锤的距离取值。
-  // 先把折线抹成曲线：每一小段按 Catmull-Rom 样条再细分成若干节，
-  // 然后沿着曲线铺一条宽度逐节变化的带子。相邻两节共用同一条边，不重叠也不留缝
-  // 用不过冲的方式把折线抹圆：以每个折点为中点、相邻折点为端点的二次贝塞尔。
-  // 折点本身一定在曲线上，所以急转弯时曲线不会甩出折线之外，带子也就不会自交
+  // 先用不过冲的中点二次贝塞尔把折线抹圆，再用圆头渐变线分段绘制：
+  // 彻底消除 180° 急转/甩鞭换向时手工四边形法线翻转产生的三角尖角与折痕
   const curve = [];
-  const SUB = 6;
+  const SUB = 4;
   const kAt = i => 1 - lens[i] / total;   // 1 在链锤处，0 在尾尖
   const push = (x, y, k) => curve.push({ x, y, k });
   push(pts[0].x, pts[0].y, kAt(0));
   for (let i = 1; i < pts.length - 1; i++) {
     const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1];
-    // 从上一段的中点出发，绕过折点，到下一段的中点
     const ax = (p0.x + p1.x) / 2, ay = (p0.y + p1.y) / 2, bx = (p1.x + p2.x) / 2, by = (p1.y + p2.y) / 2;
+    const ka = (kAt(i - 1) + kAt(i)) / 2, kb = (kAt(i) + kAt(i + 1)) / 2;
     for (let j = 0; j < SUB; j++) {
       const tt = (j + 1) / SUB, u = 1 - tt;
-      push(u * u * ax + 2 * u * tt * p1.x + tt * tt * bx, u * u * ay + 2 * u * tt * p1.y + tt * tt * by, kAt(i));
+      const k = ka * (1 - tt) + kb * tt;
+      push(u * u * ax + 2 * u * tt * p1.x + tt * tt * bx, u * u * ay + 2 * u * tt * p1.y + tt * tt * by, k);
     }
   }
   const last = pts.length - 1;
   push(pts[last].x, pts[last].y, kAt(last));
-  // flame 为真时带子的边沿会抖动，看上去像火舌
+  // 按从尾到头顺序画圆头线段：急转弯处无缝圆角衔接，不会出现接缝亮斑或三角折刺
   const ribbon = (width, color, flame) => {
-    // 每一节两侧的端点：沿法线各偏移半个宽度
-    const edge = i => {
-      const a = curve[Math.max(0, i - 1)], b = curve[Math.min(curve.length - 1, i + 1)];
-      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      const wob = flame ? 1 + 0.2 * Math.sin(t * 26 + i * 0.9) : 1;
-      const hw = Math.max(0.5, width * curve[i].k * wob) / 2;
-      // 在急转弯的地方，带子的外侧会鼓出一个尖角。用转角的余弦收窄侧边，转得越急越窄
-      const inA = curve[i].x - a.x, inB = curve[i].y - a.y;
-      const outA = b.x - curve[i].x, outB = b.y - curve[i].y;
-      const la = Math.hypot(inA, inB) || 1, lb = Math.hypot(outA, outB) || 1;
-      const turn = Math.max(0.6, (inA * outA + inB * outB) / (la * lb));
-      const w = hw * turn;
-      const nx = -(b.y - a.y) / len * w, ny = (b.x - a.x) / len * w;
-      return [curve[i].x + nx, curve[i].y + ny, curve[i].x - nx, curve[i].y - ny];
-    };
-    let prev = edge(0);
-    for (let i = 1; i < curve.length; i++) {
-      const cur = edge(i);
-      if (curve[i].k > 0.02 && (curve[i].x !== curve[i - 1].x || curve[i].y !== curve[i - 1].y)) {
-        ctx.fillStyle = color((curve[i - 1].k + curve[i].k) / 2);
-        ctx.beginPath();
-        ctx.moveTo(prev[0], prev[1]); ctx.lineTo(cur[0], cur[1]); ctx.lineTo(cur[2], cur[3]); ctx.lineTo(prev[2], prev[3]);
-        ctx.closePath();
-        ctx.fill();
-      }
-      prev = cur;
+    for (let i = curve.length - 1; i > 0; i--) {
+      const a = curve[i], b = curve[i - 1];
+      const km = (a.k + b.k) / 2;
+      if (km <= 0.03) continue;
+      const wob = flame ? 1 + 0.16 * Math.sin(t * 26 + i * 0.9) : 1;
+      const w = Math.max(1, width * km * wob);
+      ctx.strokeStyle = color(km);
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
     }
   };
-  // 三遍描同一条线：光晕、橙金、白热的芯。颜色全部是暖色且饱和度高，
-  // 透明度再低也只会变淡，不会在深蓝背景上发灰。
+  // 轻微降低圆头分段叠加的不透明度，保证尾迹柔顺且不发灰过曝
   if (od) {
     // 暴走时整条拖尾变成鲜红的火焰：外层深红、中层橙红、内层亮黄
-    ribbon(base * 3.7, k => 'rgba(176,20,12,' + (0.62 * k * k).toFixed(3) + ')', true);
-    ribbon(base * 2.3, k => 'rgba(255,74,20,' + (0.9 * k * k).toFixed(3) + ')', true);
-    ribbon(base * 1.1, k => 'rgba(255,232,110,' + (1.0 * k * k * k).toFixed(3) + ')', true);
+    ribbon(base * 3.5, k => 'rgba(186,24,14,' + (0.28 * k * k).toFixed(3) + ')', true);
+    ribbon(base * 2.1, k => 'rgba(255,82,24,' + (0.48 * k * k).toFixed(3) + ')', true);
+    ribbon(base * 1.0, k => 'rgba(255,236,130,' + (0.72 * k * k * k).toFixed(3) + ')', true);
   } else {
     const rgb = hexToRgb(effectColor);
-    ribbon(base * 3.4, k => 'rgba(' + Math.round(rgb[0] * 0.72) + ',' + Math.round(rgb[1] * 0.55) + ',' + Math.round(rgb[2] * 0.55) + ',' + (0.34 * k * k).toFixed(3) + ')');
-    ribbon(base * 2.1, k => 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (0.72 * k * k).toFixed(3) + ')');
-    ribbon(base * 1.0, k => 'rgba(255,248,226,' + (1.0 * k * k * k).toFixed(3) + ')');
+    ribbon(base * 3.2, k => 'rgba(' + Math.round(rgb[0] * 0.72) + ',' + Math.round(rgb[1] * 0.55) + ',' + Math.round(rgb[2] * 0.55) + ',' + (0.18 * k * k).toFixed(3) + ')');
+    ribbon(base * 2.0, k => 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (0.40 * k * k).toFixed(3) + ')');
+    ribbon(base * 0.95, k => 'rgba(255,248,226,' + (0.68 * k * k * k).toFixed(3) + ')');
   }
   ctx.restore();
 }
@@ -10047,6 +11421,432 @@ function drawHammer(ctx, c, fromX, fromY, hammer, r, s, t, od, hot, whip, effCol
   ctx.restore();
 }
 
+// ---- 新武器绘制：青霄飞剑 / 回旋战刃 / 星环圣刃 ----
+function drawAltWeapon(ctx, scene) {
+  const g = scene.game;
+  const s = playScale(scene.app);
+  const t = num(scene.t, 0);
+  const od = g.overdrive > 0;
+  if (g.weaponType === 'sword') drawSwordWeapon(ctx, scene, g, s, t, od);
+  else if (g.weaponType === 'boomerang') drawBoomerangWeapon(ctx, scene, g, s, t, od);
+  else if (g.weaponType === 'orbit') drawOrbitWeapon(ctx, scene, g, s, t, od);
+  else if (g.weaponType === 'beam') drawBeamWeapon(ctx, scene, g, s, t, od);
+  else if (g.weaponType === 'drone') drawDroneWeapon(ctx, scene, g, s, t, od);
+  else if (g.weaponType === 'mine') drawMineWeapon(ctx, scene, g, s, t, od);
+}
+
+function drawSpriteWeapon(ctx, img, x, y, ang, size, spinOffset) {
+  const hw = img.width || 1, hh = img.height || 1;
+  const k = size / Math.max(hw, hh);
+  const dw = hw * k, dh = hh * k;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang + (spinOffset || 0));
+  ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+  ctx.restore();
+}
+
+function drawSwordBlade(ctx, x, y, ang, len, col, glow, od) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  // 灵气发光晕
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const rg = ctx.createRadialGradient(len * 0.1, 0, len * 0.08, len * 0.1, 0, len * 0.9);
+  rg.addColorStop(0, od ? 'rgba(255,220,110,0.85)' : glow);
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rg;
+  ctx.beginPath(); ctx.arc(len * 0.1, 0, len * 0.9, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // 剑身（修长双刃晶体飞剑）
+  const bladeCol = od ? '#ff7c3a' : col;
+  ctx.fillStyle = bladeCol;
+  ctx.strokeStyle = '#0e192a';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(len * 0.85, 0);
+  ctx.lineTo(-len * 0.18, -len * 0.19);
+  ctx.lineTo(-len * 0.34, 0);
+  ctx.lineTo(-len * 0.18, len * 0.19);
+  ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  // 白亮剑脊高光
+  ctx.strokeStyle = '#f8ffff';
+  ctx.lineWidth = Math.max(1.2, len * 0.07);
+  ctx.beginPath(); ctx.moveTo(-len * 0.24, 0); ctx.lineTo(len * 0.72, 0); ctx.stroke();
+  // 金色护手与剑柄
+  ctx.fillStyle = '#ffe27a';
+  roundRect(ctx, -len * 0.32, -len * 0.26, len * 0.12, len * 0.52, 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#40260a'; ctx.lineWidth = Math.max(2, len * 0.11); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-len * 0.33, 0); ctx.lineTo(-len * 0.62, 0); ctx.stroke();
+  ctx.fillStyle = '#68f2e8';
+  ctx.beginPath(); ctx.arc(-len * 0.66, 0, Math.max(2, len * 0.09), 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawSwordWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_sword');
+  // 环绕待命飞剑
+  for (let i = 0; i < (g.orbitBlades || []).length; i++) {
+    const b = g.orbitBlades[i];
+    const bob = Math.sin(t * 5 + i * 1.4) * 2.5 * s;
+    const len = 26 * s * Math.min(1.5, g.projScale || 1);
+    if (img) drawSpriteWeapon(ctx, img, b.x, b.y + bob, b.a, len * 1.15, Math.PI / 4);
+    else drawSwordBlade(ctx, b.x, b.y + bob, b.a, 18 * s * Math.min(1.5, g.projScale || 1), '#7ef9f0', 'rgba(88,242,230,0.45)', od);
+  }
+  // 飞射中的飞剑与剑气拖尾（手动绝杀剑更大更亮带金青双重辉光）
+  for (const p of (g.projectiles || [])) {
+    if (p.trail && p.trail.length > 2) {
+      drawTrail(ctx, p, p.trail, (p.r || 13) * (p.empowered ? 0.72 : 0.45), od, t, p.empowered ? '#8efff6' : '#58a8c0');
+    }
+    const len = (p.empowered ? 31 : 21) * s * Math.min(1.6, g.projScale || 1);
+    if (p.state === 'spin') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = od ? 'rgba(255,214,96,0.85)' : p.empowered ? 'rgba(255,226,122,0.92)' : 'rgba(104,242,232,0.6)';
+      ctx.lineWidth = (p.empowered ? 4 : 2.2) * s;
+      ctx.beginPath(); ctx.arc(p.x, p.y, len * 0.96, p.ang, p.ang + Math.PI * 1.45); ctx.stroke();
+      ctx.restore();
+    }
+    if (img) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const rg = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, len * (p.empowered ? 1.15 : 0.75));
+      rg.addColorStop(0, od || p.empowered ? 'rgba(255,228,136,0.62)' : 'rgba(104,242,232,0.28)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(p.x, p.y, len * (p.empowered ? 1.15 : 0.75), 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawSpriteWeapon(ctx, img, p.x, p.y, p.ang, len * 1.72, Math.PI / 4);
+    } else {
+      drawSwordBlade(ctx, p.x, p.y, p.ang, len, p.empowered ? '#a8fff8' : '#78b8c8', p.empowered ? 'rgba(104,242,232,0.78)' : 'rgba(104,242,232,0.3)', od);
+    }
+  }
+}
+
+function drawGlaiveBlade(ctx, x, y, spin, r, od) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(spin);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const rg = ctx.createRadialGradient(0, 0, r * 0.15, 0, 0, r * 1.45);
+  rg.addColorStop(0, od ? 'rgba(255,96,38,0.65)' : 'rgba(255,217,102,0.52)');
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rg;
+  ctx.beginPath(); ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // 三弧弯月回旋战刃
+  for (let i = 0; i < 3; i++) {
+    ctx.save();
+    ctx.rotate(i * (Math.PI * 2 / 3));
+    ctx.fillStyle = od ? '#ff7c3a' : '#ffe27a';
+    ctx.strokeStyle = '#2c1808'; ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.25);
+    ctx.quadraticCurveTo(r * 0.92, -r * 0.72, r * 1.08, r * 0.28);
+    ctx.quadraticCurveTo(r * 0.52, -r * 0.08, 0, r * 0.18);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#4f2c08'; ctx.lineWidth = 1.8; ctx.stroke();
+  ctx.restore();
+}
+
+function drawBoomerangWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_glaive');
+  const ready = Math.max(0, (g.boomerangMax || 1) - (g.projectiles || []).length);
+  if (ready > 0) {
+    const a = t * 2.2;
+    for (let i = 0; i < ready; i++) {
+      const ang = a + i * (Math.PI * 2 / ready);
+      const rx = g.pivot.x + Math.cos(ang) * 32 * s, ry = g.pivot.y + Math.sin(ang) * 32 * s;
+      if (img) drawSpriteWeapon(ctx, img, rx, ry, t * 8, 28 * s, 0);
+      else drawGlaiveBlade(ctx, rx, ry, t * 8, 12 * s, od);
+    }
+  }
+  for (const b of (g.projectiles || [])) {
+    if (b.trail && b.trail.length > 2) {
+      drawTrail(ctx, b, b.trail, (b.r || 22) * 0.65, od, t, '#ffd966');
+    }
+    if (b.state === 'hover' && b.vortex) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(216,191,255,0.68)';
+      ctx.lineWidth = 2.6 * s;
+      for (let k = 0; k < 3; k++) {
+        const a0 = t * 9 + k * (Math.PI * 2 / 3);
+        ctx.beginPath(); ctx.arc(b.x, b.y, (36 + k * 20) * s, a0, a0 + 1.5); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (img) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const rg = ctx.createRadialGradient(b.x, b.y, 2, b.x, b.y, b.r * 1.45);
+      rg.addColorStop(0, od ? 'rgba(255,96,38,0.5)' : 'rgba(255,217,102,0.42)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 1.45, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawSpriteWeapon(ctx, img, b.x, b.y, b.spin, b.r * 2.55, 0);
+    } else {
+      drawGlaiveBlade(ctx, b.x, b.y, b.spin, b.r * 0.96, od);
+    }
+  }
+}
+
+function drawOrbitWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_orbit');
+  const blades = g.orbitBlades || [];
+  // ★3 觉醒滞留雷暴残环
+  for (const rg of (g.orbitRings || [])) {
+    const a = Math.max(0, rg.life / Math.max(0.01, rg.maxLife));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = a * 0.85;
+    ctx.strokeStyle = '#68d4ff';
+    ctx.lineWidth = 4 * s;
+    ctx.beginPath(); ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6 * s;
+    ctx.setLineDash([10 * s, 8 * s]); ctx.lineDashOffset = -t * 80;
+    ctx.beginPath(); ctx.arc(rg.x, rg.y, rg.r * 0.96, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  if (blades.length) {
+    ctx.save();
+    ctx.strokeStyle = od ? 'rgba(255,140,60,0.45)' : 'rgba(120,216,255,0.34)';
+    ctx.lineWidth = (g.orbitExpand > 0.2 ? 3.5 : 1.5) * s;
+    ctx.setLineDash([8 * s, 6 * s]); ctx.lineDashOffset = -t * 40;
+    ctx.beginPath(); ctx.arc(g.pivot.x, g.pivot.y, blades[0].rad || 80 * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    for (const b of blades) {
+      if (img) drawSpriteWeapon(ctx, img, b.x, b.y, b.a, b.r * 2.5, 0);
+      else drawSwordBlade(ctx, b.x, b.y, b.a, b.r * 1.45, '#8ee8ff', 'rgba(110,200,255,0.58)', od);
+    }
+  }
+}
+
+function drawBeamWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_staff');
+  const p = g.pivot;
+  const aim = scene.altTouch
+    ? Math.atan2((g.view.top + scene.altTouch.y / g.zoom) - p.y, (g.view.left + scene.altTouch.x / g.zoom) - p.x)
+    : (g.beams && g.beams.length ? Math.atan2(g.beams[0].y2 - g.beams[0].y1, g.beams[0].x2 - g.beams[0].x1) : -Math.PI / 2);
+  // 浮在主角侧前方的苍穹雷杖
+  const sx = p.x + Math.cos(aim) * 26 * s, sy = p.y + Math.sin(aim) * 26 * s;
+  if (img) {
+    drawSpriteWeapon(ctx, img, sx, sy, aim, 38 * s, Math.PI / 4);
+  } else {
+    ctx.save(); ctx.translate(sx, sy); ctx.rotate(aim);
+    ctx.strokeStyle = '#9c6626'; ctx.lineWidth = 4 * s; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-14 * s, 0); ctx.lineTo(10 * s, 0); ctx.stroke();
+    ctx.fillStyle = od ? '#ff9e4a' : '#64d8ff';
+    ctx.beginPath(); ctx.arc(12 * s, 0, 6.5 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  // 高压穿透雷光束（三层叠加 + 电弧锯齿）
+  for (const bm of (g.beams || [])) {
+    const k = Math.max(0, bm.life / Math.max(0.01, bm.maxLife));
+    const colOuter = bm.od ? 'rgba(255,96,38,' : 'rgba(56,168,255,';
+    const colMid = bm.od ? 'rgba(255,220,100,' : 'rgba(130,240,255,';
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = colOuter + (0.55 * k).toFixed(2) + ')';
+    ctx.lineWidth = bm.w * (0.9 + (1 - k) * 0.45);
+    ctx.beginPath(); ctx.moveTo(bm.x1, bm.y1); ctx.lineTo(bm.x2, bm.y2); ctx.stroke();
+    ctx.strokeStyle = colMid + (0.85 * k).toFixed(2) + ')';
+    ctx.lineWidth = bm.w * 0.52 * k;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.95 * k).toFixed(2) + ')';
+    ctx.lineWidth = Math.max(2, bm.w * 0.22 * k);
+    ctx.stroke();
+    // 缠绕电弧折线
+    const segs = 10;
+    ctx.strokeStyle = colMid + (0.9 * k).toFixed(2) + ')';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath();
+    ctx.moveTo(bm.x1, bm.y1);
+    const nx = -(bm.y2 - bm.y1) / (Math.hypot(bm.x2 - bm.x1, bm.y2 - bm.y1) || 1);
+    const ny = (bm.x2 - bm.x1) / (Math.hypot(bm.x2 - bm.x1, bm.y2 - bm.y1) || 1);
+    for (let i = 1; i < segs; i++) {
+      const f = i / segs;
+      const jit = Math.sin(t * 90 + i * 7.3) * bm.w * 0.42;
+      ctx.lineTo(bm.x1 + (bm.x2 - bm.x1) * f + nx * jit, bm.y1 + (bm.y2 - bm.y1) * f + ny * jit);
+    }
+    ctx.lineTo(bm.x2, bm.y2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // 天罚落雷：优先叠加 Gemini 手绘雷霆柱贴图，缺图回退程序化折线
+  const boltImg = assetOf(scene, 'vfx_ult_lightning');
+  for (const st of (g.skyStrikes || [])) {
+    const k = Math.max(0, st.life / Math.max(0.01, st.maxLife));
+    const seed = num(st.seed, st.x * 0.13);
+    const h = (st.big ? 540 : 320) * s;
+    if (boltImg && boltImg.width > 0) {
+      const flip = (Math.floor(Math.abs(seed)) % 2 === 0) ? 1 : -1;
+      const bw = h * (boltImg.width / boltImg.height) * (st.big ? 0.88 : 0.72);
+      const scaleX = 0.85 + (1 - k) * 0.32;
+      ctx.save();
+      ctx.translate(st.x, st.y);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.min(0.68, k * 0.78);
+      ctx.scale(flip * scaleX, 1);
+      ctx.drawImage(boltImg, -bw / 2, -h * 0.92, bw, h);
+      ctx.restore();
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const rg = ctx.createRadialGradient(st.x, st.y, 4 * s, st.x, st.y, (st.big ? 78 : 50) * s);
+      rg.addColorStop(0, 'rgba(200,245,255,' + (0.36 * k).toFixed(2) + ')');
+      rg.addColorStop(0.5, 'rgba(62,172,255,' + (0.20 * k).toFixed(2) + ')');
+      rg.addColorStop(1, 'rgba(30,90,220,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(st.x, st.y, (st.big ? 78 : 50) * s, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(130,226,255,' + (0.42 * k).toFixed(2) + ')';
+      ctx.lineWidth = (st.big ? 2.2 : 1.6) * s;
+      ctx.beginPath(); ctx.arc(st.x, st.y, ((st.big ? 30 : 20) + (1 - k) * (st.big ? 58 : 32)) * s, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    } else {
+      const pts = [];
+      const segs = st.big ? 11 : 7;
+      for (let i = 0; i <= segs; i++) {
+        const f = i / segs;
+        const jit = i === 0 || i === segs ? 0 : Math.sin(seed * 3.1 + i * 5.7 + t * 28) * (st.big ? 28 : 16) * s;
+        pts.push({ x: st.x + jit, y: st.y - h * (1 - f) });
+      }
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.beginPath();
+      pts.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+      ctx.strokeStyle = 'rgba(72,186,255,' + (0.62 * k).toFixed(2) + ')';
+      ctx.lineWidth = (st.big ? 20 : 12) * s * k;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(155,240,255,' + (0.9 * k).toFixed(2) + ')';
+      ctx.lineWidth = (st.big ? 8 : 5) * s * k;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,' + k.toFixed(2) + ')';
+      ctx.lineWidth = (st.big ? 3.5 : 2.2) * s * k;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+function drawDroneWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_drone');
+  // 战术集火信标圈
+  if (g.focusMark) {
+    const fm = g.focusMark;
+    const pulse = 0.5 + Math.sin(t * 10) * 0.5;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(124,232,255,' + (0.5 + pulse * 0.45).toFixed(2) + ')';
+    ctx.lineWidth = 2.2 * s;
+    ctx.setLineDash([7 * s, 6 * s]); ctx.lineDashOffset = -t * 45;
+    ctx.beginPath(); ctx.arc(fm.x, fm.y, fm.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(fm.x - 10 * s, fm.y); ctx.lineTo(fm.x + 10 * s, fm.y);
+    ctx.moveTo(fm.x, fm.y - 10 * s); ctx.lineTo(fm.x, fm.y + 10 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // 追踪冰爆导弹爆炸环
+  for (const sw of (g.shockwaves || [])) {
+    const k = Math.max(0, sw.life / Math.max(0.01, sw.maxLife));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = sw.color || '#68d4ff';
+    ctx.globalAlpha = k * 0.9;
+    ctx.lineWidth = (5 + (1 - k) * 5) * s;
+    ctx.beginPath(); ctx.arc(sw.x, sw.y, sw.r * (0.4 + (1 - k) * 0.6), 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  // 子弹与冰爆导弹
+  for (const sh of (g.droneShots || [])) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = sh.missile ? 'rgba(160,242,255,0.95)' : 'rgba(104,212,255,0.85)';
+    ctx.lineWidth = (sh.missile ? 5 : 3.2) * s; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(sh.px, sh.py); ctx.lineTo(sh.x, sh.y); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(sh.x, sh.y, sh.r * (sh.missile ? 0.85 : 0.72), 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  // 浮游炮机身
+  for (const dr of (g.drones || [])) {
+    const bob = Math.sin(t * 6 + dr.a) * 2.5 * s;
+    if (img) {
+      drawSpriteWeapon(ctx, img, dr.x, dr.y + bob, dr.a, 34 * s, 0);
+    } else {
+      ctx.save();
+      ctx.translate(dr.x, dr.y + bob); ctx.rotate(dr.a);
+      ctx.fillStyle = od ? '#ff9e4a' : '#7ce8ff';
+      ctx.strokeStyle = '#101b30'; ctx.lineWidth = 1.8 * s;
+      ctx.beginPath();
+      ctx.moveTo(12 * s, 0); ctx.lineTo(-8 * s, -9 * s); ctx.lineTo(-4 * s, 0); ctx.lineTo(-8 * s, 9 * s); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(2 * s, 0, 3 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+}
+
+function drawMineWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_mine');
+  // ★3 燃烧焦土区
+  for (const f of (g.mineFires || [])) {
+    const k = Math.max(0, f.life / Math.max(0.01, f.maxLife));
+    const fg = ctx.createRadialGradient(f.x, f.y, f.r * 0.1, f.x, f.y, f.r);
+    fg.addColorStop(0, 'rgba(255,160,56,' + (0.45 * k).toFixed(2) + ')');
+    fg.addColorStop(0.65, 'rgba(255,70,24,' + (0.28 * k).toFixed(2) + ')');
+    fg.addColorStop(1, 'rgba(255,40,12,0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
+  }
+  // 震荡波扩散环
+  for (const sw of (g.shockwaves || [])) {
+    const k = Math.max(0, sw.life / Math.max(0.01, sw.maxLife));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = sw.color || '#ff8a4c';
+    ctx.globalAlpha = k * 0.92;
+    ctx.lineWidth = (6 + (1 - k) * 4) * s;
+    ctx.beginPath(); ctx.arc(sw.x, sw.y, sw.r * (0.25 + (1 - k) * 0.8), 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  // 已部署感应地雷
+  for (const m of (g.mines || [])) {
+    const armed = !(m.arm > 0);
+    const pulse = 0.5 + Math.sin(t * (armed ? 10 : 4) + m.x) * 0.5;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,120,64,' + (0.24 + pulse * 0.3).toFixed(2) + ')';
+    ctx.lineWidth = 1.4 * s;
+    ctx.setLineDash([5 * s, 5 * s]);
+    ctx.beginPath(); ctx.arc(m.x, m.y, m.trigR, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    if (img) {
+      drawSpriteWeapon(ctx, img, m.x, m.y, 0, 34 * s * Math.min(1.5, g.projScale || 1), 0);
+    } else {
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.fillStyle = od ? '#ffb03a' : '#42363c';
+      ctx.strokeStyle = '#181014'; ctx.lineWidth = 2 * s;
+      ctx.beginPath(); ctx.arc(0, 0, m.r * 0.85, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = pulse > 0.5 ? '#ff5a36' : '#ffe27a';
+      ctx.beginPath(); ctx.arc(0, 0, m.r * 0.38, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+}
+
 // 链锤的程序化画法：短刺先画，铁球盖住它们的根部；铁球上几颗铆钉，右上角一道高光
 function drawHammerBall(ctx, c, r) {
   ctx.fillStyle = '#3b4048';
@@ -10125,7 +11925,7 @@ function drawSwingHud(ctx, scene) {
   const waveText = g.mode === 'goldrush'
     ? ('剩 ' + Math.max(0, num(g.rushTimer, 0)).toFixed(1) + 's')
     : g.mode === 'bossrush'
-      ? ('首领 ' + Math.min(g.bossRushTotal || 4, (g.bossRushIdx || 0) + 1) + '/' + (g.bossRushTotal || 4))
+      ? ('首领 ' + Math.min(g.bossRushTotal || BOSS_DEFS.length, (g.bossRushIdx || 0) + 1) + '/' + (g.bossRushTotal || BOSS_DEFS.length))
       : ('第 ' + g.wave + ' 波');
   ctx.fillText(waveText, side, y1 + 10 * s);
   const waveRight = side + ctx.measureText(waveText).width;
@@ -10171,7 +11971,8 @@ function drawSwingHud(ctx, scene) {
   // 暴走槽：压在状态栏下沿的一道细条。攒满后变成鲜红色的倒计时
   const ow = Math.min(w * 0.42, 170 * s), ox = (w - ow) / 2, oyBar = topH - 13 * s;
   const od = g.overdrive > 0;
-  const ratio = Math.max(0, Math.min(1, od ? g.overdrive / SWING.overdriveTime : (g.charge || 0) / 100));
+  const odMax = Math.max(SWING.overdriveTime, g.overdriveDur || SWING.overdriveTime);
+  const ratio = Math.max(0, Math.min(1, od ? g.overdrive / odMax : (g.charge || 0) / 100));
   ctx.fillStyle = 'rgba(8,11,32,0.78)';
   roundRect(ctx, ox, oyBar, ow, 6 * s, 3 * s); ctx.fill();
   if (ratio > 0.01) {
@@ -10188,31 +11989,33 @@ function drawSwingHud(ctx, scene) {
   ctx.textAlign = 'left';
   ctx.fillText(String(g.overdrives || 0), ox + ow + 6 * s, oyBar + 3 * s + 1);
 
-  // 每日挑战 / 好友挑战：场地左上角的一枚小标签；好友挑战在右上角显示要超过的波次
+  // 每日挑战 / 好友挑战：场地左上角的一枚小标签；好友挑战在右上角显示要超过的波次；有 Boss 时下移避开血条
+  const hasBossBar = (g.shots || []).some(sh => sh.boss && !sh.dead);
+  const pillY = hud.top + (hasBossBar ? 46 : 10) * s;
   if (scene.modeLabel) {
     ctx.font = font(11 * s, 800);
     const tw = ctx.measureText(scene.modeLabel).width + 18 * s;
-    const ty = hud.top + 10 * s, tx = hud.left + 6 * s;
+    const tx = hud.left + 6 * s;
     ctx.fillStyle = 'rgba(8,11,32,0.78)';
-    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.fill();
+    roundRect(ctx, tx, pillY, tw, 22 * s, 11 * s); ctx.fill();
     ctx.strokeStyle = 'rgba(243,207,109,0.55)'; ctx.lineWidth = 1;
-    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.stroke();
+    roundRect(ctx, tx, pillY, tw, 22 * s, 11 * s); ctx.stroke();
     ctx.fillStyle = C.brassLight;
     ctx.textAlign = 'left';
-    ctx.fillText(scene.modeLabel, tx + 9 * s, ty + 11 * s + 1);
+    ctx.fillText(scene.modeLabel, tx + 9 * s, pillY + 11 * s + 1);
   }
   if (scene.target > 0) {
     const txt = scene.targetPassed ? '已超过好友' : '目标 第 ' + scene.target + ' 波';
     ctx.font = font(11 * s, 800);
     const tw = ctx.measureText(txt).width + 18 * s;
-    const ty = hud.top + 10 * s, tx = hud.right - 6 * s - tw;
+    const tx = hud.right - 6 * s - tw;
     ctx.fillStyle = 'rgba(8,11,32,0.78)';
-    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.fill();
+    roundRect(ctx, tx, pillY, tw, 22 * s, 11 * s); ctx.fill();
     ctx.strokeStyle = scene.targetPassed ? 'rgba(111,214,107,0.8)' : 'rgba(255,107,94,0.7)'; ctx.lineWidth = 1;
-    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.stroke();
+    roundRect(ctx, tx, pillY, tw, 22 * s, 11 * s); ctx.stroke();
     ctx.fillStyle = scene.targetPassed ? C.hpGreen : '#ff9a8a';
     ctx.textAlign = 'left';
-    ctx.fillText(txt, tx + 9 * s, ty + 11 * s + 1);
+    ctx.fillText(txt, tx + 9 * s, pillY + 11 * s + 1);
   }
 }
 
@@ -10492,12 +12295,19 @@ function drawOffscreenRadar(ctx, scene, hudTop, s) {
 function drawResumeHint(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
-  if (scene.touch || scene.overlay || g.state !== 'aim' || !(scene.resumeHint > 0)) return;
+  if (scene.touch || scene.overlay || g.ultActive || g.state !== 'aim' || !(scene.resumeHint > 0)) return;
   const s = playScale(app);
   const alpha = Math.min(1, scene.resumeHint / 0.4) * (0.75 + Math.sin(num(scene.t, 0) * 5) * 0.25);
   ctx.save();
   ctx.globalAlpha = alpha;
-  outlinedText(ctx, '按住屏幕，继续抡链锤', app.w / 2, screenRect(scene).bottom - 54 * s, 17 * s, C.brassLight, { line: 4 * s });
+  const hintTxt = g.weaponType === 'sword' ? '点按屏幕，发射飞剑'
+    : g.weaponType === 'boomerang' ? '点按屏幕，掷出战刃'
+      : g.weaponType === 'orbit' ? '走位割草，点按扩环雷暴'
+        : g.weaponType === 'beam' ? '点按发射雷光束，按住扫射'
+          : g.weaponType === 'drone' ? '点按标记集火，拖动走位'
+            : g.weaponType === 'mine' ? '点按布雷，点自身震荡引爆'
+              : '按住屏幕，继续抡链锤';
+  outlinedText(ctx, hintTxt, app.w / 2, screenRect(scene).bottom - 54 * s, 17 * s, C.brassLight, { line: 4 * s });
   ctx.restore();
 }
 
@@ -10535,20 +12345,46 @@ function drawClearBanner(ctx, scene) {
 // 摇杆全程被手指压着，指尖周围只要能看出中心和推了多远就行，底下的僵尸必须透得出来。
 // 各档透明度的实测（对比度、遮挡）见 PROGRESS.md 的「摇杆透明度」一节。
 const STICK_LOOK = {
-  fade: 0.18,                    // 按下后从全透明淡入的秒数
-  base: [255, 243, 214, 0.05],   // 底座圆盘：一层很淡的暖色纱，几乎不改底下的画面（实测改动约 16 个色阶）
-  ring: [243, 207, 109, 0.85],   // 底座外圈：摇杆靠它认出来（实测与地面对比 5.5~7:1）
-  inner: [255, 243, 214, 0.12],  // 内圈：死区的范围
-  limit: [255, 243, 214, 0.7],   // 推杆到头时的高亮弧
-  knob: [243, 207, 109, 0.66],   // 推杆
-  edge: [60, 36, 6, 0.5],        // 推杆描边
-  shine: [255, 250, 232, 0.4],   // 推杆高光
+  fade: 0.16,                    // 按下后从全透明淡入的秒数
+  base: [255, 243, 214, 0.03],   // 底座圆盘：轻薄不遮挡战场
+  ring: [243, 207, 109, 0.50],   // 底座外圈：轻量化避免抢镜
+  inner: [255, 243, 214, 0.07],  // 内圈：死区的范围
+  limit: [255, 243, 214, 0.55],  // 推杆到头时的高亮弧
+  knob: [243, 207, 109, 0.42],   // 推杆
+  edge: [60, 36, 6, 0.30],       // 推杆描边
+  shine: [255, 250, 232, 0.28],  // 推杆高光
 };
 const stickColor = c => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + c[3] + ')';
 
 // 摇杆：底座在手指按下的位置，推杆跟着手指走（夹在底座的圆里）。半透明，画在手指下面，不挡战场
 function drawStick(ctx, scene) {
   const st = scene.stick;
+  const alt = scene.altTouch;
+  if (alt && !scene.overlay && scene.game && scene.game.weaponType !== 'flail') {
+    const s = playScale(scene.app);
+    const col = scene.game.weaponType === 'sword' ? 'rgba(104,242,232,0.75)' : scene.game.weaponType === 'boomerang' ? 'rgba(255,217,102,0.75)' : scene.game.weaponType === 'beam' ? 'rgba(100,216,255,0.8)' : scene.game.weaponType === 'drone' ? 'rgba(124,232,255,0.8)' : scene.game.weaponType === 'mine' ? 'rgba(255,138,76,0.82)' : 'rgba(120,184,255,0.75)';
+    ctx.save();
+    if (alt.dragged && scene.control !== 'direct') {
+      const R = SWING.stickRadius * s;
+      const dx = alt.x - alt.sx, dy = alt.y - alt.sy;
+      const len = Math.hypot(dx, dy) || 1;
+      const kx = alt.sx + (len > R ? dx / len * R : dx);
+      const ky = alt.sy + (len > R ? dy / len * R : dy);
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.8 * s;
+      ctx.beginPath(); ctx.arc(alt.sx, alt.sy, R, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(kx, ky, 10 * s, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.globalAlpha = alt.dragged ? 0.55 : 0.85;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.8 * s;
+      ctx.beginPath(); ctx.arc(alt.x, alt.y, 11 * s, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(alt.x, alt.y, 2.8 * s, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
   if (!st || scene.overlay) return;
   const s = playScale(scene.app);
   const R = SWING.stickRadius * s;
@@ -10589,6 +12425,7 @@ function drawStick(ctx, scene) {
 function drawSwingGuide(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
+  if (g && g.ultActive) return;
   const s = playScale(app);
   const bw = app.w * 0.8, bh = 96 * s;
   // 放在场地上方：那里是空的，不会挡住链锤、链条和脑子
@@ -10598,14 +12435,16 @@ function drawSwingGuide(ctx, scene) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = C.brassLight;
   ctx.font = font(17 * s, 900);
+  const wInfo = WEAPON_TYPES[g.weaponType || 'flail'] || WEAPON_TYPES.flail;
   const stick = scene.control === 'stick';
-  ctx.fillText(stick ? '按住屏幕，推摇杆抡起链锤' : '按住屏幕画圈，把链锤抡起来', app.w / 2, by + 30 * s);
+  const isAlt = g.weaponType && g.weaponType !== 'flail';
+  ctx.fillText(isAlt ? wInfo.guide1 : (stick ? wInfo.guide1 : '按住屏幕画圈，把链锤抡起来'), app.w / 2, by + 30 * s);
   ctx.fillStyle = C.cream;
   ctx.font = font(13 * s, 400);
-  ctx.fillText(stick ? '转圈是原地抡，一直往一边推会带着脑子走' : '甩得越快越痛。别让僵尸碰到中间的脑子', app.w / 2, by + 58 * s);
+  ctx.fillText(isAlt ? wInfo.guide2 : (stick ? wInfo.guide2 : '甩得越快越痛。别让僵尸碰到中间的脑子'), app.w / 2, by + 58 * s);
   ctx.fillStyle = C.creamDim;
   ctx.font = font(12 * s, 400);
-  ctx.fillText(stick ? '甩得越快越痛，别让僵尸碰到脑子' : '一只被打爆会炸飞旁边的，连得越多金币越多', app.w / 2, by + 79 * s);
+  ctx.fillText(isAlt ? wInfo.guide3 : (stick ? wInfo.guide3 : '一只被打爆会炸飞旁边的，连得越多金币越多'), app.w / 2, by + 79 * s);
 }
 
 // 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出
@@ -10617,6 +12456,22 @@ function drawFingerHint(ctx, scene) {
   const app = scene.app;
   const s = playScale(app);
   const stick = scene.control === 'stick';
+  const isTapWeapon = g.weaponType === 'sword' || g.weaponType === 'boomerang' || g.weaponType === 'beam' || g.weaponType === 'drone' || g.weaponType === 'mine';
+  if (isTapWeapon) {
+    if (scene.altTouch) return;
+    const tx = app.w * 0.68, ty = app.h * 0.42;
+    const pulse = (num(scene.t, 0) * 1.4) % 1;
+    ctx.save();
+    ctx.globalAlpha = fade * (1 - pulse);
+    ctx.strokeStyle = g.weaponType === 'sword' ? '#68f2e8' : '#ffd966';
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath(); ctx.arc(tx, ty, (10 + pulse * 32) * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = fade * 0.85;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(tx, ty, 7 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    return;
+  }
   if (stick && scene.stick) return;
   const cx = stick ? app.w / 2 : (g.pivot.x - (g.world ? g.view.left : 0)) * (g.world ? g.zoom : 1);
   const cy = stick ? app.h - app.safeBottom - 150 * s : (g.pivot.y - (g.world ? g.view.top : 0)) * (g.world ? g.zoom : 1);
@@ -10657,7 +12512,8 @@ function drawPlayToast(ctx, scene) {
   const t = scene.toast;
   if (!t) return;
   const s = playScale(app);
-  const a = t.t < 0.2 ? t.t / 0.2 : t.t > 1.5 ? Math.max(0, (2 - t.t) / 0.5) : 1;
+  const dur = t.big ? 2.6 : 2.0;
+  const a = t.t < 0.2 ? t.t / 0.2 : t.t > dur - 0.5 ? Math.max(0, (dur - t.t) / 0.5) : 1;
   const rise = Math.min(1, t.t / 0.3);
   ctx.save();
   ctx.globalAlpha = a;
@@ -10682,9 +12538,11 @@ function drawPlayToast(ctx, scene) {
   ctx.fillText(t.text, app.w / 2, y);
   // 第二行：关卡机关、波次事件这类说明，用小一号的字放在主提示下面
   if (t.sub) {
-    const subSize = Math.max(15 * s, size * 0.46);
-    const sy = y + size * 0.52 + subSize * 0.75;
+    let subSize = Math.max(15 * s, size * 0.46);
     ctx.font = font(subSize, 800);
+    const subW = ctx.measureText(t.sub).width;
+    if (subW > maxW && subW > 0) { subSize *= maxW / subW; ctx.font = font(subSize, 800); }
+    const sy = y + size * 0.52 + subSize * 0.75;
     ctx.lineWidth = Math.max(4, subSize * 0.26);
     ctx.strokeText(t.sub, app.w / 2, sy);
     ctx.fillStyle = '#fff3d6';
@@ -10777,6 +12635,585 @@ function drawOverdriveBtn(ctx, scene) {
   ctx.restore();
 }
 
+// 手动点按落点精准锁敌准星（强化「点哪打哪」视觉回报）
+function drawTapMarks(ctx, g, s) {
+  for (const m of g.tapMarks) {
+    const k = Math.max(0, Math.min(1, m.t / Math.max(0.01, m.dur)));
+    const alpha = 1 - k;
+    const rad = (24 - k * 10) * s;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha * 0.95;
+    ctx.strokeStyle = m.color || '#68f2e8';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath(); ctx.arc(m.x, m.y, Math.max(4, rad), 0, Math.PI * 2); ctx.stroke();
+    const len = 10 * s;
+    ctx.beginPath();
+    ctx.moveTo(m.x - rad - 3 * s, m.y); ctx.lineTo(m.x - rad + len * 0.5, m.y);
+    ctx.moveTo(m.x + rad - len * 0.5, m.y); ctx.lineTo(m.x + rad + 3 * s, m.y);
+    ctx.moveTo(m.x, m.y - rad - 3 * s); ctx.lineTo(m.x, m.y - rad + len * 0.5);
+    ctx.moveTo(m.x, m.y + rad - len * 0.5); ctx.lineTo(m.x, m.y + rad + 3 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// 大招专属艺术氛围层：融合 Gemini 手绘高光 VFX 法阵/星河/风暴/冰霜 + 动态光影粒子
+function drawUltBackdrop(ctx, scene, g, s) {
+  const u = g.ultActive;
+  const k = Math.max(0, Math.min(1, u.t / Math.max(0.01, u.dur)));
+  const fade = k < 0.14 ? k / 0.14 : k > 0.78 ? (1 - k) / 0.22 : 1;
+  const t = num(scene.t, 0);
+  const v = g.view || g.field;
+  const vw = v.right - v.left, vh = v.bottom - v.top;
+  const vcx = (v.left + v.right) / 2, vcy = (v.top + v.bottom) / 2;
+  const cx = g.pivot.x, cy = g.pivot.y;
+
+  ctx.save();
+  ctx.setLineDash([]);
+
+  const moodMap = {
+    sword: ['rgba(4,16,24,', 'rgba(16,66,74,'],
+    flail: ['rgba(18,5,4,', 'rgba(84,22,8,'],
+    boomerang: ['rgba(16,12,4,', 'rgba(78,52,10,'],
+    orbit: ['rgba(4,8,24,', 'rgba(38,24,90,'],
+    beam: ['rgba(3,9,22,', 'rgba(14,46,92,'],
+    drone: ['rgba(4,14,24,', 'rgba(12,60,86,'],
+    mine: ['rgba(20,5,4,', 'rgba(92,24,10,'],
+  };
+  const mood = moodMap[u.id] || moodMap.sword;
+  const bg = ctx.createRadialGradient(cx, cy, 24 * s, vcx, vcy, Math.max(vw, vh) * 0.78);
+  bg.addColorStop(0, mood[1] + (0.48 * fade).toFixed(2) + ')');
+  bg.addColorStop(0.58, mood[0] + (0.76 * fade).toFixed(2) + ')');
+  bg.addColorStop(1, mood[0] + (0.88 * fade).toFixed(2) + ')');
+  ctx.fillStyle = bg;
+  ctx.fillRect(v.left - 80, v.top - 80, vw + 160, vh + 160);
+
+  ctx.globalCompositeOperation = 'lighter';
+
+  if (u.id === 'sword') {
+    const gImg = assetOf(scene, 'vfx_ult_galaxy');
+    if (gImg && gImg.width > 0) {
+      const sz = 430 * s;
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.35);
+      ctx.globalAlpha = fade * 0.24;
+      ctx.drawImage(gImg, -sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
+    }
+    for (let i = 0; i < 3; i++) {
+      const ph = (t * 0.55 + i / 3) % 1;
+      const R = (68 + ph * 310) * s;
+      ctx.strokeStyle = 'rgba(104,242,232,' + ((1 - ph) * 0.22 * fade).toFixed(3) + ')';
+      ctx.lineWidth = (2.2 - ph * 1.4) * s;
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+    }
+    for (let i = 0; i < 28; i++) {
+      const sd = i * 47.3;
+      const px = v.left + (((sd * 9.1 - t * (120 + (i % 5) * 35)) % vw) + vw) % vw;
+      const py = v.top + (((sd * 13.7 + t * (180 + (i % 4) * 40)) % vh) + vh) % vh;
+      ctx.save(); ctx.translate(px, py); ctx.rotate(0.75 + Math.sin(t * 3 + i) * 0.3);
+      ctx.fillStyle = i % 4 === 0 ? 'rgba(255,232,140,' + (0.62 * fade).toFixed(2) + ')' : 'rgba(140,255,248,' + (0.52 * fade).toFixed(2) + ')';
+      ctx.beginPath(); ctx.ellipse(0, 0, 6.5 * s, 1.4 * s, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  } else if (u.id === 'flail' || u.id === 'mine') {
+    const heat = ctx.createLinearGradient(0, v.bottom, 0, v.top);
+    heat.addColorStop(0, 'rgba(255,92,22,' + (0.40 * fade).toFixed(2) + ')');
+    heat.addColorStop(0.45, 'rgba(180,38,14,' + (0.14 * fade).toFixed(2) + ')');
+    heat.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = heat;
+    ctx.fillRect(v.left - 40, v.top - 40, vw + 80, vh + 80);
+    for (let i = 0; i < 40; i++) {
+      const sd = i * 53.7;
+      const px = v.left + (((sd * 7.3 + Math.sin(t * 2 + i) * 28) % vw) + vw) % vw;
+      const py = v.bottom - (((sd * 11.9 + t * (95 + (i % 6) * 30)) % vh) + vh) % vh;
+      const a = (0.35 + 0.52 * (0.5 + 0.5 * Math.sin(t * 9 + i))) * fade;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,238,140,' + a.toFixed(2) + ')' : 'rgba(255,110,36,' + a.toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(px, py, (1.4 + (i % 3) * 1.15) * s, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (u.id === 'boomerang') {
+    // 八荒飓风刃：Gemini 双层逆旋金色剑刃龙卷风
+    const cycImg = assetOf(scene, 'vfx_ult_cyclone');
+    if (cycImg && cycImg.width > 0) {
+      const grow = Math.min(1, k * 4.2);
+      const outerSz = (520 + Math.sin(t * 5) * 16) * s * (0.65 + 0.35 * grow);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-t * 2.5);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = fade * 0.86;
+      ctx.drawImage(cycImg, -outerSz / 2, -outerSz / 2, outerSz, outerSz);
+      ctx.restore();
+      const innerSz = (290 + Math.cos(t * 7) * 12) * s * (0.7 + 0.3 * grow);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 3.8);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fade * 0.24;
+      ctx.drawImage(cycImg, -innerSz / 2, -innerSz / 2, innerSz, innerSz);
+      ctx.restore();
+    } else {
+      ctx.save(); ctx.translate(cx, cy);
+      for (let i = 0; i < 18; i++) {
+        const layer = i / 18;
+        ctx.strokeStyle = 'rgba(255,212,96,' + (0.28 * fade).toFixed(2) + ')';
+        ctx.lineWidth = (2 + (1 - layer) * 4) * s;
+        ctx.beginPath(); ctx.arc(0, 0, (48 + layer * 265) * s, -t * 3 + i, -t * 3 + i + 0.9); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    for (let i = 0; i < 24; i++) {
+      const a = t * 4.2 + i * 0.52;
+      const rad = (90 + (i % 6) * 46) * s;
+      ctx.fillStyle = 'rgba(255,244,178,' + (0.65 * fade).toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, (1.6 + (i % 2) * 1.2) * s, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (u.id === 'orbit') {
+    // 星河陨落阵：Gemini 紫蓝星云圣剑星盘 + 漫天星辉
+    const neb1 = ctx.createRadialGradient(cx, cy, 20 * s, cx, cy, 310 * s);
+    neb1.addColorStop(0, 'rgba(130,90,255,' + (0.36 * fade).toFixed(2) + ')');
+    neb1.addColorStop(0.55, 'rgba(68,146,255,' + (0.18 * fade).toFixed(2) + ')');
+    neb1.addColorStop(1, 'rgba(20,20,80,0)');
+    ctx.fillStyle = neb1; ctx.beginPath(); ctx.arc(cx, cy, 310 * s, 0, Math.PI * 2); ctx.fill();
+    const gImg = assetOf(scene, 'vfx_ult_galaxy');
+    if (gImg && gImg.width > 0) {
+      const grow = Math.min(1, k * 4.0);
+      const sz = (545 + Math.sin(t * 3.5) * 14) * s * (0.68 + 0.32 * grow);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.65);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = fade * 0.88;
+      ctx.drawImage(gImg, -sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
+      const sz2 = 285 * s * (0.72 + 0.28 * grow);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-t * 1.15);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fade * 0.24;
+      ctx.drawImage(gImg, -sz2 / 2, -sz2 / 2, sz2, sz2);
+      ctx.restore();
+    }
+    for (let i = 0; i < 46; i++) {
+      const sd = i * 71.3;
+      const sx = v.left + (((sd * 13.1) % vw) + vw) % vw;
+      const sy = v.top + (((sd * 19.7) % vh) + vh) % vh;
+      const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * 5 + i * 1.7));
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(185,220,255,' + (tw * 0.78 * fade).toFixed(2) + ')' : 'rgba(204,162,255,' + (tw * 0.65 * fade).toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(sx, sy, (1.0 + (i % 3) * 0.9) * s, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (u.id === 'beam') {
+    const pulse = 0.5 + 0.5 * Math.sin(t * 22);
+    const sky = ctx.createLinearGradient(0, v.top - 40, 0, v.top + vh * 0.46);
+    sky.addColorStop(0, 'rgba(92,196,255,' + ((0.24 + pulse * 0.22) * fade).toFixed(2) + ')');
+    sky.addColorStop(1, 'rgba(12,32,68,0)');
+    ctx.fillStyle = sky;
+    ctx.fillRect(v.left - 40, v.top - 40, vw + 80, vh * 0.54);
+    for (let i = 0; i < 5; i++) {
+      const rx = v.left + (i / 4) * vw + Math.sin(t * 0.8 + i) * 18 * s;
+      const ry = v.top + 38 * s + (i % 2) * 28 * s;
+      const cg = ctx.createRadialGradient(rx, ry, 10 * s, rx, ry, 145 * s);
+      cg.addColorStop(0, 'rgba(150,236,255,' + ((0.18 + pulse * 0.1) * fade).toFixed(2) + ')');
+      cg.addColorStop(1, 'rgba(20,52,110,0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath(); ctx.arc(rx, ry, 145 * s, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (u.id === 'drone') {
+    // 极寒歼灭阵：Gemini 巨大旋转冰晶雪花阵 + 四角战术锁定角标
+    const fImg = assetOf(scene, 'vfx_ult_frost');
+    if (fImg && fImg.width > 0) {
+      const sz = (500 + Math.sin(t * 3) * 14) * s * (0.68 + 0.32 * Math.min(1, k * 4));
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.48);
+      ctx.globalAlpha = fade * 0.44;
+      ctx.drawImage(fImg, -sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
+    }
+    ctx.strokeStyle = 'rgba(124,232,255,' + (0.58 * fade).toFixed(2) + ')';
+    ctx.lineWidth = 2.2 * s;
+    const m = 28 * s, L = 34 * s;
+    const corners = [
+      [v.left + m, v.top + m + 75 * s, 1, 1],
+      [v.right - m, v.top + m + 75 * s, -1, 1],
+      [v.left + m, v.bottom - m - 35 * s, 1, -1],
+      [v.right - m, v.bottom - m - 35 * s, -1, -1],
+    ];
+    for (const [bx, by, dx, dy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(bx, by + dy * L); ctx.lineTo(bx, by); ctx.lineTo(bx + dx * L, by);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 24; i++) {
+      const sd = i * 61.7;
+      const fx = v.left + (((sd * 9.3 + t * 24) % vw) + vw) % vw;
+      const fy = v.top + (((sd * 14.1 + t * (40 + (i % 4) * 18)) % vh) + vh) % vh;
+      ctx.fillStyle = 'rgba(195,248,255,' + (0.48 * fade).toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(fx, fy, (1.6 + (i % 3) * 1.1) * s, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // 外缘极细速度线
+  ctx.save();
+  ctx.translate(vcx, vcy);
+  const maxR = Math.max(vw, vh) * 0.8;
+  for (let i = 0; i < 32; i++) {
+    const a = (i / 32) * Math.PI * 2 + Math.sin(t * 9 + i) * 0.02;
+    const len = (66 + ((i * 37) % 64)) * s;
+    const r0 = maxR - len;
+    ctx.strokeStyle = i % 2 === 0 ? (u.glow || '#ffffff') : (u.color || '#68f2e8');
+    ctx.globalAlpha = fade * (0.12 + (i % 3) * 0.06);
+    ctx.lineWidth = (1.0 + (i % 2) * 1.0) * s;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+    ctx.lineTo(Math.cos(a) * (maxR + 30 * s), Math.sin(a) * (maxR + 30 * s));
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.restore();
+}
+
+// 满屏大招世界空间特效：全面接入 8 张 Gemini 手绘 AAA 特效贴图（lighter 叠加，零接缝零白边）
+function drawUltFx(ctx, scene, g, s) {
+  const swordImg = assetOf(scene, 'vfx_ult_sword');
+  const slashImg = assetOf(scene, 'vfx_ult_slash');
+  const meteorImg = assetOf(scene, 'vfx_ult_meteor');
+  const frostImg = assetOf(scene, 'vfx_ult_frost');
+  const nukeImg = assetOf(scene, 'vfx_ult_nuke');
+  const glaiveImg = assetOf(scene, 'weapon_glaive');
+  const orbitImg = assetOf(scene, 'weapon_orbit');
+
+  for (const f of g.ultFx) {
+    const k = Math.max(0, Math.min(1, f.t / Math.max(0.01, f.dur)));
+    const alpha = Math.max(0, 1 - k * k);
+
+    if (f.kind === 'slash') {
+      if (slashImg && slashImg.width > 0) {
+        const len = (f.len || 160 * s) * (0.85 + k * 0.35);
+        const h = len * (slashImg.height / slashImg.width);
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate(f.ang + (k - 0.5) * 0.14);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.max(0, 1 - k * 1.05);
+        ctx.drawImage(slashImg, -len / 2, -h / 2, len, h);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.translate(f.x, f.y); ctx.rotate(f.ang);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.max(0, 1 - k);
+        ctx.fillStyle = f.color || '#68f2e8';
+        const half = (f.len || 160 * s) * 0.5;
+        ctx.beginPath(); ctx.moveTo(-half, 0); ctx.quadraticCurveTo(0, -6 * s, half, 0); ctx.quadraticCurveTo(0, 6 * s, -half, 0); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+    } else if (f.kind === 'giantSword') {
+      const glowA = k < 0.72 ? 1 : (1 - k) / 0.28;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const pw = 80 * s * glowA;
+      const pg = ctx.createLinearGradient(f.x - pw, 0, f.x + pw, 0);
+      pg.addColorStop(0, 'rgba(80,235,230,0)');
+      pg.addColorStop(0.42, 'rgba(90,235,230,' + (0.14 * glowA).toFixed(2) + ')');
+      pg.addColorStop(0.5, 'rgba(210,255,252,' + (0.24 * glowA).toFixed(2) + ')');
+      pg.addColorStop(0.58, 'rgba(90,235,230,' + (0.14 * glowA).toFixed(2) + ')');
+      pg.addColorStop(1, 'rgba(80,235,230,0)');
+      ctx.fillStyle = pg;
+      ctx.fillRect(f.x - pw, f.y - 540 * s, pw * 2, 580 * s);
+      const gg = ctx.createRadialGradient(f.x, f.y + 40 * s, 10 * s, f.x, f.y + 40 * s, 175 * s);
+      gg.addColorStop(0, 'rgba(130,248,242,' + (0.24 * glowA).toFixed(2) + ')');
+      gg.addColorStop(0.5, 'rgba(56,204,200,' + (0.12 * glowA).toFixed(2) + ')');
+      gg.addColorStop(1, 'rgba(56,204,200,0)');
+      ctx.fillStyle = gg;
+      ctx.beginPath(); ctx.arc(f.x, f.y + 40 * s, 175 * s, 0, Math.PI * 2); ctx.fill();
+      if (swordImg && swordImg.width > 0) {
+        const sh = 420 * s;
+        const sw = sh * (swordImg.width / swordImg.height);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = glowA * 0.96;
+        ctx.drawImage(swordImg, f.x - sw / 2, f.y - sh * 0.56, sw, sh);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = glowA * 0.16;
+        ctx.drawImage(swordImg, f.x - sw * 0.54, f.y - sh * 0.58, sw * 1.08, sh * 1.04);
+      }
+      ctx.restore();
+    } else if (f.kind === 'sword') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(f.x, f.y); ctx.rotate(f.ang);
+      const tLen = 148 * s;
+      const tg = ctx.createLinearGradient(-tLen, 0, 12 * s, 0);
+      tg.addColorStop(0, 'rgba(80,238,232,0)');
+      tg.addColorStop(0.62, 'rgba(104,242,232,' + (0.52 * (1 - k * 0.3)).toFixed(2) + ')');
+      tg.addColorStop(1, 'rgba(240,255,255,' + (0.85 * (1 - k * 0.2)).toFixed(2) + ')');
+      ctx.fillStyle = tg;
+      ctx.beginPath();
+      ctx.moveTo(-tLen, 0); ctx.lineTo(0, -3.2 * s); ctx.lineTo(14 * s, 0); ctx.lineTo(0, 3.2 * s);
+      ctx.closePath(); ctx.fill();
+      if (swordImg && swordImg.width > 0) {
+        ctx.rotate(-Math.PI / 2);
+        const sh = 86 * s;
+        const sw = sh * (swordImg.width / swordImg.height);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 0.94 * (1 - k * 0.15);
+        ctx.drawImage(swordImg, -sw / 2, -sh * 0.55, sw, sh);
+      }
+      ctx.restore();
+    } else if (f.kind === 'meteor') {
+      const drop = Math.max(0, 1 - k * 2.8);
+      if (k < 0.55) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const bp = 1 - k / 0.55;
+        const pw = f.r * 0.44;
+        const pg = ctx.createLinearGradient(f.x - pw, 0, f.x + pw, 0);
+        pg.addColorStop(0, 'rgba(255,100,20,0)');
+        pg.addColorStop(0.42, 'rgba(255,156,48,' + (0.36 * bp).toFixed(2) + ')');
+        pg.addColorStop(0.5, 'rgba(255,248,200,' + (0.62 * bp).toFixed(2) + ')');
+        pg.addColorStop(0.58, 'rgba(255,156,48,' + (0.36 * bp).toFixed(2) + ')');
+        pg.addColorStop(1, 'rgba(255,100,20,0)');
+        ctx.fillStyle = pg;
+        ctx.fillRect(f.x - pw, f.y - 460 * s, pw * 2, 460 * s);
+        ctx.restore();
+      }
+      if (meteorImg && meteorImg.width > 0) {
+        const size = f.r * (f.mega ? 2.15 : 2.0) * (0.45 + Math.min(1, k * 2.2) * 0.62);
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate((f.x * 0.01) + k * 0.25);
+        ctx.globalAlpha = Math.min(1, (1 - k * 0.88) * 1.15);
+        // source-over 保留暗黑熔岩陨石的立体厚重感，再用 lighter 叠加烈焰冲击波
+        ctx.drawImage(meteorImg, -size / 2, -size / 2, size, size);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = alpha * 0.52;
+        ctx.drawImage(meteorImg, -size * 0.56, -size * 0.56, size * 1.12, size * 1.12);
+        ctx.restore();
+      } else {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const rad = f.r * (0.32 + k * 0.72);
+        const mg = ctx.createRadialGradient(f.x, f.y, rad * 0.06, f.x, f.y, rad);
+        mg.addColorStop(0, 'rgba(255,252,220,' + (0.9 * alpha).toFixed(2) + ')');
+        mg.addColorStop(0.45, 'rgba(255,120,30,' + (0.55 * alpha).toFixed(2) + ')');
+        mg.addColorStop(1, 'rgba(180,20,8,0)');
+        ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(f.x, f.y, rad, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      if (drop > 0.01) {
+        const my = f.y - drop * 280 * s;
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const cr = (f.mega ? 54 : 30) * s;
+        const cg = ctx.createRadialGradient(f.x, my, cr * 0.1, f.x, my, cr * 2.0);
+        cg.addColorStop(0, 'rgba(255,255,242,1)');
+        cg.addColorStop(0.45, 'rgba(255,168,52,0.88)');
+        cg.addColorStop(1, 'rgba(255,60,16,0)');
+        ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(f.x, my, cr * 2.0, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    } else if (f.kind === 'glaive') {
+      const isOrbit = f.ultId === 'orbit';
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = isOrbit ? 'rgba(140,204,255,0.46)' : 'rgba(255,222,110,0.46)';
+      ctx.lineWidth = 3.0 * s; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(g.pivot.x, g.pivot.y, Math.hypot(f.x - g.pivot.x, f.y - g.pivot.y), f.ang - 0.85, f.ang); ctx.stroke();
+      ctx.restore();
+      const bImg = isOrbit ? orbitImg : glaiveImg;
+      if (bImg && bImg.width > 0) {
+        const sz = (isOrbit ? 44 : 52) * s;
+        ctx.save();
+        ctx.translate(f.x, f.y); ctx.rotate(f.spin);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.35;
+        ctx.drawImage(bImg, -sz * 0.62, -sz * 0.62, sz * 1.24, sz * 1.24);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 0.94;
+        ctx.drawImage(bImg, -sz / 2, -sz / 2, sz, sz);
+        ctx.restore();
+      }
+    } else if (f.kind === 'ring') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const rr = f.r * (0.38 + k * 0.65);
+      ctx.strokeStyle = f.color || '#78b8ff';
+      ctx.globalAlpha = alpha * 0.42;
+      ctx.lineWidth = (5.0 - k * 3.5) * s;
+      ctx.beginPath(); ctx.arc(f.x, f.y, rr, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = alpha * 0.40;
+      ctx.lineWidth = 1.2 * s;
+      ctx.beginPath(); ctx.arc(f.x, f.y, rr * 0.97, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    } else if (f.kind === 'missile') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(f.x, f.y); ctx.rotate(f.ang);
+      const tLen = 96 * s;
+      const mg = ctx.createLinearGradient(-tLen, 0, 12 * s, 0);
+      mg.addColorStop(0, 'rgba(104,212,255,0)');
+      mg.addColorStop(0.55, 'rgba(110,224,255,0.62)');
+      mg.addColorStop(1, 'rgba(240,255,255,0.96)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.moveTo(-tLen, 0); ctx.lineTo(-4 * s, -3.6 * s); ctx.lineTo(14 * s, 0); ctx.lineTo(-4 * s, 3.6 * s);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(15 * s, 0); ctx.lineTo(2 * s, -4.2 * s); ctx.lineTo(-3 * s, 0); ctx.lineTo(2 * s, 4.2 * s);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+      if (k > 0.45 && frostImg && frostImg.width > 0) {
+        const bk = (k - 0.45) / 0.55;
+        const sz = (56 + bk * 124) * s;
+        ctx.save();
+        ctx.translate(f.tx, f.ty); ctx.rotate(bk * 0.5 + f.tx * 0.01);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.sin(bk * Math.PI) * 0.96;
+        ctx.drawImage(frostImg, -sz / 2, -sz / 2, sz, sz);
+        ctx.restore();
+      }
+    } else if (f.kind === 'nuke') {
+      if (nukeImg && nukeImg.width > 0) {
+        const sz = f.r * (f.mega ? 2.45 : 2.1) * (0.42 + k * 0.72);
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate((f.x * 0.02) + k * 0.45);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = Math.min(1, alpha * 0.92);
+        ctx.drawImage(nukeImg, -sz / 2, -sz / 2, sz, sz);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = alpha * (f.mega ? 0.42 : 0.20);
+        ctx.drawImage(nukeImg, -sz * 0.58, -sz * 0.58, sz * 1.16, sz * 1.16);
+        ctx.restore();
+      } else {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const rr = f.r * (0.35 + k * 0.72);
+        const ng = ctx.createRadialGradient(f.x, f.y, rr * 0.05, f.x, f.y, rr);
+        ng.addColorStop(0, 'rgba(255,252,226,' + (0.85 * alpha).toFixed(2) + ')');
+        ng.addColorStop(0.5, 'rgba(255,142,36,' + (0.5 * alpha).toFixed(2) + ')');
+        ng.addColorStop(1, 'rgba(120,16,8,0)');
+        ctx.fillStyle = ng; ctx.beginPath(); ctx.arc(f.x, f.y, rr, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(255,196,96,' + (alpha * 0.26).toFixed(2) + ')';
+      ctx.lineWidth = (f.mega ? 9 : 5) * s;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (0.42 + k * 0.74), 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+// 大招释放时的极简通透水墨流光横幅（无廉价黑底霓虹框）
+function drawUltBanner(ctx, scene) {
+  const g = scene.game;
+  const u = g && g.ultActive;
+  if (!u || scene.overlay) return;
+  const app = scene.app;
+  const s = playScale(app);
+  const k = Math.max(0, Math.min(1, u.t / Math.max(0.01, u.dur)));
+  const fade = k < 0.12 ? k / 0.12 : k > 0.78 ? (1 - k) / 0.22 : 1;
+  ctx.save();
+  if (u.flash > 0.01) {
+    ctx.fillStyle = u.glow || '#ffffff';
+    ctx.globalAlpha = Math.min(0.55, u.flash * 0.55);
+    ctx.fillRect(0, 0, app.w, app.h);
+  }
+  ctx.globalAlpha = fade * 0.26;
+  const vg = ctx.createRadialGradient(app.w / 2, app.h / 2, app.w * 0.24, app.w / 2, app.h / 2, app.h * 0.72);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, u.color || '#ffe27a');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, app.w, app.h);
+  if (k < 0.62) {
+    const ba = k < 0.1 ? k / 0.1 : Math.max(0, 1 - Math.max(0, k - 0.30) / 0.32);
+    const drift = k < 0.12 ? (1 - k / 0.12) * -32 * s : 0;
+    const by = app.safeTop + 128 * s;
+    ctx.globalAlpha = ba;
+    const hg = ctx.createLinearGradient(0, by, app.w, by);
+    hg.addColorStop(0, 'rgba(0,0,0,0)');
+    hg.addColorStop(0.5, 'rgba(6,10,22,0.58)');
+    hg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = hg;
+    ctx.fillRect(0, by - 30 * s, app.w, 60 * s);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const lg = ctx.createLinearGradient(app.w * 0.1, by, app.w * 0.9, by);
+    lg.addColorStop(0, 'rgba(255,255,255,0)');
+    lg.addColorStop(0.5, u.color || '#ffe27a');
+    lg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(app.w * 0.08 + drift, by - 1 * s, app.w * 0.84, 2.2 * s);
+    ctx.restore();
+    const spaced = (u.name || '').split('').join('  ');
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = font(31 * s, 900);
+    ctx.fillStyle = u.color || '#68f2e8';
+    ctx.globalAlpha = ba * 0.44;
+    ctx.fillText(spaced, app.w / 2 + drift, by - 6 * s + 2 * s);
+    ctx.globalAlpha = ba;
+    ctx.fillStyle = '#fffef8';
+    ctx.fillText(spaced, app.w / 2 + drift, by - 6 * s);
+    if (u.sub) {
+      ctx.fillStyle = u.glow || '#e8faff';
+      ctx.font = font(11.5 * s, 700);
+      ctx.globalAlpha = ba * 0.9;
+      ctx.fillText(u.sub.split('').join(' '), app.w / 2 + drift, by + 20 * s);
+    }
+  }
+  ctx.restore();
+}
+
+// 左下角满屏大招按钮：就绪时发光直放；空槽且允许看广告时提示「看广告解锁」
+function drawUltBtn(ctx, scene) {
+  const g = scene.game;
+  if (!g || scene.overlay || g.state !== 'aim') return;
+  const def = g.ultDef || ULTIMATES.flail;
+  const r = ultBtnRect(scene);
+  const s = playScale(scene.app);
+  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  const fairMode = scene.mode === 'daily' || scene.mode === 'challenge';
+  const ready = g.ultCharges > 0;
+  const canAd = !fairMode && !ready && g.ultAdLeft > 0 && scene.app.platform.hasRewardedAd();
+  const pct = Math.max(0, Math.min(1, (g.ultCharge || 0) / 100));
+  const active = !!g.ultActive;
+  const pulse = (ready || canAd) ? (0.5 + Math.sin(num(scene.t, 0) * (ready ? 8.5 : 4.2)) * 0.5) : 0;
+  ctx.save();
+  if (ready || active) {
+    ctx.fillStyle = def.color + '44';
+    ctx.beginPath(); ctx.arc(cx, cy, r.r + (6 + pulse * 5) * s, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = active ? 'rgba(40,48,80,0.5)' : ready ? '#1e2c52' : canAd ? '#2b1e48' : 'rgba(14,18,44,0.72)';
+  ctx.strokeStyle = ready ? def.color : canAd ? '#ffe27a' : 'rgba(201,150,46,0.38)';
+  ctx.lineWidth = (ready ? 2.6 : canAd ? 2.0 : 1.4) * s;
+  ctx.beginPath(); ctx.arc(cx, cy, r.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (!ready && pct > 0.01) {
+    ctx.strokeStyle = def.color;
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath(); ctx.arc(cx, cy, r.r - 3.2 * s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct); ctx.stroke();
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (active) {
+    ctx.fillStyle = def.glow || '#fff8e8';
+    ctx.font = font(11.5 * s, 900);
+    ctx.fillText(def.short, cx, cy - 6 * s);
+    ctx.fillStyle = def.color;
+    ctx.font = font(8.8 * s, 800);
+    ctx.fillText('释放中', cx, cy + 10 * s);
+  } else if (ready) {
+    ctx.fillStyle = def.glow || '#fff8e8';
+    ctx.font = font(12.5 * s, 900);
+    ctx.fillText(def.short, cx, cy - 6 * s);
+    ctx.fillStyle = '#ffe27a';
+    ctx.font = font(9.5 * s, 800);
+    ctx.fillText(g.ultCharges > 1 ? '×' + g.ultCharges + ' 释放' : '大招!', cx, cy + 10 * s);
+  } else if (canAd) {
+    ctx.fillStyle = '#ffe27a';
+    ctx.font = font(11 * s, 900);
+    ctx.fillText(def.short, cx, cy - 8 * s);
+    ctx.fillStyle = '#fff5dc';
+    ctx.font = font(8.6 * s, 700);
+    ctx.fillText('▶ 看广告', cx, cy + 8 * s);
+  } else {
+    ctx.fillStyle = C.creamDim;
+    ctx.font = font(10.5 * s, 800);
+    ctx.fillText(def.short, cx, cy - 6 * s);
+    ctx.font = font(9.2 * s, 700);
+    ctx.fillText(Math.floor(pct * 100) + '%', cx, cy + 9 * s);
+  }
+  ctx.restore();
+}
+
 // 非阻塞黑市契约限时双选项横幅
 function drawContractBanner(ctx, scene) {
   const g = scene.game;
@@ -10815,6 +13252,8 @@ exports.drawSwingGuide = drawSwingGuide;
 exports.drawFingerHint = drawFingerHint;
 exports.drawPlayToast = drawPlayToast;
 exports.drawOverdriveBtn = drawOverdriveBtn;
+exports.drawUltBanner = drawUltBanner;
+exports.drawUltBtn = drawUltBtn;
 exports.drawContractBanner = drawContractBanner;
 exports.STICK_LOOK = STICK_LOOK;
 };
@@ -10961,6 +13400,14 @@ function overdriveBtnRect(scene) {
   return { x: app.w - Math.max(14, app.w * 0.04) - r * 2, y: app.h - app.safeBottom - r * 2 - 22 * s, w: r * 2, h: r * 2, r };
 }
 
+// 满屏大招按钮：左下角圆形技能键（与右下角手动暴走对称，留出足够中心操作空间）
+function ultBtnRect(scene) {
+  const app = scene.app;
+  const s = playScale(app);
+  const r = 30 * s;
+  return { x: Math.max(14, app.w * 0.04), y: app.h - app.safeBottom - r * 2 - 22 * s, w: r * 2, h: r * 2, r };
+}
+
 // 非阻塞黑市契约横幅与两个选项卡片位置（贴在顶部 HUD 下方，不影响摇杆操作）
 function contractRects(scene) {
   const app = scene.app;
@@ -10972,7 +13419,8 @@ function contractRects(scene) {
   const w = Math.min(app.w - 24 * s, 350 * s);
   const h = 84 * s;
   const x = (app.w - w) / 2;
-  const y = app.safeTop + 92 * s;
+  const hasPill = !!scene.modeLabel || scene.target > 0;
+  const y = app.safeTop + (hasPill ? 120 : 92) * s;
   const gap = 8 * s;
   const cw = (w - 24 * s - gap) / 2;
   return {
@@ -11043,6 +13491,7 @@ exports.hitChoice = hitChoice;
 exports.shareRect = shareRect;
 exports.rerollRect = rerollRect;
 exports.overdriveBtnRect = overdriveBtnRect;
+exports.ultBtnRect = ultBtnRect;
 exports.contractRects = contractRects;
 exports.pauseOverdriveRect = pauseOverdriveRect;
 exports.overlayRects = overlayRects;
@@ -11056,7 +13505,7 @@ __modules[30] = function(exports) {
 // 一次对局从 enter() 开始，到结算弹层里的「再来一局」或「回到主页」结束。
 
 const { Swing } = __require(25);
-const { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand, playScale, rerollRect, overdriveBtnRect, contractRects, pauseOverdriveRect } = __require(29);
+const { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand, playScale, rerollRect, overdriveBtnRect, ultBtnRect, contractRects, pauseOverdriveRect } = __require(29);
 const { Particles } = __require(22);
 const { Save } = __require(6);
 const { SWING, DIFFICULTY_BY_ID, SPECIAL_MODES } = __require(7);
@@ -11107,6 +13556,7 @@ class SwingScene {
     this.result = null;
     this.reviveUsed = false;
     this.doubled = false;
+    this.adWaiting = false;
     this.trail = [];         // 链锤最近十几帧的位置，用来画拖尾
     this.trail2 = [];        // 第二个锤头（双锤）的拖尾
     this.fx = [];            // 正在播放的特效（已改为全程序化发光渲染）
@@ -11115,12 +13565,15 @@ class SwingScene {
     // 装备的链锤决定锤头用哪张皮肤；每日挑战和好友挑战不用链锤，一律用最初的那把
     const useMeta = this.mode === 'normal' || this.mode === 'bossrush' || this.mode === 'goldrush';
     this.ball = useMeta ? d.ball : 'amber';
+    this.weaponType = useMeta && app.meta.weaponType ? app.meta.weaponType() : 'flail';
     this.heroSkin = useMeta ? (d.heroSkin || 'classic') : 'classic';
     const bMods = useMeta ? app.meta.ballMods() : (p.mods || {});
     const hMods = useMeta && app.meta.heroMods ? app.meta.heroMods() : {};
     const mergedMods = Object.assign({}, bMods);
     for (const k of Object.keys(hMods)) mergedMods[k] = (mergedMods[k] || 0) + hMods[k];
     this.touch = null;       // 手指按住时的位置；没按住时为 null
+    this.altTouch = null;    // 非链锤模式：点按发射坐标与拖拽走位状态
+    this.altFireCd = 0;
     this.control = d.settings && d.settings.control === 'direct' ? 'direct' : 'stick';
     this.stick = null;
     this.started = false;    // 玩家首次按下屏幕后再开始刷怪，避免看新手引导时被贴脸
@@ -11139,6 +13592,7 @@ class SwingScene {
       talentTiers: useMeta ? (d.talentTiers || {}) : {},
       mods: mergedMods,
       effect: useMeta && app.meta.ballEffect ? app.meta.ballEffect() : 'none',
+      weaponType: this.weaponType,
       heroSkin: this.heroSkin,
       heroBonus: useMeta && app.meta.heroBonus ? app.meta.heroBonus() : null,
       ballStar: useMeta && app.meta.ballStarLevel ? app.meta.ballStarLevel() : 0,
@@ -11182,7 +13636,7 @@ class SwingScene {
     this.t += dt;
     if (this.toast) { this.toast.t += dt; if (this.toast.t > (this.toast.big ? 2.6 : 2)) this.toast = null; }
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 22);
-    if (this.overlay) { this.particles.update(dt); this.updateFx(dt); return; }
+    if (this.overlay || this.adWaiting) { this.particles.update(dt); this.updateFx(dt); return; }
     // 通关横幅的倒计时不受暂停与慢动作影响
     if (this.clearBanner > 0) this.clearBanner -= dt;
     if (this.hitStop > 0) { this.hitStop -= dt; return; }
@@ -11191,12 +13645,28 @@ class SwingScene {
     // 按住时支点跟着手指走。每帧都重新设置，手指不动时支点也知道该停在哪。
     // 升级界面打开时战场暂停，手指不再发力
     if (this.touch && g.state === 'aim') {
-      if (this.stick) this.drive();
-      else g.setPointer(this.touch.x, this.clampTouchY(this.touch.y));
+      if (this.weaponType !== 'flail') {
+        g.holding = true;
+        if (this.altFireCd > 0) this.altFireCd -= dt;
+        if (this.altFireCd <= 0 && (this.weaponType === 'sword' || this.weaponType === 'boomerang' || this.weaponType === 'beam' || this.weaponType === 'mine')) {
+          const isDrag = !!(this.altTouch && this.altTouch.dragged);
+          const fired = isDrag
+            ? g.fireAuto()
+            : g.fireAtScreen(this.touch.x, this.clampTouchY(this.touch.y), { hold: true });
+          const gap = isDrag
+            ? (this.weaponType === 'beam' ? 0.46 : this.weaponType === 'mine' ? 0.44 : 0.58)
+            : (this.weaponType === 'sword' ? 0.28 : this.weaponType === 'beam' ? (g.overdrive > 0 ? 0.12 : 0.20) : this.weaponType === 'mine' ? 0.42 : 0.28);
+          this.altFireCd = fired ? gap / g.fireRateMult : 0.08;
+        }
+      } else if (this.stick) {
+        this.drive();
+      } else {
+        g.setPointer(this.touch.x, this.clampTouchY(this.touch.y));
+      }
     }
     if (this.stick) this.stick.t += dt;
     // 玩家第一次触碰屏幕前暂缓刷怪并保持开局保护，避免还没看清引导就先掉血
-    if (!this.started && g.wave === 1 && g.shots.length === 0 && !(g.coreSpeed > 100)) {
+    if (!this.started && g.wave === 1 && g.shots.length === 0 && !(g.coreSpeed > 100) && !(g.projectiles && g.projectiles.length) && !(g.beams && g.beams.length) && !(g.mines && g.mines.length)) {
       g.spawnTimer = Math.max(g.spawnTimer, 0.35);
       g.grace = SWING.openGrace;
       if (app.save.data.tutorialDone) this.resumeHint = Math.max(this.resumeHint, 0.8);
@@ -11565,6 +14035,74 @@ class SwingScene {
           P.ring(e.x, e.y, e.color || '#c47bff', 90, 0.4);
           if (app.sound.bossSkill) app.sound.bossSkill();
           break;
+        case 'swordFire':
+          P.ring(e.x, e.y, '#68f2e8', 32, 0.2);
+          P.burst(e.x, e.y, { count: 4, colors: ['#68f2e8', '#ffffff'], speed: 120, size: 2.5, life: 0.2 });
+          if (app.sound.shoot) app.sound.shoot();
+          break;
+        case 'glaiveThrow':
+          P.ring(e.x, e.y, '#ffd966', 44, 0.26);
+          if (app.sound.whoosh) app.sound.whoosh(2400);
+          break;
+        case 'orbitBurst':
+          P.ring(e.x, e.y, '#78d8ff', 175 * playScale(app), 0.38);
+          P.ring(e.x, e.y, '#ffffff', 120 * playScale(app), 0.22);
+          this.shake = Math.max(this.shake, 4.5);
+          if (app.sound.zap) app.sound.zap();
+          app.vibrate('light');
+          break;
+        case 'beamFire':
+          P.ring(e.x, e.y, '#64d8ff', 28, 0.18);
+          this.shake = Math.max(this.shake, 2.2);
+          if (app.sound.zap) app.sound.zap();
+          break;
+        case 'droneMark':
+          P.ring(e.x, e.y, '#7ce8ff', 68, 0.3);
+          if (app.sound.pickup) app.sound.pickup();
+          break;
+        case 'droneFire':
+          if (app.sound.shoot && Math.random() < 0.45) app.sound.shoot();
+          break;
+        case 'mineDrop':
+          P.ring(e.x, e.y, '#ff8a4c', 36, 0.25);
+          if (app.sound.uiTap) app.sound.uiTap();
+          break;
+        case 'mineBoom':
+          P.ring(e.x, e.y, '#ff6e3a', e.radius || 138, 0.36);
+          P.burst(e.x, e.y, { count: 22, colors: ['#ff6e3a', '#ffe27a', '#ffffff'], speed: 290, size: 5, life: 0.52, gravity: 140 });
+          this.addDecal(e.x, e.y, 34 * playScale(app), 7);
+          this.shake = Math.max(this.shake, 6.5);
+          if (app.sound.barrelBoom) app.sound.barrelBoom();
+          app.vibrate('medium');
+          break;
+        case 'mineWave':
+          P.ring(g.pivot.x, g.pivot.y, '#ffe27a', 150, 0.32);
+          if (app.sound.nova) app.sound.nova();
+          break;
+        case 'ultReady':
+          this.showToast((e.ad ? '广告解锁成功！' : '大招充能已满！') + e.name, e.color || '#ffe27a', true);
+          if (app.sound.levelUp) app.sound.levelUp();
+          app.vibrate('medium');
+          break;
+        case 'ultCast':
+          P.ring(e.x, e.y, e.color || '#ffe27a', 480, 0.72);
+          P.ring(e.x, e.y, '#ffffff', 300, 0.45);
+          P.burst(e.x, e.y, { count: 48, colors: [e.color || '#ffe27a', '#ffffff', '#ffd27a'], speed: 490, size: 6.2, life: 0.78, shape: 3 });
+          this.shake = Math.max(this.shake, 16);
+          this.freeze(0.06);
+          if (app.sound.nova) app.sound.nova();
+          if (app.sound.overdrive) app.sound.overdrive();
+          app.vibrate('heavy');
+          break;
+        case 'ultImpact':
+          P.ring(e.x, e.y, e.color || '#ffe27a', Math.min(180, (e.r || 90) * 0.9), e.big ? 0.38 : 0.24);
+          P.burst(e.x, e.y, { count: e.big ? 16 : 6, colors: [e.color || '#ffe27a', '#ffffff'], speed: e.big ? 300 : 180, size: e.big ? 4.5 : 3, life: e.big ? 0.45 : 0.24 });
+          if (e.big) {
+            this.shake = Math.max(this.shake, 7.5);
+            this.addDecal(e.x, e.y, 32 * playScale(app), 7);
+            if (app.sound.barrelBoom) app.sound.barrelBoom();
+          } else if (e.id === 'beam' && app.sound.zap) app.sound.zap();
+          break;
       }
     }
     g.events.length = 0;
@@ -11669,6 +14207,7 @@ class SwingScene {
       chainKills: g.stats.chainKills || 0,
       heroFormName: (g.heroForm && g.heroForm.name) || '觉醒脑核',
       bossRushSlain: g.bossRushWon ? g.bossRushTotal : g.bossRushIdx,
+      bossRushTotal: g.bossRushTotal,
       bossRushWon: !!g.bossRushWon,
     };
     if (isNewBest) {
@@ -11681,6 +14220,7 @@ class SwingScene {
     if (g.stats.whips > 0) hl.push('甩鞭' + g.stats.whips);
     if (g.stats.deflects > 0) hl.push('反杀' + g.stats.deflects);
     if (g.stats.barrels > 0) hl.push('爆桶' + g.stats.barrels);
+    if (g.stats.ults > 0) hl.push('大招' + g.stats.ults);
     if (g.stats.perfectWaves > 0) hl.push('无伤' + g.stats.perfectWaves + '波');
     if (hl.length) {
       lines.push({ icon: 'bolt', color: '#ffe27a', text: hl.join(' · ') });
@@ -11754,6 +14294,22 @@ class SwingScene {
     });
   }
 
+  watchAdForUlt() {
+    const app = this.app;
+    const g = this.game;
+    if (this.adWaiting || !g) return;
+    this.adWaiting = true;
+    this.touch = null; this.stick = null; this.altTouch = null;
+    if (g.setAltMove) g.setAltMove(0, 0);
+    g.release();
+    app.platform.showRewardedAd().then(ok => {
+      this.adWaiting = false;
+      if (this.app.currentName !== 'play' || this.game !== g || g.state !== 'aim') return;
+      if (!ok) { this.showToast('视频没有看完，未解锁大招'); return; }
+      if (g.grantUltAd()) this.handleEvents();
+    });
+  }
+
   leaveAfterRun() {
     const app = this.app;
     app.go('home');
@@ -11803,6 +14359,13 @@ class SwingScene {
       this.press = 'overdrive';
       return;
     }
+    // 满屏大招按钮（有次数可释放；无次数且支持激励视频的非公平模式可看广告解锁 1 次）
+    const fairMode = this.mode === 'daily' || this.mode === 'challenge';
+    const canUltAd = !fairMode && g.ultCharges <= 0 && g.ultAdLeft > 0 && app.platform.hasRewardedAd();
+    if (!g.ultActive && (g.ultCharges > 0 || canUltAd) && inside(ultBtnRect(this), x, y)) {
+      this.press = 'ult';
+      return;
+    }
     // 非阻塞黑市契约横幅点击判定
     const cr = contractRects(this);
     if (cr) {
@@ -11811,10 +14374,18 @@ class SwingScene {
         if (inside(card, x, y)) { this.press = 'contract:' + card.id; return; }
       }
     }
-    // 其余任何位置：按住就是握住支点
+    // 其余任何位置：链锤按住握住支点；飞剑/回旋/星环立刻触发点按技，拖动超过阈值再切走位
     this.started = true;
     this.touch = { x, y };
-    if (this.control === 'stick') {
+    if (this.weaponType !== 'flail') {
+      this.stick = null;
+      this.altTouch = { sx: x, sy: y, x, y, dragged: false };
+      g.holding = true;
+      g.fireAtScreen(x, this.clampTouchY(y));
+      const gap = this.weaponType === 'sword' ? 0.16 : this.weaponType === 'beam' ? (g.overdrive > 0 ? 0.12 : 0.20) : this.weaponType === 'mine' ? 0.42 : 0.28;
+      this.altFireCd = gap / g.fireRateMult;
+      this.handleEvents();
+    } else if (this.control === 'stick') {
       this.stick = { x, y, dx: 0, dy: 0, t: 0 };
       g.setStick(0, 0);
     } else {
@@ -11843,9 +14414,18 @@ class SwingScene {
       if (this.drag.moved) this.press = null;
       return;
     }
-    // 只有按住时移动才算拖动支点
+    // 只有按住时移动才算拖动支点 / 非链锤走位
     if (!this.touch) return;
     this.touch.x = x; this.touch.y = y;
+    if (this.weaponType !== 'flail' && this.altTouch) {
+      this.altTouch.x = x; this.altTouch.y = y;
+      const dx = x - this.altTouch.sx, dy = y - this.altTouch.sy;
+      if (Math.hypot(dx, dy) >= 12) {
+        this.altTouch.dragged = true;
+        this.game.setAltMove(dx, dy);
+      }
+      return;
+    }
     if (this.stick) {
       const st = this.stick;
       const R = this.stickRadius();
@@ -11864,6 +14444,8 @@ class SwingScene {
     this.drag = null;
     this.touch = null;
     this.stick = null;
+    this.altTouch = null;
+    if (g.setAltMove) g.setAltMove(0, 0);
     g.release();
 
     if (this.overlay) {
@@ -11900,6 +14482,18 @@ class SwingScene {
     if (p === 'pause') { if (inside(pauseRect(this), x, y)) { app.sound.uiTap(); this.overlay = 'pause'; } return; }
     if (p === 'overdrive') {
       if (inside(overdriveBtnRect(this), x, y) && g.triggerOverdrive()) this.handleEvents();
+      return;
+    }
+    if (p === 'ult') {
+      if (!inside(ultBtnRect(this), x, y) || g.ultActive) return;
+      if (g.ultCharges > 0) {
+        if (g.castUltimate()) this.handleEvents();
+        return;
+      }
+      const fairMode = this.mode === 'daily' || this.mode === 'challenge';
+      if (!fairMode && g.ultAdLeft > 0 && app.platform.hasRewardedAd()) {
+        this.watchAdForUlt();
+      }
       return;
     }
     if (p === 'contractClose') { g.dismissContract(); app.sound.uiBack(); return; }
@@ -11943,7 +14537,7 @@ class SwingScene {
 }
 
 // ---- 绘制 ----
-const { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast, drawStick, drawOverdriveBtn, drawContractBanner } = __require(28);
+const { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast, drawStick, drawOverdriveBtn, drawUltBtn, drawUltBanner, drawContractBanner } = __require(28);
 const { drawChoices, drawBossChoice, drawPause, drawResult, drawRevive } = __require(31);
 
 SwingScene.prototype.draw = function (ctx) {
@@ -11957,6 +14551,8 @@ SwingScene.prototype.draw = function (ctx) {
     drawClearBanner(ctx, this);
     drawResumeHint(ctx, this);
     drawStick(ctx, this);
+    drawUltBanner(ctx, this);
+    drawUltBtn(ctx, this);
     drawOverdriveBtn(ctx, this);
     drawContractBanner(ctx, this);
   }
@@ -11981,7 +14577,7 @@ const { TAU } = __require(3);
 const { C, font } = __require(16);
 const { woodPanel, brassButton, woodButton, roundRect, clipRound, outlinedText, fitText, wrapText, drawLines, medallion, titleText, shade } = __require(19);
 const { drawIcon, drawRelicIcon } = __require(20);
-const { SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, SYNERGIES, BALL_EFFECT_INFO, CONTRACT_BY_ID, synergyHint } = __require(7);
+const { SWING_RELIC_BY_ID, SWING_BOSS_RELICS, SWING_TWIN, RARITY, SYNERGIES, BALL_EFFECT_INFO, CONTRACT_BY_ID, BOSS_DEFS, synergyHint } = __require(7);
 const { choiceRects, overlayRects, attrMaxScroll, playScale, rerollRect, pauseOverdriveRect } = __require(29);
 // 把面板后面的对局压暗
 function dim(ctx, scene, alpha) {
@@ -12475,8 +15071,9 @@ function drawResult(ctx, scene) {
   // 标题：通关和失败用不同的文案与颜色
   // 标题：通关后进入无尽模式，所以「已通关」和「差一点」要分开
   const isRush = res.mode === 'bossrush' || res.mode === 'goldrush';
+  const brTotal = res.bossRushTotal || BOSS_DEFS.length;
   const title = res.mode === 'bossrush'
-    ? (res.bossRushWon ? '首领讨伐通关！' : '击败 ' + (res.bossRushSlain || 0) + '/4 首领')
+    ? (res.bossRushWon ? '首领讨伐通关！' : '击败 ' + (res.bossRushSlain || 0) + '/' + brTotal + ' 首领')
     : res.mode === 'goldrush'
       ? '淘金狂潮结束'
       : res.won ? '已通关 · 无尽第 ' + res.wave + ' 波' : (res.wave >= 15 ? '差一点！' : '本局结束');
@@ -12487,7 +15084,7 @@ function drawResult(ctx, scene) {
   ctx.fillStyle = C.creamDim;
   ctx.font = font(14 * s, 400);
   ctx.fillText(res.mode === 'bossrush' ? '首领进度' : res.mode === 'goldrush' ? '狂潮时长' : '到达', cx, top + 76 * s);
-  outlinedText(ctx, res.mode === 'bossrush' ? ((res.bossRushSlain || 0) + ' / 4') : res.mode === 'goldrush' ? '60 秒' : ('第 ' + res.wave + ' 波'), cx, top + 106 * s, 32 * s, C.brassLight);
+  outlinedText(ctx, res.mode === 'bossrush' ? ((res.bossRushSlain || 0) + ' / ' + brTotal) : res.mode === 'goldrush' ? '60 秒' : ('第 ' + res.wave + ' 波'), cx, top + 106 * s, 32 * s, C.brassLight);
   // 三项数据
   const stats = [['打爆', res.kills], ['等级', res.level], ['最高连击', res.maxCombo]];
   stats.forEach(([label, value], i) => {
@@ -13100,9 +15697,9 @@ const { woodPanel, brassButton, woodButton, roundRect, fitText, medallion } = __
 const { drawIcon, drawCustomHammerIcon } = __require(20);
 const { drawSprite } = __require(21);
 const { PageFrame } = __require(33);
-const { BALLS, BALL_EFFECT_INFO, BALL_MAX_STAR, HERO_SKINS } = __require(7);
+const { BALLS, BALL_EFFECT_INFO, BALL_MAX_LEVEL, BALL_MAX_STAR, BALL_LEVEL_MILESTONES, HERO_SKINS, WEAPON_TYPES, ULTIMATES } = __require(7);
 
-const ROW_H = 142;
+const ROW_H = 158;
 const HERO_ROW_H = 112;
 const GAP = 11;
 const SLOT = 'rgba(6,8,26,0.6)';
@@ -13114,19 +15711,21 @@ function coinOnBrass(ctx, cx, cy, r, dim) {
 
 class Balls {
   constructor() {
-    this.frame = new PageFrame('链锤');
+    this.frame = new PageFrame('武器');
     this.tab = 'balls';
     this.press = null;
+    this.detailId = null;
     this.t = 0;
     this.toast = null;
   }
 
   enter(params) {
     this.press = null;
+    this.detailId = null;
     this.toast = null;
     this.t = 0;
     this.tab = params && params.tab === 'heroes' ? 'heroes' : 'balls';
-    this.frame.title = this.tab === 'heroes' ? '主角角色' : '链锤';
+    this.frame.title = this.tab === 'heroes' ? '主角角色' : '武器';
     this.frame.scroll = 0;
   }
 
@@ -13135,7 +15734,7 @@ class Balls {
     const s = scaleOf(app.w, app.h);
     const tGap = 8 * s, tW = (b.w - tGap) / 2, tH = 34 * s;
     const tabs = [
-      { id: 'balls', name: '链锤 (' + BALLS.length + ')', color: '#ffe27a', x: b.x, y: b.y, w: tW, h: tH },
+      { id: 'balls', name: '武器 (' + BALLS.length + ')', color: '#ffe27a', x: b.x, y: b.y, w: tW, h: tH },
       { id: 'heroes', name: '角色 (' + HERO_SKINS.length + ')', color: '#ff8ec8', x: b.x + tW + tGap, y: b.y, w: tW, h: tH },
     ];
     const listTop = b.y + tH + 8 * s;
@@ -13150,12 +15749,43 @@ class Balls {
     const y0 = L.listTop + 30 * s;
     return BALLS.map((ball, i) => {
       const y = y0 + i * (h + GAP * s);
+      const bx = b.x + 12 * s;
+      const bw = b.w - 24 * s;
+      const gap = 6 * s;
+      const eqW = 86 * s;
+      const stW = 94 * s;
+      const lvW = Math.max(82 * s, bw - eqW - stW - gap * 2);
+      const by = y + h - 48 * s;
+      const bh = 36 * s;
       return {
         ball, x: b.x, y, w: b.w, h,
-        btn: { x: b.x + b.w - 114 * s, y: y + h - 50 * s, w: 102 * s, h: 38 * s },
-        starBtn: { x: b.x + 14 * s, y: y + h - 50 * s, w: Math.min(182 * s, b.w - 140 * s), h: 38 * s },
+        lvBtn: { x: bx, y: by, w: lvW, h: bh },
+        starBtn: { x: bx + lvW + gap, y: by, w: stW, h: bh },
+        btn: { x: bx + lvW + stW + gap * 2, y: by, w: eqW, h: bh },
       };
     });
+  }
+
+  detailLayout(app) {
+    const s = scaleOf(app.w, app.h);
+    const pw = Math.min(app.w - 24 * s, 360 * s);
+    const maxH = Math.max(360, app.h - app.safeTop - app.safeBottom - 28 * s);
+    const ph = Math.min(maxH, 504 * s);
+    const px = (app.w - pw) / 2;
+    const py = app.safeTop + (app.h - app.safeTop - app.safeBottom - ph) / 2;
+    const gap = 8 * s;
+    const half = (pw - 32 * s - gap) / 2;
+    const r2y = py + ph - 52 * s;
+    const r1y = r2y - 46 * s;
+    return {
+      s,
+      panel: { x: px, y: py, w: pw, h: ph },
+      close: { x: px + pw - 40 * s, y: py + 10 * s, w: 30 * s, h: 30 * s },
+      lv1: { x: px + 16 * s, y: r1y, w: half, h: 38 * s },
+      lv5: { x: px + 16 * s + half + gap, y: r1y, w: half, h: 38 * s },
+      star: { x: px + 16 * s, y: r2y, w: half, h: 38 * s },
+      equip: { x: px + 16 * s + half + gap, y: r2y, w: half, h: 38 * s },
+    };
   }
 
   heroRows(app) {
@@ -13180,6 +15810,16 @@ class Balls {
 
   onPress(x, y) {
     const app = this.app;
+    if (this.detailId) {
+      const D = this.detailLayout(app);
+      if (this.hit(D.close, x, y) || !this.hit(D.panel, x, y)) { this.press = 'dclose'; return; }
+      if (this.hit(D.lv1, x, y)) { this.press = 'dlv1'; return; }
+      if (this.hit(D.lv5, x, y)) { this.press = 'dlv5'; return; }
+      if (this.hit(D.star, x, y)) { this.press = 'dstar'; return; }
+      if (this.hit(D.equip, x, y)) { this.press = 'dequip'; return; }
+      this.press = 'dinside';
+      return;
+    }
     if (this.frame.onDown(app, x, y)) { this.press = 'back'; return; }
     this.press = null;
     const L = this.layout(app);
@@ -13201,20 +15841,72 @@ class Balls {
       const by = r.btn.y - dy;
       if (x >= r.btn.x && x <= r.btn.x + r.btn.w && y >= by && y <= by + r.btn.h) { this.press = r.ball.id; return; }
       if (app.meta.ownBall(r.ball.id)) {
+        const ly = r.lvBtn.y - dy;
+        if (x >= r.lvBtn.x && x <= r.lvBtn.x + r.lvBtn.w && y >= ly && y <= ly + r.lvBtn.h) {
+          this.press = 'lv:' + r.ball.id; return;
+        }
         const sy = r.starBtn.y - dy;
         if (x >= r.starBtn.x && x <= r.starBtn.x + r.starBtn.w && y >= sy && y <= sy + r.starBtn.h) {
           this.press = 'star:' + r.ball.id; return;
+        }
+        const cy = r.y - dy;
+        if (x >= r.x && x <= r.x + r.w && y >= cy && y <= cy + r.h) {
+          this.press = 'detail:' + r.ball.id; return;
         }
       }
     }
   }
 
-  onMove(x, y) { this.frame.onMove(this.app, x, y); }
+  onMove(x, y) {
+    if (this.detailId) return;
+    this.frame.onMove(this.app, x, y);
+  }
+
+  doUpgradeLevel(id, steps) {
+    const app = this.app;
+    const ball = BALLS.find(b => b.id === id);
+    if (!ball) return;
+    const res = app.meta.upgradeBallLevel(id, steps);
+    if (res.ok) {
+      app.sound.levelUp(); app.vibrate(res.gained > 1 ? 'medium' : 'light');
+      this.toast = { text: ball.name + ' 强化至 Lv.' + res.level + (res.gained > 1 ? ' (+' + res.gained + ')' : '') + '！', t: 0 };
+    } else if (res.reason === 'poor') {
+      app.sound.uiBack();
+      this.toast = { text: '金币不够，需要 ' + res.cost + ' 金币', t: 0 };
+    } else if (res.reason === 'maxed') {
+      app.sound.uiBack();
+      this.toast = { text: '已满 Lv.' + BALL_MAX_LEVEL + ' 级', t: 0 };
+    }
+  }
+
+  doUpgradeStar(id) {
+    const app = this.app;
+    const ball = BALLS.find(b => b.id === id);
+    if (!ball) return;
+    const res = app.meta.upgradeBallStar(id);
+    if (res.ok) { app.sound.levelUp(); app.vibrate('medium'); this.toast = { text: ball.name + ' 锻造升至 ★' + res.star + '！', t: 0 }; }
+    else if (res.reason === 'no-ore') { app.sound.uiBack(); this.toast = { text: '矿石不足，需要 ' + res.cost.ore + ' 矿石（营地/宝箱获取）', t: 0 }; }
+    else if (res.reason === 'poor') { app.sound.uiBack(); this.toast = { text: '金币不够，还差 ' + (res.cost.coins - app.save.data.coins), t: 0 }; }
+    else if (res.reason === 'maxed') { app.sound.uiBack(); this.toast = { text: '已满 ★' + BALL_MAX_STAR + ' 星', t: 0 }; }
+  }
 
   onRelease(x, y) {
     const app = this.app;
     const p = this.press;
     this.press = null;
+    if (this.detailId) {
+      const id = this.detailId;
+      const D = this.detailLayout(app);
+      if (p === 'dclose' && (this.hit(D.close, x, y) || !this.hit(D.panel, x, y))) { app.sound.uiBack(); this.detailId = null; }
+      else if (p === 'dlv1' && this.hit(D.lv1, x, y)) this.doUpgradeLevel(id, 1);
+      else if (p === 'dlv5' && this.hit(D.lv5, x, y)) this.doUpgradeLevel(id, 5);
+      else if (p === 'dstar' && this.hit(D.star, x, y)) this.doUpgradeStar(id);
+      else if (p === 'dequip' && this.hit(D.equip, x, y)) {
+        const ball = BALLS.find(b => b.id === id);
+        if (ball && app.meta.equipBall(id)) { app.sound.pick(); app.vibrate('light'); this.toast = { text: '已装备「' + ball.name + '」', t: 0 }; }
+      }
+      return;
+    }
     const back = this.frame.onUp();
     if (back && p === 'back') { app.sound.uiBack(); app.go('home'); return; }
     if (!p || this.frame.moved) return;
@@ -13225,7 +15917,8 @@ class Balls {
       if (tb && this.hit(tb, x, y)) {
         app.sound.uiTap();
         this.tab = next;
-        this.frame.title = next === 'heroes' ? '主角角色' : '链锤';
+        this.detailId = null;
+        this.frame.title = next === 'heroes' ? '主角角色' : '武器';
         this.frame.scroll = 0;
       }
       return;
@@ -13247,17 +15940,27 @@ class Balls {
       }
       return;
     }
+    if (p.indexOf('detail:') === 0) {
+      const id = p.slice(7);
+      if (app.meta.ownBall(id)) { app.sound.uiTap(); this.detailId = id; }
+      return;
+    }
+    if (p.indexOf('lv:') === 0) {
+      const id = p.slice(3);
+      const r = this.rows(app).find(row => row.ball.id === id);
+      if (!r) return;
+      const ly = r.lvBtn.y - this.frame.scroll;
+      if (x < r.lvBtn.x || x > r.lvBtn.x + r.lvBtn.w || y < ly || y > ly + r.lvBtn.h) return;
+      this.doUpgradeLevel(id, 1);
+      return;
+    }
     if (p.indexOf('star:') === 0) {
       const id = p.slice(5);
       const r = this.rows(app).find(row => row.ball.id === id);
       if (!r) return;
       const sy = r.starBtn.y - this.frame.scroll;
       if (x < r.starBtn.x || x > r.starBtn.x + r.starBtn.w || y < sy || y > sy + r.starBtn.h) return;
-      const res = app.meta.upgradeBallStar(id);
-      if (res.ok) { app.sound.levelUp(); app.vibrate('medium'); this.toast = { text: r.ball.name + ' 锻造升至 ★' + res.star + '！', t: 0 }; }
-      else if (res.reason === 'no-ore') { app.sound.uiBack(); this.toast = { text: '矿石不足，需要 ' + res.cost.ore + ' 矿石（营地/宝箱获取）', t: 0 }; }
-      else if (res.reason === 'poor') { app.sound.uiBack(); this.toast = { text: '金币不够，还差 ' + (res.cost.coins - app.save.data.coins), t: 0 }; }
-      else if (res.reason === 'maxed') { app.sound.uiBack(); this.toast = { text: '已满 ★' + BALL_MAX_STAR + ' 星', t: 0 }; }
+      this.doUpgradeStar(id);
       return;
     }
     const r = this.rows(app).find(row => row.ball.id === p);
@@ -13322,6 +16025,7 @@ class Balls {
       for (const r of this.rows(app)) this.row(ctx, r, app, s);
     }
     ctx.restore();
+    if (this.detailId) this.drawDetail(ctx, app);
     if (this.toast) this.drawToast(ctx, app, s);
   }
 
@@ -13387,15 +16091,17 @@ class Balls {
   }
 
   row(ctx, r, app, s) {
-    const { ball, x, y, w, h, btn, starBtn } = r;
+    const { ball, x, y, w, h, btn, lvBtn, starBtn } = r;
     const owned = app.meta.ownBall(ball.id);
     const equipped = app.save.data.ball === ball.id;
+    const lv = app.meta.ballLevel ? app.meta.ballLevel(ball.id) : 1;
     const star = app.meta.ballStar ? app.meta.ballStar(ball.id) : 0;
     const accent = equipped ? '#3a4590' : undefined;
     woodPanel(ctx, x, y, w, h, { radius: 14, shadow: false, top: accent, bottom: equipped ? '#1c2258' : undefined });
     const bob = equipped ? Math.sin(this.t * 3) * 3 * s : 0;
     medallion(ctx, x + 46 * s, y + 46 * s, 28 * s, owned ? ball.core : C.panelEdge, owned ? ball.core + '4d' : null);
-    if (!drawSprite(ctx, app.assets, 'hammer_' + ball.id, x + 46 * s, y + 46 * s + bob, 46 * s)) {
+    const iconKey = ball.weaponType && ball.weaponType !== 'flail' ? ('weapon_' + ball.id) : ('hammer_' + ball.id);
+    if (!drawSprite(ctx, app.assets, iconKey, x + 46 * s, y + 46 * s + bob, 46 * s)) {
       if (!drawCustomHammerIcon(ctx, ball, x + 46 * s, y + 46 * s + bob, 19 * s, this.t)) {
         drawIcon(ctx, 'ball', x + 46 * s, y + 46 * s + bob, (owned ? 23 : 20) * s, ball.core);
       }
@@ -13414,9 +16120,21 @@ class Balls {
     ctx.font = font(18 * s, 900);
     ctx.fillText(ball.name, x + 84 * s, y + 32 * s);
     const nameW = ctx.measureText(ball.name).width;
+    const wType = WEAPON_TYPES[ball.weaponType || 'flail'];
     const eff = BALL_EFFECT_INFO[ball.effect || 'none'];
     let tagEnd = x + 84 * s + nameW + 6 * s;
-    if (eff) {
+    if (wType && ball.weaponType && ball.weaponType !== 'flail') {
+      ctx.font = font(9.5 * s, 800);
+      const wtw = ctx.measureText(wType.tag).width + 10 * s;
+      ctx.fillStyle = wType.color + '28';
+      roundRect(ctx, tagEnd, y + 24 * s, wtw, 16 * s, 8 * s); ctx.fill();
+      ctx.strokeStyle = wType.color; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = wType.color; ctx.textAlign = 'center';
+      ctx.fillText(wType.tag, tagEnd + wtw / 2, y + 32.5 * s);
+      ctx.textAlign = 'left';
+      tagEnd += wtw + 5 * s;
+    }
+    if (eff && (!ball.weaponType || ball.weaponType === 'flail' || eff.tag !== '御剑')) {
       ctx.font = font(9.5 * s, 800);
       const tw = ctx.measureText(eff.tag).width + 10 * s;
       ctx.fillStyle = 'rgba(8,10,32,0.75)';
@@ -13427,9 +16145,27 @@ class Balls {
       ctx.textAlign = 'left';
       tagEnd += tw + 8 * s;
     }
-    if (owned && star > 0) {
-      ctx.fillStyle = '#ffe27a'; ctx.font = font(11 * s, 900);
-      ctx.fillText('★'.repeat(star), tagEnd, y + 32.5 * s);
+    if (owned) {
+      const lvCol = lv >= BALL_MAX_LEVEL ? '#ffe27a' : '#68f2e8';
+      ctx.fillStyle = 'rgba(8,10,32,0.82)';
+      const lvTxt = 'Lv.' + lv;
+      ctx.font = font(9.5 * s, 900);
+      const lw = ctx.measureText(lvTxt).width + 10 * s;
+      roundRect(ctx, tagEnd, y + 24 * s, lw, 16 * s, 8 * s); ctx.fill();
+      ctx.strokeStyle = lvCol; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = lvCol; ctx.textAlign = 'center';
+      ctx.fillText(lvTxt, tagEnd + lw / 2, y + 32.5 * s);
+      ctx.textAlign = 'left';
+      tagEnd += lw + 5 * s;
+      if (star > 0) {
+        ctx.fillStyle = '#ffe27a'; ctx.font = font(10.5 * s, 900);
+        ctx.fillText('★'.repeat(star), tagEnd, y + 32.5 * s);
+      }
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(255,240,200,0.45)';
+      ctx.font = font(9.2 * s, 600);
+      ctx.fillText('点卡片详看 ›', x + w - 12 * s, y + 14 * s);
+      ctx.textAlign = 'left';
     }
     ctx.fillStyle = owned ? C.creamDim : '#8f8ab0';
     ctx.font = font(fitText(ctx, ball.passive, w - 98 * s, 12, 400, s), 400, s);
@@ -13439,21 +16175,45 @@ class Balls {
       ctx.font = font(fitText(ctx, ball.star3Desc, w - 98 * s, 10.5, 600, s), 600, s);
       ctx.fillText(ball.star3Desc, x + 84 * s, y + 72 * s);
     }
+    const ult = ULTIMATES[ball.weaponType || 'flail'];
+    if (ult) {
+      const ultLine = '大招「' + ult.name + '」· ' + ult.desc;
+      ctx.fillStyle = ult.color;
+      ctx.font = font(fitText(ctx, ultLine, w - 98 * s, 10.2, 700, s), 700, s);
+      ctx.fillText(ultLine, x + 84 * s, y + 89 * s);
+    }
 
-    // 左侧锻造升星按钮（已拥有才显示）
+    // 左侧金币强化等级按钮 + 中间锻造升星按钮（已拥有才显示）
     if (owned) {
+      const lvCost = app.meta.ballLevelCost ? app.meta.ballLevelCost(ball.id) : null;
+      if (lvCost == null) {
+        ctx.fillStyle = SLOT;
+        roundRect(ctx, lvBtn.x, lvBtn.y, lvBtn.w, lvBtn.h, 9 * s); ctx.fill();
+        ctx.fillStyle = '#ffe27a'; ctx.font = font(11 * s, 800); ctx.textAlign = 'center';
+        ctx.fillText('已满 Lv.' + BALL_MAX_LEVEL, lvBtn.x + lvBtn.w / 2, lvBtn.y + lvBtn.h / 2 + 1);
+      } else {
+        const ok = app.save.data.coins >= lvCost;
+        const btnOpts = ok ? { textColor: C.ink, top: '#68f2e8', bottom: '#239ca8', side: '#114d58' } : { top: '#3c4370', bottom: '#222748', side: '#13162e' };
+        brassButton(ctx, lvBtn.x, lvBtn.y, lvBtn.w, lvBtn.h, null, this.press === 'lv:' + ball.id ? 1 : 0, btnOpts);
+        const label = '强化 ' + lvCost + '金';
+        ctx.fillStyle = ok ? '#091b22' : 'rgba(217,195,155,0.58)';
+        ctx.font = font(fitText(ctx, label, lvBtn.w - 10 * s, 11.2, 900, s), 900, s);
+        ctx.textAlign = 'center';
+        ctx.fillText(label, lvBtn.x + lvBtn.w / 2, lvBtn.y + lvBtn.h / 2 + 1 - (this.press === 'lv:' + ball.id ? 2 : 0));
+      }
+
       const sCost = app.meta.ballStarCost(ball.id);
       if (!sCost) {
         ctx.fillStyle = SLOT;
         roundRect(ctx, starBtn.x, starBtn.y, starBtn.w, starBtn.h, 9 * s); ctx.fill();
-        ctx.fillStyle = '#ffe27a'; ctx.font = font(12 * s, 800); ctx.textAlign = 'center';
-        ctx.fillText('已满 ★' + BALL_MAX_STAR + ' 星', starBtn.x + starBtn.w / 2, starBtn.y + starBtn.h / 2 + 1);
+        ctx.fillStyle = '#ffe27a'; ctx.font = font(11 * s, 800); ctx.textAlign = 'center';
+        ctx.fillText('满 ★' + BALL_MAX_STAR, starBtn.x + starBtn.w / 2, starBtn.y + starBtn.h / 2 + 1);
       } else {
         const ok = app.save.data.coins >= sCost.coins && (app.save.data.ore || 0) >= sCost.ore;
         woodButton(ctx, starBtn.x, starBtn.y, starBtn.w, starBtn.h, null, this.press === 'star:' + ball.id ? 1 : 0, {});
-        const label = '升★' + (star + 1) + '  ' + sCost.coins + '金 ' + sCost.ore + '矿';
+        const label = '升★' + (star + 1) + ' ' + sCost.ore + '矿';
         ctx.fillStyle = ok ? '#e5beff' : 'rgba(217,195,155,0.58)';
-        ctx.font = font(fitText(ctx, label, starBtn.w - 14 * s, 11.5, 800, s), 800, s);
+        ctx.font = font(fitText(ctx, label, starBtn.w - 10 * s, 10.8, 800, s), 800, s);
         ctx.textAlign = 'center';
         ctx.fillText(label, starBtn.x + starBtn.w / 2, starBtn.y + starBtn.h / 2 + 1);
       }
@@ -13481,6 +16241,10 @@ class Balls {
         ctx.font = font(fitText(ctx, txt, btn.w - 10 * s, 11, 900, s), 900, s);
         ctx.textAlign = 'center';
         ctx.fillText(txt, btn.x + btn.w / 2, btn.y + btn.h / 2 + 1 - oy);
+      } else if (ball.cost === 0) {
+        ctx.fillStyle = C.ink;
+        ctx.font = font(13 * s, 900); ctx.textAlign = 'center';
+        ctx.fillText('免费领取', btn.x + btn.w / 2, btn.y + btn.h / 2 + 1 - oy);
       } else {
         coinOnBrass(ctx, btn.x + 21 * s, btn.y + btn.h / 2 - oy, 9 * s, !afford);
         ctx.fillStyle = afford ? C.ink : 'rgba(217,195,155,0.62)';
@@ -13488,6 +16252,146 @@ class Balls {
         ctx.fillText(String(ball.cost), btn.x + 34 * s, btn.y + btn.h / 2 + 1 - oy);
       }
     }
+  }
+
+  drawDetail(ctx, app) {
+    const ball = BALLS.find(b => b.id === this.detailId);
+    if (!ball) { this.detailId = null; return; }
+    const D = this.detailLayout(app);
+    const { s, panel, close, lv1, lv5, star: starBtn, equip } = D;
+    const lv = app.meta.ballLevel(ball.id);
+    const st = app.meta.ballStar(ball.id);
+    const cur = app.meta.ballUpgradeStats(ball.id, lv, st);
+    const nxt = lv < BALL_MAX_LEVEL ? app.meta.ballUpgradeStats(ball.id, lv + 1, st) : cur;
+    const lvCost = app.meta.ballLevelCost(ball.id);
+    const sCost = app.meta.ballStarCost(ball.id);
+    const equipped = app.save.data.ball === ball.id;
+    const ult = ULTIMATES[ball.weaponType || 'flail'];
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(4,6,18,0.72)';
+    ctx.fillRect(0, 0, app.w, app.h);
+    woodPanel(ctx, panel.x, panel.y, panel.w, panel.h, { radius: 18, top: '#2b326c', bottom: '#111536', rim: ball.core });
+
+    // 关闭按钮
+    ctx.fillStyle = 'rgba(10,12,34,0.75)';
+    roundRect(ctx, close.x, close.y, close.w, close.h, 15 * s); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,240,200,0.35)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = C.cream; ctx.font = font(18 * s, 700);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('×', close.x + close.w / 2, close.y + close.h / 2 + 1);
+
+    // 武器头像 + 标题 + 等级进度条
+    const ix = panel.x + 56 * s, iy = panel.y + 56 * s;
+    medallion(ctx, ix, iy, 36 * s, ball.core, ball.core + '44');
+    const iconKey = ball.weaponType && ball.weaponType !== 'flail' ? ('weapon_' + ball.id) : ('hammer_' + ball.id);
+    if (!drawSprite(ctx, app.assets, iconKey, ix, iy + Math.sin(this.t * 3) * 2.5 * s, 56 * s)) {
+      drawCustomHammerIcon(ctx, ball, ix, iy, 22 * s, this.t);
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = C.cream; ctx.font = font(20 * s, 900);
+    ctx.fillText(ball.name, panel.x + 104 * s, panel.y + 34 * s);
+    ctx.fillStyle = '#ffe27a'; ctx.font = font(12 * s, 800);
+    ctx.fillText('Lv.' + lv + ' / ' + BALL_MAX_LEVEL + '   ' + (st > 0 ? '★'.repeat(st) : '☆') + ' (' + st + '/' + BALL_MAX_STAR + ')', panel.x + 104 * s, panel.y + 56 * s);
+    const barX = panel.x + 104 * s, barY = panel.y + 70 * s, barW = panel.w - 124 * s, barH = 10 * s;
+    ctx.fillStyle = 'rgba(6,8,26,0.8)';
+    roundRect(ctx, barX, barY, barW, barH, 5 * s); ctx.fill();
+    ctx.fillStyle = lv >= BALL_MAX_LEVEL ? '#ffe27a' : '#68f2e8';
+    roundRect(ctx, barX, barY, Math.max(8 * s, barW * (lv / BALL_MAX_LEVEL)), barH, 5 * s); ctx.fill();
+
+    // 属性对比框（当前 → 下一级）
+    const sx = panel.x + 16 * s, sy = panel.y + 106 * s, sw = panel.w - 32 * s, sh = 112 * s;
+    ctx.fillStyle = 'rgba(8,10,30,0.72)';
+    roundRect(ctx, sx, sy, sw, sh, 12 * s); ctx.fill();
+    ctx.strokeStyle = 'rgba(201,150,46,0.35)'; ctx.lineWidth = 1; ctx.stroke();
+    const statRows = [
+      ['伤害加成', '+' + Math.round(cur.atk * 100) + '%', lv < BALL_MAX_LEVEL ? '+' + Math.round(nxt.atk * 100) + '%' : 'MAX'],
+      ['发力 / 攻速', '+' + (cur.hand * 100).toFixed(1) + '%', lv < BALL_MAX_LEVEL ? '+' + (nxt.hand * 100).toFixed(1) + '%' : 'MAX'],
+      ['暴击 / 暴伤', '+' + Math.round(cur.crit * 100) + '% / +' + Math.round(cur.critMult * 100) + '%', lv < 5 ? 'Lv.5 解锁' : lv < 15 ? 'Lv.15 解锁' : '已满'],
+      ['大招充能 / 威力', '+' + Math.round(cur.ultCharge * 100) + '% / +' + Math.round(cur.ultDmg * 100) + '%', lv < 10 ? 'Lv.10 解锁' : lv < 20 ? 'Lv.20 解锁' : st < 5 ? '★5 +25%' : 'MAX'],
+    ];
+    for (let i = 0; i < statRows.length; i++) {
+      const ry = sy + 20 * s + i * 24 * s;
+      ctx.textAlign = 'left'; ctx.fillStyle = C.creamDim; ctx.font = font(11.5 * s, 600);
+      ctx.fillText(statRows[i][0], sx + 12 * s, ry);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#fff5dc'; ctx.font = font(11 * s, 800);
+      ctx.fillText(statRows[i][1], sx + sw - 98 * s, ry);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(255,226,122,0.75)';
+      ctx.fillText('→', sx + sw - 84 * s, ry);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = statRows[i][2] === 'MAX' || statRows[i][2] === '已满' ? '#ffe27a' : '#68f2e8';
+      ctx.fillText(statRows[i][2], sx + sw - 12 * s, ry);
+    }
+
+    // 4 个等级里程碑徽章
+    const my = sy + sh + 12 * s, mgap = 6 * s, mw = (sw - mgap * 3) / 4;
+    for (let i = 0; i < BALL_LEVEL_MILESTONES.length; i++) {
+      const m = BALL_LEVEL_MILESTONES[i];
+      const hit = lv >= m.lv;
+      const mx = sx + i * (mw + mgap);
+      ctx.fillStyle = hit ? 'rgba(255,214,96,0.18)' : 'rgba(8,10,30,0.68)';
+      roundRect(ctx, mx, my, mw, 48 * s, 9 * s); ctx.fill();
+      ctx.strokeStyle = hit ? '#ffe27a' : 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = hit ? '#ffe27a' : C.creamDim; ctx.font = font(10.5 * s, 900);
+      ctx.fillText('Lv.' + m.lv, mx + mw / 2, my + 16 * s);
+      ctx.fillStyle = hit ? '#fff6dc' : '#8f8ab0';
+      ctx.font = font(fitText(ctx, m.label, mw - 12 * s, 8.6, 700, s), 700, s);
+      ctx.fillText(m.label, mx + mw / 2, my + 34 * s);
+    }
+
+    // 觉醒与大招说明框
+    const ay = my + 60 * s, ah = Math.max(60 * s, lv1.y - ay - 12 * s);
+    ctx.fillStyle = 'rgba(8,10,30,0.62)';
+    roundRect(ctx, sx, ay, sw, ah, 12 * s); ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = st >= 3 ? '#ffe27a' : '#d2a8ff';
+    ctx.font = font(fitText(ctx, ball.star3Desc || '★3 觉醒解锁专属质变', sw - 20 * s, 10.8, 700, s), 700, s);
+    ctx.fillText(ball.star3Desc || '★3 觉醒解锁专属质变', sx + 12 * s, ay + 18 * s);
+    ctx.fillStyle = st >= 5 ? '#ffe27a' : C.creamDim;
+    ctx.font = font(10.5 * s, 600);
+    ctx.fillText('★5精通：被动放大 +75% · 大招威力额外 +25%', sx + 12 * s, ay + 38 * s);
+    if (ult) {
+      ctx.fillStyle = ult.color;
+      ctx.font = font(fitText(ctx, '大招「' + ult.name + '」· ' + ult.desc, sw - 20 * s, 10.6, 700, s), 700, s);
+      ctx.fillText('大招「' + ult.name + '」· ' + ult.desc, sx + 12 * s, ay + 58 * s);
+    }
+
+    // 强化 +1 / 连升 +5
+    if (lvCost == null) {
+      ctx.fillStyle = SLOT;
+      roundRect(ctx, lv1.x, lv1.y, lv1.w, lv1.h, 10 * s); ctx.fill();
+      roundRect(ctx, lv5.x, lv5.y, lv5.w, lv5.h, 10 * s); ctx.fill();
+      ctx.textAlign = 'center'; ctx.fillStyle = '#ffe27a'; ctx.font = font(12 * s, 800);
+      ctx.fillText('已满级', lv1.x + lv1.w / 2, lv1.y + lv1.h / 2 + 1);
+      ctx.fillText('Lv.' + BALL_MAX_LEVEL, lv5.x + lv5.w / 2, lv5.y + lv5.h / 2 + 1);
+    } else {
+      const ok1 = app.save.data.coins >= lvCost;
+      brassButton(ctx, lv1.x, lv1.y, lv1.w, lv1.h, '强化+1  ' + lvCost + '金', this.press === 'dlv1' ? 1 : 0, ok1 ? { textColor: '#091b22', top: '#68f2e8', bottom: '#239ca8', side: '#114d58', size: 11.5 * s } : { top: '#3c4370', bottom: '#222748', side: '#13162e', size: 11.5 * s });
+      woodButton(ctx, lv5.x, lv5.y, lv5.w, lv5.h, '连升 +5', this.press === 'dlv5' ? 1 : 0, { size: 12.5 * s });
+    }
+    // 升星锻造 / 装备
+    if (!sCost) {
+      ctx.fillStyle = SLOT;
+      roundRect(ctx, starBtn.x, starBtn.y, starBtn.w, starBtn.h, 10 * s); ctx.fill();
+      ctx.textAlign = 'center'; ctx.fillStyle = '#ffe27a'; ctx.font = font(12 * s, 800);
+      ctx.fillText('已满 ★' + BALL_MAX_STAR, starBtn.x + starBtn.w / 2, starBtn.y + starBtn.h / 2 + 1);
+    } else {
+      const okS = app.save.data.coins >= sCost.coins && (app.save.data.ore || 0) >= sCost.ore;
+      woodButton(ctx, starBtn.x, starBtn.y, starBtn.w, starBtn.h, '升★' + (st + 1) + ' ' + sCost.coins + '金' + sCost.ore + '矿', this.press === 'dstar' ? 1 : 0, { size: 10.2 * s, textColor: okS ? '#e5beff' : undefined });
+    }
+    if (equipped) {
+      ctx.fillStyle = SLOT;
+      roundRect(ctx, equip.x, equip.y, equip.w, equip.h, 10 * s); ctx.fill();
+      ctx.strokeStyle = 'rgba(201,150,46,0.55)'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.textAlign = 'center'; ctx.fillStyle = C.brassLight; ctx.font = font(12.5 * s, 800);
+      ctx.fillText('已装备', equip.x + equip.w / 2, equip.y + equip.h / 2 + 1);
+    } else {
+      brassButton(ctx, equip.x, equip.y, equip.w, equip.h, '装备出战', this.press === 'dequip' ? 1 : 0, { textColor: C.ink, size: 12.5 * s });
+    }
+    ctx.restore();
   }
 
   drawToast(ctx, app, s) {
@@ -14203,7 +17107,8 @@ class Settings {
     }
     ctx.fillStyle = C.creamDim;
     ctx.font = font(12 * s, 400);
-    ctx.fillText('进度只保存在这台设备上', app.w / 2, rb.y + rb.h + 24 * s);
+    const hasCloud = typeof window !== 'undefined' && typeof window.__zfCloudPush === 'function';
+    ctx.fillText(hasCloud ? '进度保存在本机与云端（匿名同步）' : '进度只保存在这台设备上', app.w / 2, rb.y + rb.h + 24 * s);
     // 底部：版本信息
     ctx.fillStyle = C.brass;
     ctx.font = font(13 * s, 700);
@@ -14908,8 +17813,9 @@ __modules[42] = function(exports) {
 
 const { C, font, scaleOf } = __require(16);
 const { woodPanel, brassButton, woodButton, roundRect, progressBar, medallion, fitText } = __require(19);
-const { drawIcon } = __require(20);
+const { drawIcon, drawCustomHammerIcon } = __require(20);
 const { PageFrame, showToast, updateToast, drawToast } = __require(33);
+const { BALL_BY_ID } = __require(7);
 const { CAMP_BUILDINGS, CAMP_MAX_CHESTS, CAMP_QUICK_GEM_COST, campCost, campPending, claimCamp, claimCampAirdrop, quickPatrol, upgradeCamp } = __require(23);
 
 function fmtDur(sec) {
@@ -15167,13 +18073,15 @@ class Camp {
       ctx.fillStyle = '#ff8fb1';
       ctx.beginPath(); ctx.arc(cx, cy, 11 * s, 0, Math.PI * 2); ctx.fill();
     }
-    // 链锤贴图
-    const hImg = app.assets && (app.assets.get('hammer_' + app.save.data.ball) || app.assets.get('hammer_amber'));
+    // 当前装备武器图标（支持飞剑/回旋/星环与链锤贴图）
+    const curBall = BALL_BY_ID[app.save.data.ball] || BALL_BY_ID.amber;
+    const iconKey = curBall.weaponType && curBall.weaponType !== 'flail' ? ('weapon_' + curBall.id) : ('hammer_' + curBall.id);
+    const hImg = app.assets && app.assets.get(iconKey);
     if (hImg) {
       const hs = 20 * s;
       ctx.drawImage(hImg, hx - hs / 2, hy - hs / 2, hs, hs);
-    } else {
-      ctx.fillStyle = '#ffb03a';
+    } else if (!drawCustomHammerIcon(ctx, curBall, hx, hy, 10 * s, this.t)) {
+      ctx.fillStyle = curBall.core || '#ffb03a';
       ctx.beginPath(); ctx.arc(hx, hy, 7.5 * s, 0, Math.PI * 2); ctx.fill();
     }
 
@@ -15700,7 +18608,7 @@ function createPlatform() {
         return raw === null ? fallback : JSON.parse(raw);
       }, fallback);
     },
-    write(key, value) {
+    write(key, value, opts) {
       safe(() => {
         if (isWechat) wx.setStorageSync(key, value);
         else localStorage.setItem(key, JSON.stringify(value));
@@ -15708,7 +18616,7 @@ function createPlatform() {
       // 网页版：存档写进 localStorage 后通知云存档引导脚本（web/cloud.js）防抖推送。
       // 微信里没有这个全局函数，开发页里也没有定义，判断一下就好。
       if (!isWechat && key === CLOUD_SAVE_KEY && typeof window !== 'undefined' && typeof window.__zfCloudPush === 'function') {
-        safe(() => window.__zfCloudPush());
+        safe(() => window.__zfCloudPush(opts));
       }
     },
     remove(key) {

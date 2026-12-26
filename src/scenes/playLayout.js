@@ -138,6 +138,14 @@ export function overdriveBtnRect(scene) {
   return { x: app.w - Math.max(14, app.w * 0.04) - r * 2, y: app.h - app.safeBottom - r * 2 - 22 * s, w: r * 2, h: r * 2, r };
 }
 
+// 满屏大招按钮：左下角圆形技能键（与右下角手动暴走对称，留出足够中心操作空间）
+export function ultBtnRect(scene) {
+  const app = scene.app;
+  const s = playScale(app);
+  const r = 30 * s;
+  return { x: Math.max(14, app.w * 0.04), y: app.h - app.safeBottom - r * 2 - 22 * s, w: r * 2, h: r * 2, r };
+}
+
 // 非阻塞黑市契约横幅与两个选项卡片位置（贴在顶部 HUD 下方，不影响摇杆操作）
 export function contractRects(scene) {
   const app = scene.app;
@@ -149,7 +157,8 @@ export function contractRects(scene) {
   const w = Math.min(app.w - 24 * s, 350 * s);
   const h = 84 * s;
   const x = (app.w - w) / 2;
-  const y = app.safeTop + 92 * s;
+  const hasPill = !!scene.modeLabel || scene.target > 0;
+  const y = app.safeTop + (hasPill ? 120 : 92) * s;
   const gap = 8 * s;
   const cw = (w - 24 * s - gap) / 2;
   return {

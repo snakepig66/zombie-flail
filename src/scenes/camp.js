@@ -2,8 +2,9 @@
 
 import { C, font, scaleOf } from '../ui/theme.js';
 import { woodPanel, brassButton, woodButton, roundRect, progressBar, medallion, fitText } from '../ui/widgets.js';
-import { drawIcon } from '../ui/icons.js';
+import { drawIcon, drawCustomHammerIcon } from '../ui/icons.js';
 import { PageFrame, showToast, updateToast, drawToast } from './pageFrame.js';
+import { BALL_BY_ID } from '../game/data.js';
 import {
   CAMP_BUILDINGS, CAMP_MAX_CHESTS, CAMP_QUICK_GEM_COST,
   campCost, campPending, claimCamp, claimCampAirdrop, quickPatrol, upgradeCamp,
@@ -264,13 +265,15 @@ export class Camp {
       ctx.fillStyle = '#ff8fb1';
       ctx.beginPath(); ctx.arc(cx, cy, 11 * s, 0, Math.PI * 2); ctx.fill();
     }
-    // 链锤贴图
-    const hImg = app.assets && (app.assets.get('hammer_' + app.save.data.ball) || app.assets.get('hammer_amber'));
+    // 当前装备武器图标（支持飞剑/回旋/星环与链锤贴图）
+    const curBall = BALL_BY_ID[app.save.data.ball] || BALL_BY_ID.amber;
+    const iconKey = curBall.weaponType && curBall.weaponType !== 'flail' ? ('weapon_' + curBall.id) : ('hammer_' + curBall.id);
+    const hImg = app.assets && app.assets.get(iconKey);
     if (hImg) {
       const hs = 20 * s;
       ctx.drawImage(hImg, hx - hs / 2, hy - hs / 2, hs, hs);
-    } else {
-      ctx.fillStyle = '#ffb03a';
+    } else if (!drawCustomHammerIcon(ctx, curBall, hx, hy, 10 * s, this.t)) {
+      ctx.fillStyle = curBall.core || '#ffb03a';
       ctx.beginPath(); ctx.arc(hx, hy, 7.5 * s, 0, Math.PI * 2); ctx.fill();
     }
 

@@ -191,3 +191,57 @@ test('云存档：关页面时立刻推送，并带 keepalive', async () => {
   assert.equal(post.opts.keepalive, true);
   assert.deepEqual(JSON.parse(post.opts.body).save, save);
 });
+
+test('云存档：拉取失败时不盲目在启动后补推空存档或旧存档', async () => {
+  const env = makeEnv({ fail: true, local: { [KEY]: JSON.stringify({ version: 5, lastSeen: 100, coins: 0 }) } });
+  await settle();
+  const fallback = env.timers.find(t => !t.cleared && t.ms === 2500);
+  assert.ok(fallback, '启动后仍有兜底检查定时器');
+  fallback.fn();
+  await settle();
+  assert.equal(env.calls.filter(c => c.opts.method === 'POST').length, 0, '拉取失败时绝不能盲推覆盖云端');
+});
+
+test('云存档：云端已不旧于本地时跳过启动补推；本地更新时才补推', async () => {
+  const same = makeEnv({
+    local: { [KEY]: JSON.stringify({ version: 5, lastSeen: 300, coins: 10 }) },
+    remote: { version: 5, lastSeen: 300, coins: 10 },
+  });
+  await settle();
+  const sameTimer = same.timers.find(t => !t.cleared && t.ms === 2500);
+  assert.ok(sameTimer, '应当注册启动补推检查定时器');
+  sameTimer.fn();
+  await settle();
+  assert.equal(same.calls.filter(c => c.opts.method === 'POST').length, 0, '云端与本地同新时不应多余 POST');
+
+  const newer = makeEnv({
+    local: { [KEY]: JSON.stringify({ version: 5, lastSeen: 900, coins: 55 }) },
+    remote: { version: 5, lastSeen: 300, coins: 10 },
+  });
+  await settle();
+  const newerTimer = newer.timers.find(t => !t.cleared && t.ms === 2500);
+  assert.ok(newerTimer, '应当注册启动补推检查定时器');
+  newerTimer.fn();
+  await settle();
+  const posts = newer.calls.filter(c => c.opts.method === 'POST');
+  assert.equal(posts.length, 1, '本地确实比云端新时应当补推');
+  assert.equal(JSON.parse(posts[0].opts.body).save.coins, 55);
+});
+
+test('云存档：force 重置立即推送并携带 force 标记，成功后自动复位', async () => {
+  const resetSave = { version: 5, lastSeen: 100, coins: 0 };
+  const env = makeEnv({ local: { [KEY]: JSON.stringify(resetSave) }, remote: { version: 5, lastSeen: 999, coins: 500 } });
+  await settle();
+  env.store.set(KEY, JSON.stringify(resetSave));
+  env.window.__zfCloudPush({ force: true });
+  await settle();
+  const posts = env.calls.filter(c => c.opts.method === 'POST');
+  assert.equal(posts.length, 1, '强制重置应立即推送不等防抖');
+  assert.deepEqual(JSON.parse(posts[0].opts.body), { save: resetSave, force: true });
+
+  env.window.__zfCloudPush();
+  env.timers.filter(t => !t.cleared && t.ms === 1200)[0].fn();
+  await settle();
+  const post2 = env.calls.filter(c => c.opts.method === 'POST')[1];
+  assert.equal(JSON.parse(post2.opts.body).force, undefined, '强制推送成功后下一笔应恢复普通推送');
+});

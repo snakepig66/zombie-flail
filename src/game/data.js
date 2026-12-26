@@ -135,7 +135,47 @@ export const ELITE_DEFS = [
   { id: 'e_bomber', kind: 'bomber', name: '爆裂督军', color: '#ff9e4a' },
 ];
 
-// 链锤（玩家装备的武器）：id、名称、解锁价（含可选钻石价）、锤头色、元素特效、被动说明、★3 觉醒说明、数值修正
+// 武器类型元数据：决定战斗操控方式与新手引导文案
+export const WEAPON_TYPES = {
+  flail: { tag: '链锤', color: '#ffb03a', guide1: '按住屏幕，推摇杆抡起链锤', guide2: '转圈是原地抡，一直往一边推会带着脑子走', guide3: '甩得越快越痛，别让僵尸碰到脑子' },
+  sword: { tag: '飞剑', color: '#68f2e8', guide1: '点按任意处射出「绝杀飞剑」，落点触发十字斩', guide2: '点按享 1.85x 伤害与暴击+30%，长按仅发普通剑', guide3: '拖动走位不自动追踪，未出鞘剑圈贴身自保' },
+  boomerang: { tag: '回旋', color: '#ffd966', guide1: '点按屏幕任意位置，掷出回旋战刃', guide2: '抵达终点悬停绞杀，回归途中顺带聚金', guide3: '按住拖动可走位躲避并自动连掷' },
+  orbit: { tag: '星环', color: '#78b8ff', guide1: '走位用环绕光刃持续割草', guide2: '点按任意位置瞬间扩环爆刺释放雷弧', guide3: '按住拖动可维持广域雷暴剑圈' },
+  beam: { tag: '雷杖', color: '#64d8ff', guide1: '点按任意位置瞬发穿透雷光束', guide2: '无延迟直击沿途全尸潮并连锁跳电', guide3: '按住拖动可边走位边持续扫射激光' },
+  drone: { tag: '浮游', color: '#7ce8ff', guide1: '浮游炮自动索敌高频点射寒霜弹', guide2: '点按任意位置放置集火信标大幅提速', guide3: '按住拖动可走位风筝尸潮' },
+  mine: { tag: '雷阵', color: '#ff8a4c', guide1: '点按空投感应地雷，踩雷连环爆', guide2: '拖动走位可沿途连续铺设地雷阵', guide3: '满雷或点按自身触发主动震荡引爆' },
+};
+
+// 七大流派满屏清怪大招（支持局内充能或观看激励视频解锁 1 次；每局广告最多解锁 2 次）
+export const ULTIMATES = {
+  flail: { id: 'flail', name: '天崩陨锤', short: '陨锤', sub: '炽焰天降 · 震碎全场', color: '#ff9e4a', glow: '#ffe27a', dur: 2.0, desc: '12 道巨锤虚影与终极陨锤砸爆全场' },
+  sword: { id: 'sword', name: '万剑归宗', short: '万剑', sub: '剑气纵横 · 满屏贯杀', color: '#68f2e8', glow: '#e2ffff', dur: 2.1, desc: '巨剑镇场与 64 柄灵剑覆盖斩尽尸潮' },
+  boomerang: { id: 'boomerang', name: '八荒飓风刃', short: '飓风', sub: '风暴席卷 · 聚怪吸金', color: '#ffd966', glow: '#fff4c2', dur: 2.3, desc: '12 道金刃卷起满屏龙卷风聚杀吸金' },
+  orbit: { id: 'orbit', name: '星河陨落阵', short: '星阵', sub: '万象星环 · 雷霆绞杀', color: '#78b8ff', glow: '#e2f2ff', dur: 2.1, desc: '三层逆旋星环剑阵连爆全屏雷霆' },
+  beam: { id: 'beam', name: '九天神雷劫', short: '雷劫', sub: '雷霆万钧 · 贯日灭世', color: '#64d8ff', glow: '#ecfbff', dur: 2.1, desc: '24 道天罚巨雷与 12 道交叉光束清屏' },
+  drone: { id: 'drone', name: '极寒歼灭阵', short: '歼灭', sub: '冰封锁定 · 齐射湮灭', color: '#7ce8ff', glow: '#f0fcff', dur: 2.0, desc: '全屏锁定 36 枚冰爆导弹齐射冰封' },
+  mine: { id: 'mine', name: '末日核爆', short: '核爆', sub: '地毯轰炸 · 终末焦土', color: '#ff8a4c', glow: '#ffe59c', dur: 2.0, desc: '14 枚重型爆弹与终极核爆波横扫全场' },
+};
+export const ULT_CONFIG = {
+  chargePerKill: 2.2,    // 每击杀 1 只普通僵尸积攒的大招能量（约 46 杀自然满格）
+  chargePerBoss: 55,     // 击杀首领奖励大招能量
+  maxCharges: 2,         // 同时最多储存的大招次数
+  adMaxPerRun: 2,        // 每局最多通过激励视频解锁的大招次数
+};
+
+// 武器表（保留导出名 BALLS 兼容存档与测试）：前 8 把为链锤（flail），后 6 把为全新操作武器
+export const BALL_MAX_LEVEL = 20;
+export const BALL_LEVEL_MILESTONES = [
+  { lv: 5, label: '暴击 +3%', key: 'crit', val: 0.03 },
+  { lv: 10, label: '大招充能 +20%', key: 'ultCharge', val: 0.20 },
+  { lv: 15, label: '暴伤 +25%', key: 'critMult', val: 0.25 },
+  { lv: 20, label: '大招威力 +35%', key: 'ultDmg', val: 0.35 },
+];
+export function ballLevelCost(lv) {
+  const cur = Math.max(1, Math.floor(lv || 1));
+  if (cur >= BALL_MAX_LEVEL) return null;
+  return Math.round(60 * Math.pow(1.36, cur - 1));
+}
 export const BALL_MAX_STAR = 5;
 export const BALL_STAR_COSTS = [
   { coins: 600, ore: 5 },
@@ -145,14 +185,21 @@ export const BALL_STAR_COSTS = [
   { coins: 12000, ore: 70 },
 ];
 export const BALLS = [
-  { id: 'amber', name: '生锈铁锤', cost: 0, core: '#ffb03a', effect: 'none', passive: '扎实沉重，击飞与甩鞭稳定', star3Desc: '★3觉醒：甩鞭额外伤害 +15%', mods: {} },
-  { id: 'jade', name: '青铜锤', cost: 800, core: '#58d68d', effect: 'shock', passive: '伤害 +10% · 雷霆连锁闪电', star3Desc: '★3觉醒：闪电链额外多跳 1 只', mods: { atk: 0.10 } },
-  { id: 'ocean', name: '寒冰锤', cost: 3000, core: '#4fb3ff', effect: 'frost', passive: '爆炸 +12% · 霜冻减速打断', star3Desc: '★3觉醒：18% 概率冻结目标 0.9s', mods: { chain: 0.12 } },
-  { id: 'crimson', name: '赤焰锤', cost: 8000, core: '#ff5a4e', effect: 'burn', passive: '暴击 +8% · 烈焰灼烧引爆', star3Desc: '★3觉醒：灼烧死亡触发范围火环', mods: { crit: 0.08 } },
-  { id: 'stardust', name: '轻羽锤', cost: 20000, core: '#e6d6ff', effect: 'gale', passive: '发力 +20% · 疾风强甩击飞', star3Desc: '★3觉醒：击飞初速度 +25%', mods: { hand: 0.2 } },
-  { id: 'sol', name: '黄金锤', cost: 50000, core: '#ffe27a', effect: 'gold', passive: '金币 +25% · 点金震荡收割', star3Desc: '★3觉醒：触发点金额外掉 2 金币', mods: { gold: 0.25, atk: 0.06 } },
-  { id: 'void', name: '黑洞锤', cost: 28000, costGems: 40, core: '#a06eff', effect: 'void', passive: '伤害 +12% · 黑洞引力聚怪', star3Desc: '★3觉醒：引力范围 +40% 且持续灼伤', mods: { atk: 0.12 } },
-  { id: 'reaper', name: '血月镰锤', cost: 60000, costGems: 80, core: '#ff4d6d', effect: 'reaper', passive: '暴击 +12% · 血月斩击穿透', star3Desc: '★3觉醒：暴击触发猩红冲击波并无视盾牌', mods: { crit: 0.12 } },
+  { id: 'amber', weaponType: 'flail', name: '生锈铁锤', cost: 0, core: '#ffb03a', effect: 'none', passive: '扎实沉重，击飞与甩鞭稳定', star3Desc: '★3觉醒：甩鞭额外伤害 +15%', mods: {} },
+  { id: 'jade', weaponType: 'flail', name: '青铜锤', cost: 800, core: '#58d68d', effect: 'shock', passive: '伤害 +10% · 雷霆连锁闪电', star3Desc: '★3觉醒：闪电链额外多跳 1 只', mods: { atk: 0.10 } },
+  { id: 'ocean', weaponType: 'flail', name: '寒冰锤', cost: 3000, core: '#4fb3ff', effect: 'frost', passive: '爆炸 +12% · 霜冻减速打断', star3Desc: '★3觉醒：18% 概率冻结目标 0.9s', mods: { chain: 0.12 } },
+  { id: 'crimson', weaponType: 'flail', name: '赤焰锤', cost: 8000, core: '#ff5a4e', effect: 'burn', passive: '暴击 +8% · 烈焰灼烧引爆', star3Desc: '★3觉醒：灼烧死亡触发范围火环', mods: { crit: 0.08 } },
+  { id: 'stardust', weaponType: 'flail', name: '轻羽锤', cost: 20000, core: '#e6d6ff', effect: 'gale', passive: '发力 +20% · 疾风强甩击飞', star3Desc: '★3觉醒：击飞初速度 +25%', mods: { hand: 0.2 } },
+  { id: 'sol', weaponType: 'flail', name: '黄金锤', cost: 50000, core: '#ffe27a', effect: 'gold', passive: '金币 +25% · 点金震荡收割', star3Desc: '★3觉醒：触发点金额外掉 2 金币', mods: { gold: 0.25, atk: 0.06 } },
+  { id: 'void', weaponType: 'flail', name: '黑洞锤', cost: 28000, costGems: 40, core: '#a06eff', effect: 'void', passive: '伤害 +12% · 黑洞引力聚怪', star3Desc: '★3觉醒：引力范围 +40% 且持续灼伤', mods: { atk: 0.12 } },
+  { id: 'reaper', weaponType: 'flail', name: '血月镰锤', cost: 60000, costGems: 80, core: '#ff4d6d', effect: 'reaper', passive: '暴击 +12% · 血月斩击穿透', star3Desc: '★3觉醒：暴击触发猩红冲击波并无视盾牌', mods: { crit: 0.12 } },
+  // ---- 新武器流派（全新点按/投掷/环绕操作） ----
+  { id: 'sword', weaponType: 'sword', name: '青霄飞剑', cost: 0, core: '#68f2e8', effect: 'sword', passive: '点按御剑穿透 · 飞回二次斩击', star3Desc: '★3觉醒：额外 +1 把飞剑并加速归鞘', mods: {} },
+  { id: 'glaive', weaponType: 'boomerang', name: '回旋战刃', cost: 3600, core: '#ffd966', effect: 'gale', passive: '点按掷出回旋 · 终点悬停绞杀吸金', star3Desc: '★3觉醒：终点生成风暴漩涡卷拢尸潮', mods: { hand: 0.12 } },
+  { id: 'mine', weaponType: 'mine', name: '爆裂震雷器', cost: 5200, costGems: 8, core: '#ff8a4c', effect: 'burn', passive: '点按布设感应雷 · 连环爆裂震荡波', star3Desc: '★3觉醒：爆炸范围 +35% 并留灼烧焦土', mods: { crit: 0.06 } },
+  { id: 'staff', weaponType: 'beam', name: '苍穹雷杖', cost: 6800, costGems: 10, core: '#64d8ff', effect: 'shock', passive: '瞬发穿透雷光束 · 按住持续扫射', star3Desc: '★3觉醒：光束命中额外劈下 2 道天罚落雷', mods: { atk: 0.06 } },
+  { id: 'drone', weaponType: 'drone', name: '哨卫浮游炮', cost: 9600, costGems: 12, core: '#7ce8ff', effect: 'frost', passive: '自动索敌寒霜弹 · 点按标记全炮集火', star3Desc: '★3觉醒：每 5 发齐射 1 枚追踪冰爆导弹', mods: { atk: 0.05 } },
+  { id: 'orbit', weaponType: 'orbit', name: '星环圣刃', cost: 12000, costGems: 15, core: '#78b8ff', effect: 'shock', passive: '光刃常驻护体 · 点按扩环雷霆突刺', star3Desc: '★3觉醒：扩环留下 1s 雷暴残环麻痹敌人', mods: { atk: 0.08 } },
 ];
 export const BALL_BY_ID = {};
 for (const b of BALLS) BALL_BY_ID[b.id] = b;
@@ -167,6 +214,7 @@ export const BALL_EFFECT_INFO = {
   gold: { tag: '点金', color: '#ffe27a' },
   void: { tag: '引力', color: '#b488ff' },
   reaper: { tag: '血月', color: '#ff5277' },
+  sword: { tag: '御剑', color: '#68f2e8' },
 };
 
 // 每日活跃度宝箱
@@ -220,7 +268,7 @@ export const ACHIEVEMENTS = [
   { id: 'a_combo', name: '连锁反应', desc: '单局打出 20 连击', stat: 'maxCombo', target: 20, coins: 200 },
   { id: 'a_ball1', name: '军火库', desc: '解锁 3 种链锤', stat: 'ballCount', target: 3, coins: 300 },
   { id: 'a_ball2', name: '链锤大全', desc: '收集 6 种链锤', stat: 'ballCount', target: 6, gems: 50 },
-  { id: 'a_ball3', name: '神兵阁主', desc: '解锁全部 8 种链锤', stat: 'ballCount', target: 8, gems: 80 },
+  { id: 'a_ball3', name: '神兵阁主', desc: '解锁 8 把武器', stat: 'ballCount', target: 8, gems: 80 },
   { id: 'a_coin', name: '小有积蓄', desc: '累计获得 10000 金币', stat: 'coinsEarned', target: 10000, coins: 500 },
   { id: 'a_talent', name: '精益求精', desc: '任意天赋升到 10 级', stat: 'maxTalent', target: 10, coins: 400 },
   { id: 'a_win', name: '通关！', desc: '撑过全部 15 波', stat: 'runsWon', target: 1, gems: 60 },
@@ -329,7 +377,7 @@ export const SWING = {
   critMult: 2,
   gravity: 900,         // 链锤受到的重力（会让它自然垂在支点下方）
   airDrag: 0.985,       // 空气阻力，每帧保留的速度比例
-  minHitSpeed: 600,     // 低于这个速度扫到僵尸不算命中
+  minHitSpeed: 440,     // 低于这个速度扫到僵尸不算命中（适度下调避免轻划与换向变成哑锤）
   launchRef: 2400,      // 伤害的参考速度：达到它时伤害为 1 倍
   sparkSpeed: 1800,     // 超过这个速度开始甩出火星
   powerMax: 4,           // 甩得飞快时伤害最多到这个倍数
@@ -396,10 +444,10 @@ export const SWING = {
   camMargin: 72,         // 硬约束：不管镜头怎么动，脑子离屏幕边缘至少这么远（屏幕像素）
   shakeScale: 0.3,       // 震屏幅度系数：以前的幅度是按 1 调的，太晃
   farLimit: 1200,        // 僵尸离脑子这么远就消散（世界比屏幕大，旧的「飞出场地 160」会把刚出生的僵尸清掉）
-  pivotSpring: 520,     // 支点追手指的弹簧强度
-  pivotDamp: 0.82,      // 支点的阻尼（每帧保留的速度比例）
-  pivotMaxSpeed: 900,   // 支点追手指的最高速度：手指甩得比它快，链锤才会被甩出去
-  handPower: 9,         // 手指拖拽力直接作用在链锤上的强度
+  pivotSpring: 640,     // 支点追手指的弹簧强度
+  pivotDamp: 0.80,      // 支点的阻尼（每帧保留的速度比例）
+  pivotMaxSpeed: 960,   // 支点追手指的最高速度：手指甩得比它快，链锤才会被甩出去
+  handPower: 10.8,      // 手指拖拽力直接作用在链锤上的强度
   // 规则层每一步走多久（秒）。抡锤的手感是按「一步 1/60 秒」调出来的：链子每一步才把锤头拉回链长一次，
   // 步长一变，同样一圈里拉的次数就变了，锤子就不是同一把锤子。
   // 实测同样的画圈：显示帧率掉到 30 时锤速只剩四成、机器人第 2 波就败（60 帧能到 30 波），20 帧第 1 波都过不去；
@@ -410,7 +458,7 @@ export const SWING = {
   // ---- 摇杆操作 ----
   stickRadius: 60,      // 摇杆推到头的距离（屏幕像素，按 375 宽的手机换算）
   stickWalk: 280,       // 推满时脑子的行走速度（世界像素/秒，按 375 宽换算）
-  stickDead: 0.2,       // 推杆没有超过这个比例（0~1）时不行走，只是原地抡锤
+  stickDead: 0.15,      // 推杆没有超过这个比例（0~1）时不行走，只是原地抡锤
   stickDrift: 34,       // 推杆朝向的平均值超过这个百分比（0~100）才算在往一边走
   // 推杆推到头的偏移换算成脑子在世界里的位移（再乘一个手感系数）。镜头有死区，正常抡锤时镜头不动，
   // 所以屏幕上脑子扫过的幅度约等于推杆幅度 × stickGain × camZoom（约 1.23 倍）；走远了镜头再按比例跟。
@@ -467,9 +515,9 @@ export const SWING = {
   novaCombo: 25,         // 每多少连击触发一次
   novaDamage: 1.5,       // 冲击波伤害是连锁伤害的多少倍
   // ---- 甩鞭暴击 & 击飞保龄球 ----
-  whipMinSpeed: 1350,    // 触发甩鞭蓄势所需的最低锤速
-  whipWindow: 0.48,      // 甩鞭蓄势持续时间（秒）
-  whipCd: 0.65,          // 甩鞭蓄势冷却
+  whipMinSpeed: 1050,   // 触发甩鞭蓄势所需的最低锤速
+  whipWindow: 0.52,     // 甩鞭蓄势持续时间（秒）
+  whipCd: 0.58,         // 甩鞭蓄势冷却
   whipMult: 1.55,        // 甩鞭命中伤害倍率
   knockBase: 340,        // 非致死命中的基础击飞速度
   knockMax: 700,         // 击飞速度上限

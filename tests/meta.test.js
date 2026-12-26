@@ -427,3 +427,71 @@ test('女性主角皮肤：默认开放圣辉女武神，支持购买与切换�
   assert.equal(meta.equipHero('witch'), true);
   assert.equal(meta.heroBonus().xpBonus, 0.10);
 });
+
+test('新武器解锁与类型识别：青霄飞剑免费领取、回旋战刃与星环圣刃可购切换', () => {
+  const { meta, save } = fresh();
+  assert.equal(meta.weaponType(), 'flail');
+  assert.equal(meta.buyBall('sword').ok, true, '青霄飞剑应可 0 金免费领取');
+  assert.equal(meta.equipBall('sword'), true);
+  assert.equal(meta.weaponType(), 'sword');
+  save.addCoins(50000);
+  save.addGems(60);
+  assert.equal(meta.buyBall('glaive').ok, true);
+  assert.equal(meta.equipBall('glaive'), true);
+  assert.equal(meta.weaponType(), 'boomerang');
+  assert.equal(meta.buyBall('mine').ok, true);
+  assert.equal(meta.equipBall('mine'), true);
+  assert.equal(meta.weaponType(), 'mine');
+  assert.equal(meta.buyBall('drone').ok, true);
+  assert.equal(meta.equipBall('drone'), true);
+  assert.equal(meta.weaponType(), 'drone');
+  assert.equal(meta.buyBall('orbit').ok, true);
+  assert.equal(meta.equipBall('orbit'), true);
+  assert.equal(meta.weaponType(), 'orbit');
+  assert.equal(meta.buyBall('staff').ok, true);
+  assert.equal(meta.equipBall('staff'), true);
+  assert.equal(meta.weaponType(), 'beam');
+});
+
+test('武器升级系统：金币强化 Lv.1~20、连升 +5、里程碑生效、★5 大招增伤与存档清洗', () => {
+  const { meta, save } = fresh();
+  assert.equal(meta.ballLevel('amber'), 1);
+  assert.equal(meta.ballLevelCost('amber'), 60);
+  assert.equal(meta.upgradeBallLevel('amber', 1).reason, 'poor');
+  assert.equal(meta.upgradeBallLevel('jade', 1).reason, 'locked');
+
+  save.addCoins(200000);
+  assert.deepEqual(meta.upgradeBallLevel('amber', 1).level, 2);
+  assert.ok(Math.abs(meta.ballMods().atk - 0.05) < 1e-9);
+  assert.ok(Math.abs(meta.ballMods().hand - 0.015) < 1e-9);
+
+  const r5 = meta.upgradeBallLevel('amber', 5);
+  assert.equal(r5.ok, true);
+  assert.equal(r5.level, 7);
+  assert.equal(meta.ballMods().crit, 0.03, 'Lv.5 里程碑应激活暴击 +3%');
+
+  const rMax = meta.upgradeBallLevel('amber', 30);
+  assert.equal(rMax.ok, true);
+  assert.equal(rMax.level, 20, '强化等级应上限封顶 Lv.20');
+  assert.equal(meta.ballLevelCost('amber'), null);
+  assert.equal(meta.upgradeBallLevel('amber', 1).reason, 'maxed');
+  const mods = meta.ballMods();
+  assert.ok(Math.abs(mods.atk - 0.95) < 1e-9);
+  assert.equal(mods.crit, 0.03);
+  assert.equal(mods.ultCharge, 0.20, 'Lv.10 里程碑应激活大招充能 +20%');
+  assert.equal(mods.critMult, 0.25, 'Lv.15 里程碑应激活暴伤 +25%');
+  assert.equal(mods.ultDmg, 0.35, 'Lv.20 里程碑应激活大招威力 +35%');
+
+  // 叠加 ★5 精通大招增伤
+  save.data.ore = 500;
+  for (let i = 0; i < 5; i++) assert.equal(meta.upgradeBallStar('amber').ok, true);
+  assert.ok(Math.abs(meta.ballMods().ultDmg - 0.60) < 1e-9, 'Lv.20 + ★5 合计大招威力 +60%');
+
+  // 存档迁移清洗异常等级
+  save.data.ballLevels = { amber: 99, ghost_id: 10, sword: 1, jade: -3 };
+  const cleaned = migrate(save.data);
+  assert.equal(cleaned.ballLevels.amber, 20);
+  assert.equal(cleaned.ballLevels.ghost_id, undefined);
+  assert.equal(cleaned.ballLevels.sword, undefined);
+  assert.equal(cleaned.ballLevels.jade, undefined);
+});

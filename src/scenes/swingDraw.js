@@ -4,10 +4,10 @@
 import { C, font } from '../ui/theme.js';
 import { roundRect, outlinedText, progressBar, glassButton, woodPanel } from '../ui/widgets.js';
 import { drawIcon } from '../ui/icons.js';
-import { SWING, BALL_EFFECT_INFO, CONTRACT_BY_ID, HERO_SKIN_BY_ID } from '../game/data.js';
+import { SWING, BALL_EFFECT_INFO, CONTRACT_BY_ID, HERO_SKIN_BY_ID, BOSS_DEFS, WEAPON_TYPES, ULTIMATES } from '../game/data.js';
 import { xpNeed } from '../game/swing.js';
 import { stageOf } from '../game/stages.js';
-import { pauseRect, playScale, overdriveBtnRect, contractRects } from './playLayout.js';
+import { pauseRect, playScale, overdriveBtnRect, ultBtnRect, contractRects } from './playLayout.js';
 
 function hue(h, s, l, a) {
   return 'hsla(' + (h | 0) + ',' + (s == null ? 85 : s) + '%,' + (l == null ? 60 : l) + '%,' + (a == null ? 1 : a) + ')';
@@ -267,6 +267,17 @@ export function drawSwing(ctx, scene) {
     ctx.translate(sx, sy);
   }
   // 世界场地：下面画的全是世界坐标，镜头把它们平移到屏幕上。视野比屏幕大（zoom < 1），所以先缩小再平移
+  // 大招期间叠加短暂的电影感微缩放冲击（纯粹画面变换，不改动规则坐标）
+  let ultZoom = 1;
+  if (g.ultActive) {
+    const uk = Math.max(0, Math.min(1, g.ultActive.t / Math.max(0.01, g.ultActive.dur)));
+    ultZoom = 1 + 0.065 * Math.sin(Math.min(1, uk * 2.4) * Math.PI);
+  }
+  if (ultZoom > 1.001) {
+    ctx.translate(w / 2, h / 2);
+    ctx.scale(ultZoom, ultZoom);
+    ctx.translate(-w / 2, -h / 2);
+  }
   if (world) {
     ctx.scale(g.zoom, g.zoom);
     ctx.translate(-g.view.left, -g.view.top);
@@ -342,8 +353,18 @@ export function drawSwing(ctx, scene) {
   scene.particles.drawText(ctx);
   drawFx(ctx, scene);
 
-  // 链条与链锤画在最上面：它们是主角
-  drawChain(ctx, scene);
+  // 满屏大招压暗背景 + 巨型法阵底盘（让亮色剑雨/雷劫/核爆瞬间炸裂）
+  if (g.ultActive) drawUltBackdrop(ctx, scene, g, s);
+
+  // 链条与链锤 / 飞剑 / 回旋战刃 / 星环圣刃画在最上面：它们是主角武器
+  if (!g.weaponType || g.weaponType === 'flail') drawChain(ctx, scene);
+  else drawAltWeapon(ctx, scene);
+
+  // 手动精准点按锁敌准星（强化「点哪打哪」手感反馈）
+  if (g.tapMarks && g.tapMarks.length) drawTapMarks(ctx, g, s);
+
+  // 满屏大招视觉实体（万剑归宗/陨锤/飓风刃/核弹/星环）
+  if (g.ultFx && g.ultFx.length) drawUltFx(ctx, scene, g, s);
 
   ctx.restore();
 
@@ -1629,80 +1650,66 @@ function drawChainShadow(ctx, ax, ay, bx, by, r, s) {
 // head 是锤头的当前位置，trail 是它最近十几帧的位置（从旧到新）
 function drawTrail(ctx, head, trail, base, od, t, effectColor) {
   if (!trail || trail.length <= 2) return;
-  // 只保留链锤真的在动的部分：从尾部起，去掉速度太慢时堆在原地的点
+  // 过滤静止时堆叠在原地的点，避免急停或慢速挥动时拖尾鼓成色块
   const pts = [head];
-  for (let i = trail.length - 1; i >= 0; i--) pts.push(trail[i]);
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const prev = pts[pts.length - 1];
+    if (Math.hypot(trail[i].x - prev.x, trail[i].y - prev.y) >= 1.5) pts.push(trail[i]);
+  }
+  if (pts.length <= 2) return;
   // 按离链锤的距离决定每一节的粗细与透明度
   const lens = [0];
   for (let i = 1; i < pts.length; i++) lens.push(lens[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
   const total = lens[lens.length - 1] || 1;
   ctx.save();
-  ctx.lineCap = 'butt';
+  ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // 每一小段用平头直线连接。圆头会让相邻两段在接缝处叠出一块亮斑。
-  // 段的两端各向外延伸一点盖住接缝，粗细按两端各自离链锤的距离取值。
-  // 先把折线抹成曲线：每一小段按 Catmull-Rom 样条再细分成若干节，
-  // 然后沿着曲线铺一条宽度逐节变化的带子。相邻两节共用同一条边，不重叠也不留缝
-  // 用不过冲的方式把折线抹圆：以每个折点为中点、相邻折点为端点的二次贝塞尔。
-  // 折点本身一定在曲线上，所以急转弯时曲线不会甩出折线之外，带子也就不会自交
+  // 先用不过冲的中点二次贝塞尔把折线抹圆，再用圆头渐变线分段绘制：
+  // 彻底消除 180° 急转/甩鞭换向时手工四边形法线翻转产生的三角尖角与折痕
   const curve = [];
-  const SUB = 6;
+  const SUB = 4;
   const kAt = i => 1 - lens[i] / total;   // 1 在链锤处，0 在尾尖
   const push = (x, y, k) => curve.push({ x, y, k });
   push(pts[0].x, pts[0].y, kAt(0));
   for (let i = 1; i < pts.length - 1; i++) {
     const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1];
-    // 从上一段的中点出发，绕过折点，到下一段的中点
     const ax = (p0.x + p1.x) / 2, ay = (p0.y + p1.y) / 2, bx = (p1.x + p2.x) / 2, by = (p1.y + p2.y) / 2;
+    const ka = (kAt(i - 1) + kAt(i)) / 2, kb = (kAt(i) + kAt(i + 1)) / 2;
     for (let j = 0; j < SUB; j++) {
       const tt = (j + 1) / SUB, u = 1 - tt;
-      push(u * u * ax + 2 * u * tt * p1.x + tt * tt * bx, u * u * ay + 2 * u * tt * p1.y + tt * tt * by, kAt(i));
+      const k = ka * (1 - tt) + kb * tt;
+      push(u * u * ax + 2 * u * tt * p1.x + tt * tt * bx, u * u * ay + 2 * u * tt * p1.y + tt * tt * by, k);
     }
   }
   const last = pts.length - 1;
   push(pts[last].x, pts[last].y, kAt(last));
-  // flame 为真时带子的边沿会抖动，看上去像火舌
+  // 按从尾到头顺序画圆头线段：急转弯处无缝圆角衔接，不会出现接缝亮斑或三角折刺
   const ribbon = (width, color, flame) => {
-    // 每一节两侧的端点：沿法线各偏移半个宽度
-    const edge = i => {
-      const a = curve[Math.max(0, i - 1)], b = curve[Math.min(curve.length - 1, i + 1)];
-      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      const wob = flame ? 1 + 0.2 * Math.sin(t * 26 + i * 0.9) : 1;
-      const hw = Math.max(0.5, width * curve[i].k * wob) / 2;
-      // 在急转弯的地方，带子的外侧会鼓出一个尖角。用转角的余弦收窄侧边，转得越急越窄
-      const inA = curve[i].x - a.x, inB = curve[i].y - a.y;
-      const outA = b.x - curve[i].x, outB = b.y - curve[i].y;
-      const la = Math.hypot(inA, inB) || 1, lb = Math.hypot(outA, outB) || 1;
-      const turn = Math.max(0.6, (inA * outA + inB * outB) / (la * lb));
-      const w = hw * turn;
-      const nx = -(b.y - a.y) / len * w, ny = (b.x - a.x) / len * w;
-      return [curve[i].x + nx, curve[i].y + ny, curve[i].x - nx, curve[i].y - ny];
-    };
-    let prev = edge(0);
-    for (let i = 1; i < curve.length; i++) {
-      const cur = edge(i);
-      if (curve[i].k > 0.02 && (curve[i].x !== curve[i - 1].x || curve[i].y !== curve[i - 1].y)) {
-        ctx.fillStyle = color((curve[i - 1].k + curve[i].k) / 2);
-        ctx.beginPath();
-        ctx.moveTo(prev[0], prev[1]); ctx.lineTo(cur[0], cur[1]); ctx.lineTo(cur[2], cur[3]); ctx.lineTo(prev[2], prev[3]);
-        ctx.closePath();
-        ctx.fill();
-      }
-      prev = cur;
+    for (let i = curve.length - 1; i > 0; i--) {
+      const a = curve[i], b = curve[i - 1];
+      const km = (a.k + b.k) / 2;
+      if (km <= 0.03) continue;
+      const wob = flame ? 1 + 0.16 * Math.sin(t * 26 + i * 0.9) : 1;
+      const w = Math.max(1, width * km * wob);
+      ctx.strokeStyle = color(km);
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
     }
   };
-  // 三遍描同一条线：光晕、橙金、白热的芯。颜色全部是暖色且饱和度高，
-  // 透明度再低也只会变淡，不会在深蓝背景上发灰。
+  // 轻微降低圆头分段叠加的不透明度，保证尾迹柔顺且不发灰过曝
   if (od) {
     // 暴走时整条拖尾变成鲜红的火焰：外层深红、中层橙红、内层亮黄
-    ribbon(base * 3.7, k => 'rgba(176,20,12,' + (0.62 * k * k).toFixed(3) + ')', true);
-    ribbon(base * 2.3, k => 'rgba(255,74,20,' + (0.9 * k * k).toFixed(3) + ')', true);
-    ribbon(base * 1.1, k => 'rgba(255,232,110,' + (1.0 * k * k * k).toFixed(3) + ')', true);
+    ribbon(base * 3.5, k => 'rgba(186,24,14,' + (0.28 * k * k).toFixed(3) + ')', true);
+    ribbon(base * 2.1, k => 'rgba(255,82,24,' + (0.48 * k * k).toFixed(3) + ')', true);
+    ribbon(base * 1.0, k => 'rgba(255,236,130,' + (0.72 * k * k * k).toFixed(3) + ')', true);
   } else {
     const rgb = hexToRgb(effectColor);
-    ribbon(base * 3.4, k => 'rgba(' + Math.round(rgb[0] * 0.72) + ',' + Math.round(rgb[1] * 0.55) + ',' + Math.round(rgb[2] * 0.55) + ',' + (0.34 * k * k).toFixed(3) + ')');
-    ribbon(base * 2.1, k => 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (0.72 * k * k).toFixed(3) + ')');
-    ribbon(base * 1.0, k => 'rgba(255,248,226,' + (1.0 * k * k * k).toFixed(3) + ')');
+    ribbon(base * 3.2, k => 'rgba(' + Math.round(rgb[0] * 0.72) + ',' + Math.round(rgb[1] * 0.55) + ',' + Math.round(rgb[2] * 0.55) + ',' + (0.18 * k * k).toFixed(3) + ')');
+    ribbon(base * 2.0, k => 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (0.40 * k * k).toFixed(3) + ')');
+    ribbon(base * 0.95, k => 'rgba(255,248,226,' + (0.68 * k * k * k).toFixed(3) + ')');
   }
   ctx.restore();
 }
@@ -1846,6 +1853,432 @@ function drawHammer(ctx, c, fromX, fromY, hammer, r, s, t, od, hot, whip, effCol
   ctx.restore();
 }
 
+// ---- 新武器绘制：青霄飞剑 / 回旋战刃 / 星环圣刃 ----
+function drawAltWeapon(ctx, scene) {
+  const g = scene.game;
+  const s = playScale(scene.app);
+  const t = num(scene.t, 0);
+  const od = g.overdrive > 0;
+  if (g.weaponType === 'sword') drawSwordWeapon(ctx, scene, g, s, t, od);
+  else if (g.weaponType === 'boomerang') drawBoomerangWeapon(ctx, scene, g, s, t, od);
+  else if (g.weaponType === 'orbit') drawOrbitWeapon(ctx, scene, g, s, t, od);
+  else if (g.weaponType === 'beam') drawBeamWeapon(ctx, scene, g, s, t, od);
+  else if (g.weaponType === 'drone') drawDroneWeapon(ctx, scene, g, s, t, od);
+  else if (g.weaponType === 'mine') drawMineWeapon(ctx, scene, g, s, t, od);
+}
+
+function drawSpriteWeapon(ctx, img, x, y, ang, size, spinOffset) {
+  const hw = img.width || 1, hh = img.height || 1;
+  const k = size / Math.max(hw, hh);
+  const dw = hw * k, dh = hh * k;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang + (spinOffset || 0));
+  ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+  ctx.restore();
+}
+
+function drawSwordBlade(ctx, x, y, ang, len, col, glow, od) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  // 灵气发光晕
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const rg = ctx.createRadialGradient(len * 0.1, 0, len * 0.08, len * 0.1, 0, len * 0.9);
+  rg.addColorStop(0, od ? 'rgba(255,220,110,0.85)' : glow);
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rg;
+  ctx.beginPath(); ctx.arc(len * 0.1, 0, len * 0.9, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // 剑身（修长双刃晶体飞剑）
+  const bladeCol = od ? '#ff7c3a' : col;
+  ctx.fillStyle = bladeCol;
+  ctx.strokeStyle = '#0e192a';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(len * 0.85, 0);
+  ctx.lineTo(-len * 0.18, -len * 0.19);
+  ctx.lineTo(-len * 0.34, 0);
+  ctx.lineTo(-len * 0.18, len * 0.19);
+  ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  // 白亮剑脊高光
+  ctx.strokeStyle = '#f8ffff';
+  ctx.lineWidth = Math.max(1.2, len * 0.07);
+  ctx.beginPath(); ctx.moveTo(-len * 0.24, 0); ctx.lineTo(len * 0.72, 0); ctx.stroke();
+  // 金色护手与剑柄
+  ctx.fillStyle = '#ffe27a';
+  roundRect(ctx, -len * 0.32, -len * 0.26, len * 0.12, len * 0.52, 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#40260a'; ctx.lineWidth = Math.max(2, len * 0.11); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-len * 0.33, 0); ctx.lineTo(-len * 0.62, 0); ctx.stroke();
+  ctx.fillStyle = '#68f2e8';
+  ctx.beginPath(); ctx.arc(-len * 0.66, 0, Math.max(2, len * 0.09), 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawSwordWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_sword');
+  // 环绕待命飞剑
+  for (let i = 0; i < (g.orbitBlades || []).length; i++) {
+    const b = g.orbitBlades[i];
+    const bob = Math.sin(t * 5 + i * 1.4) * 2.5 * s;
+    const len = 26 * s * Math.min(1.5, g.projScale || 1);
+    if (img) drawSpriteWeapon(ctx, img, b.x, b.y + bob, b.a, len * 1.15, Math.PI / 4);
+    else drawSwordBlade(ctx, b.x, b.y + bob, b.a, 18 * s * Math.min(1.5, g.projScale || 1), '#7ef9f0', 'rgba(88,242,230,0.45)', od);
+  }
+  // 飞射中的飞剑与剑气拖尾（手动绝杀剑更大更亮带金青双重辉光）
+  for (const p of (g.projectiles || [])) {
+    if (p.trail && p.trail.length > 2) {
+      drawTrail(ctx, p, p.trail, (p.r || 13) * (p.empowered ? 0.72 : 0.45), od, t, p.empowered ? '#8efff6' : '#58a8c0');
+    }
+    const len = (p.empowered ? 31 : 21) * s * Math.min(1.6, g.projScale || 1);
+    if (p.state === 'spin') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = od ? 'rgba(255,214,96,0.85)' : p.empowered ? 'rgba(255,226,122,0.92)' : 'rgba(104,242,232,0.6)';
+      ctx.lineWidth = (p.empowered ? 4 : 2.2) * s;
+      ctx.beginPath(); ctx.arc(p.x, p.y, len * 0.96, p.ang, p.ang + Math.PI * 1.45); ctx.stroke();
+      ctx.restore();
+    }
+    if (img) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const rg = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, len * (p.empowered ? 1.15 : 0.75));
+      rg.addColorStop(0, od || p.empowered ? 'rgba(255,228,136,0.62)' : 'rgba(104,242,232,0.28)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(p.x, p.y, len * (p.empowered ? 1.15 : 0.75), 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawSpriteWeapon(ctx, img, p.x, p.y, p.ang, len * 1.72, Math.PI / 4);
+    } else {
+      drawSwordBlade(ctx, p.x, p.y, p.ang, len, p.empowered ? '#a8fff8' : '#78b8c8', p.empowered ? 'rgba(104,242,232,0.78)' : 'rgba(104,242,232,0.3)', od);
+    }
+  }
+}
+
+function drawGlaiveBlade(ctx, x, y, spin, r, od) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(spin);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const rg = ctx.createRadialGradient(0, 0, r * 0.15, 0, 0, r * 1.45);
+  rg.addColorStop(0, od ? 'rgba(255,96,38,0.65)' : 'rgba(255,217,102,0.52)');
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rg;
+  ctx.beginPath(); ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // 三弧弯月回旋战刃
+  for (let i = 0; i < 3; i++) {
+    ctx.save();
+    ctx.rotate(i * (Math.PI * 2 / 3));
+    ctx.fillStyle = od ? '#ff7c3a' : '#ffe27a';
+    ctx.strokeStyle = '#2c1808'; ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.25);
+    ctx.quadraticCurveTo(r * 0.92, -r * 0.72, r * 1.08, r * 0.28);
+    ctx.quadraticCurveTo(r * 0.52, -r * 0.08, 0, r * 0.18);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#4f2c08'; ctx.lineWidth = 1.8; ctx.stroke();
+  ctx.restore();
+}
+
+function drawBoomerangWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_glaive');
+  const ready = Math.max(0, (g.boomerangMax || 1) - (g.projectiles || []).length);
+  if (ready > 0) {
+    const a = t * 2.2;
+    for (let i = 0; i < ready; i++) {
+      const ang = a + i * (Math.PI * 2 / ready);
+      const rx = g.pivot.x + Math.cos(ang) * 32 * s, ry = g.pivot.y + Math.sin(ang) * 32 * s;
+      if (img) drawSpriteWeapon(ctx, img, rx, ry, t * 8, 28 * s, 0);
+      else drawGlaiveBlade(ctx, rx, ry, t * 8, 12 * s, od);
+    }
+  }
+  for (const b of (g.projectiles || [])) {
+    if (b.trail && b.trail.length > 2) {
+      drawTrail(ctx, b, b.trail, (b.r || 22) * 0.65, od, t, '#ffd966');
+    }
+    if (b.state === 'hover' && b.vortex) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(216,191,255,0.68)';
+      ctx.lineWidth = 2.6 * s;
+      for (let k = 0; k < 3; k++) {
+        const a0 = t * 9 + k * (Math.PI * 2 / 3);
+        ctx.beginPath(); ctx.arc(b.x, b.y, (36 + k * 20) * s, a0, a0 + 1.5); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (img) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const rg = ctx.createRadialGradient(b.x, b.y, 2, b.x, b.y, b.r * 1.45);
+      rg.addColorStop(0, od ? 'rgba(255,96,38,0.5)' : 'rgba(255,217,102,0.42)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 1.45, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawSpriteWeapon(ctx, img, b.x, b.y, b.spin, b.r * 2.55, 0);
+    } else {
+      drawGlaiveBlade(ctx, b.x, b.y, b.spin, b.r * 0.96, od);
+    }
+  }
+}
+
+function drawOrbitWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_orbit');
+  const blades = g.orbitBlades || [];
+  // ★3 觉醒滞留雷暴残环
+  for (const rg of (g.orbitRings || [])) {
+    const a = Math.max(0, rg.life / Math.max(0.01, rg.maxLife));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = a * 0.85;
+    ctx.strokeStyle = '#68d4ff';
+    ctx.lineWidth = 4 * s;
+    ctx.beginPath(); ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6 * s;
+    ctx.setLineDash([10 * s, 8 * s]); ctx.lineDashOffset = -t * 80;
+    ctx.beginPath(); ctx.arc(rg.x, rg.y, rg.r * 0.96, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  if (blades.length) {
+    ctx.save();
+    ctx.strokeStyle = od ? 'rgba(255,140,60,0.45)' : 'rgba(120,216,255,0.34)';
+    ctx.lineWidth = (g.orbitExpand > 0.2 ? 3.5 : 1.5) * s;
+    ctx.setLineDash([8 * s, 6 * s]); ctx.lineDashOffset = -t * 40;
+    ctx.beginPath(); ctx.arc(g.pivot.x, g.pivot.y, blades[0].rad || 80 * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    for (const b of blades) {
+      if (img) drawSpriteWeapon(ctx, img, b.x, b.y, b.a, b.r * 2.5, 0);
+      else drawSwordBlade(ctx, b.x, b.y, b.a, b.r * 1.45, '#8ee8ff', 'rgba(110,200,255,0.58)', od);
+    }
+  }
+}
+
+function drawBeamWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_staff');
+  const p = g.pivot;
+  const aim = scene.altTouch
+    ? Math.atan2((g.view.top + scene.altTouch.y / g.zoom) - p.y, (g.view.left + scene.altTouch.x / g.zoom) - p.x)
+    : (g.beams && g.beams.length ? Math.atan2(g.beams[0].y2 - g.beams[0].y1, g.beams[0].x2 - g.beams[0].x1) : -Math.PI / 2);
+  // 浮在主角侧前方的苍穹雷杖
+  const sx = p.x + Math.cos(aim) * 26 * s, sy = p.y + Math.sin(aim) * 26 * s;
+  if (img) {
+    drawSpriteWeapon(ctx, img, sx, sy, aim, 38 * s, Math.PI / 4);
+  } else {
+    ctx.save(); ctx.translate(sx, sy); ctx.rotate(aim);
+    ctx.strokeStyle = '#9c6626'; ctx.lineWidth = 4 * s; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-14 * s, 0); ctx.lineTo(10 * s, 0); ctx.stroke();
+    ctx.fillStyle = od ? '#ff9e4a' : '#64d8ff';
+    ctx.beginPath(); ctx.arc(12 * s, 0, 6.5 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  // 高压穿透雷光束（三层叠加 + 电弧锯齿）
+  for (const bm of (g.beams || [])) {
+    const k = Math.max(0, bm.life / Math.max(0.01, bm.maxLife));
+    const colOuter = bm.od ? 'rgba(255,96,38,' : 'rgba(56,168,255,';
+    const colMid = bm.od ? 'rgba(255,220,100,' : 'rgba(130,240,255,';
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = colOuter + (0.55 * k).toFixed(2) + ')';
+    ctx.lineWidth = bm.w * (0.9 + (1 - k) * 0.45);
+    ctx.beginPath(); ctx.moveTo(bm.x1, bm.y1); ctx.lineTo(bm.x2, bm.y2); ctx.stroke();
+    ctx.strokeStyle = colMid + (0.85 * k).toFixed(2) + ')';
+    ctx.lineWidth = bm.w * 0.52 * k;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.95 * k).toFixed(2) + ')';
+    ctx.lineWidth = Math.max(2, bm.w * 0.22 * k);
+    ctx.stroke();
+    // 缠绕电弧折线
+    const segs = 10;
+    ctx.strokeStyle = colMid + (0.9 * k).toFixed(2) + ')';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath();
+    ctx.moveTo(bm.x1, bm.y1);
+    const nx = -(bm.y2 - bm.y1) / (Math.hypot(bm.x2 - bm.x1, bm.y2 - bm.y1) || 1);
+    const ny = (bm.x2 - bm.x1) / (Math.hypot(bm.x2 - bm.x1, bm.y2 - bm.y1) || 1);
+    for (let i = 1; i < segs; i++) {
+      const f = i / segs;
+      const jit = Math.sin(t * 90 + i * 7.3) * bm.w * 0.42;
+      ctx.lineTo(bm.x1 + (bm.x2 - bm.x1) * f + nx * jit, bm.y1 + (bm.y2 - bm.y1) * f + ny * jit);
+    }
+    ctx.lineTo(bm.x2, bm.y2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // 天罚落雷：优先叠加 Gemini 手绘雷霆柱贴图，缺图回退程序化折线
+  const boltImg = assetOf(scene, 'vfx_ult_lightning');
+  for (const st of (g.skyStrikes || [])) {
+    const k = Math.max(0, st.life / Math.max(0.01, st.maxLife));
+    const seed = num(st.seed, st.x * 0.13);
+    const h = (st.big ? 540 : 320) * s;
+    if (boltImg && boltImg.width > 0) {
+      const flip = (Math.floor(Math.abs(seed)) % 2 === 0) ? 1 : -1;
+      const bw = h * (boltImg.width / boltImg.height) * (st.big ? 0.88 : 0.72);
+      const scaleX = 0.85 + (1 - k) * 0.32;
+      ctx.save();
+      ctx.translate(st.x, st.y);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.min(0.68, k * 0.78);
+      ctx.scale(flip * scaleX, 1);
+      ctx.drawImage(boltImg, -bw / 2, -h * 0.92, bw, h);
+      ctx.restore();
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const rg = ctx.createRadialGradient(st.x, st.y, 4 * s, st.x, st.y, (st.big ? 78 : 50) * s);
+      rg.addColorStop(0, 'rgba(200,245,255,' + (0.36 * k).toFixed(2) + ')');
+      rg.addColorStop(0.5, 'rgba(62,172,255,' + (0.20 * k).toFixed(2) + ')');
+      rg.addColorStop(1, 'rgba(30,90,220,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(st.x, st.y, (st.big ? 78 : 50) * s, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(130,226,255,' + (0.42 * k).toFixed(2) + ')';
+      ctx.lineWidth = (st.big ? 2.2 : 1.6) * s;
+      ctx.beginPath(); ctx.arc(st.x, st.y, ((st.big ? 30 : 20) + (1 - k) * (st.big ? 58 : 32)) * s, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    } else {
+      const pts = [];
+      const segs = st.big ? 11 : 7;
+      for (let i = 0; i <= segs; i++) {
+        const f = i / segs;
+        const jit = i === 0 || i === segs ? 0 : Math.sin(seed * 3.1 + i * 5.7 + t * 28) * (st.big ? 28 : 16) * s;
+        pts.push({ x: st.x + jit, y: st.y - h * (1 - f) });
+      }
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.beginPath();
+      pts.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+      ctx.strokeStyle = 'rgba(72,186,255,' + (0.62 * k).toFixed(2) + ')';
+      ctx.lineWidth = (st.big ? 20 : 12) * s * k;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(155,240,255,' + (0.9 * k).toFixed(2) + ')';
+      ctx.lineWidth = (st.big ? 8 : 5) * s * k;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,' + k.toFixed(2) + ')';
+      ctx.lineWidth = (st.big ? 3.5 : 2.2) * s * k;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+function drawDroneWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_drone');
+  // 战术集火信标圈
+  if (g.focusMark) {
+    const fm = g.focusMark;
+    const pulse = 0.5 + Math.sin(t * 10) * 0.5;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(124,232,255,' + (0.5 + pulse * 0.45).toFixed(2) + ')';
+    ctx.lineWidth = 2.2 * s;
+    ctx.setLineDash([7 * s, 6 * s]); ctx.lineDashOffset = -t * 45;
+    ctx.beginPath(); ctx.arc(fm.x, fm.y, fm.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(fm.x - 10 * s, fm.y); ctx.lineTo(fm.x + 10 * s, fm.y);
+    ctx.moveTo(fm.x, fm.y - 10 * s); ctx.lineTo(fm.x, fm.y + 10 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // 追踪冰爆导弹爆炸环
+  for (const sw of (g.shockwaves || [])) {
+    const k = Math.max(0, sw.life / Math.max(0.01, sw.maxLife));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = sw.color || '#68d4ff';
+    ctx.globalAlpha = k * 0.9;
+    ctx.lineWidth = (5 + (1 - k) * 5) * s;
+    ctx.beginPath(); ctx.arc(sw.x, sw.y, sw.r * (0.4 + (1 - k) * 0.6), 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  // 子弹与冰爆导弹
+  for (const sh of (g.droneShots || [])) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = sh.missile ? 'rgba(160,242,255,0.95)' : 'rgba(104,212,255,0.85)';
+    ctx.lineWidth = (sh.missile ? 5 : 3.2) * s; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(sh.px, sh.py); ctx.lineTo(sh.x, sh.y); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(sh.x, sh.y, sh.r * (sh.missile ? 0.85 : 0.72), 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  // 浮游炮机身
+  for (const dr of (g.drones || [])) {
+    const bob = Math.sin(t * 6 + dr.a) * 2.5 * s;
+    if (img) {
+      drawSpriteWeapon(ctx, img, dr.x, dr.y + bob, dr.a, 34 * s, 0);
+    } else {
+      ctx.save();
+      ctx.translate(dr.x, dr.y + bob); ctx.rotate(dr.a);
+      ctx.fillStyle = od ? '#ff9e4a' : '#7ce8ff';
+      ctx.strokeStyle = '#101b30'; ctx.lineWidth = 1.8 * s;
+      ctx.beginPath();
+      ctx.moveTo(12 * s, 0); ctx.lineTo(-8 * s, -9 * s); ctx.lineTo(-4 * s, 0); ctx.lineTo(-8 * s, 9 * s); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(2 * s, 0, 3 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+}
+
+function drawMineWeapon(ctx, scene, g, s, t, od) {
+  const img = assetOf(scene, 'weapon_mine');
+  // ★3 燃烧焦土区
+  for (const f of (g.mineFires || [])) {
+    const k = Math.max(0, f.life / Math.max(0.01, f.maxLife));
+    const fg = ctx.createRadialGradient(f.x, f.y, f.r * 0.1, f.x, f.y, f.r);
+    fg.addColorStop(0, 'rgba(255,160,56,' + (0.45 * k).toFixed(2) + ')');
+    fg.addColorStop(0.65, 'rgba(255,70,24,' + (0.28 * k).toFixed(2) + ')');
+    fg.addColorStop(1, 'rgba(255,40,12,0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
+  }
+  // 震荡波扩散环
+  for (const sw of (g.shockwaves || [])) {
+    const k = Math.max(0, sw.life / Math.max(0.01, sw.maxLife));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = sw.color || '#ff8a4c';
+    ctx.globalAlpha = k * 0.92;
+    ctx.lineWidth = (6 + (1 - k) * 4) * s;
+    ctx.beginPath(); ctx.arc(sw.x, sw.y, sw.r * (0.25 + (1 - k) * 0.8), 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  // 已部署感应地雷
+  for (const m of (g.mines || [])) {
+    const armed = !(m.arm > 0);
+    const pulse = 0.5 + Math.sin(t * (armed ? 10 : 4) + m.x) * 0.5;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,120,64,' + (0.24 + pulse * 0.3).toFixed(2) + ')';
+    ctx.lineWidth = 1.4 * s;
+    ctx.setLineDash([5 * s, 5 * s]);
+    ctx.beginPath(); ctx.arc(m.x, m.y, m.trigR, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    if (img) {
+      drawSpriteWeapon(ctx, img, m.x, m.y, 0, 34 * s * Math.min(1.5, g.projScale || 1), 0);
+    } else {
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.fillStyle = od ? '#ffb03a' : '#42363c';
+      ctx.strokeStyle = '#181014'; ctx.lineWidth = 2 * s;
+      ctx.beginPath(); ctx.arc(0, 0, m.r * 0.85, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = pulse > 0.5 ? '#ff5a36' : '#ffe27a';
+      ctx.beginPath(); ctx.arc(0, 0, m.r * 0.38, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+}
+
 // 链锤的程序化画法：短刺先画，铁球盖住它们的根部；铁球上几颗铆钉，右上角一道高光
 function drawHammerBall(ctx, c, r) {
   ctx.fillStyle = '#3b4048';
@@ -1924,7 +2357,7 @@ function drawSwingHud(ctx, scene) {
   const waveText = g.mode === 'goldrush'
     ? ('剩 ' + Math.max(0, num(g.rushTimer, 0)).toFixed(1) + 's')
     : g.mode === 'bossrush'
-      ? ('首领 ' + Math.min(g.bossRushTotal || 4, (g.bossRushIdx || 0) + 1) + '/' + (g.bossRushTotal || 4))
+      ? ('首领 ' + Math.min(g.bossRushTotal || BOSS_DEFS.length, (g.bossRushIdx || 0) + 1) + '/' + (g.bossRushTotal || BOSS_DEFS.length))
       : ('第 ' + g.wave + ' 波');
   ctx.fillText(waveText, side, y1 + 10 * s);
   const waveRight = side + ctx.measureText(waveText).width;
@@ -1970,7 +2403,8 @@ function drawSwingHud(ctx, scene) {
   // 暴走槽：压在状态栏下沿的一道细条。攒满后变成鲜红色的倒计时
   const ow = Math.min(w * 0.42, 170 * s), ox = (w - ow) / 2, oyBar = topH - 13 * s;
   const od = g.overdrive > 0;
-  const ratio = Math.max(0, Math.min(1, od ? g.overdrive / SWING.overdriveTime : (g.charge || 0) / 100));
+  const odMax = Math.max(SWING.overdriveTime, g.overdriveDur || SWING.overdriveTime);
+  const ratio = Math.max(0, Math.min(1, od ? g.overdrive / odMax : (g.charge || 0) / 100));
   ctx.fillStyle = 'rgba(8,11,32,0.78)';
   roundRect(ctx, ox, oyBar, ow, 6 * s, 3 * s); ctx.fill();
   if (ratio > 0.01) {
@@ -1987,31 +2421,33 @@ function drawSwingHud(ctx, scene) {
   ctx.textAlign = 'left';
   ctx.fillText(String(g.overdrives || 0), ox + ow + 6 * s, oyBar + 3 * s + 1);
 
-  // 每日挑战 / 好友挑战：场地左上角的一枚小标签；好友挑战在右上角显示要超过的波次
+  // 每日挑战 / 好友挑战：场地左上角的一枚小标签；好友挑战在右上角显示要超过的波次；有 Boss 时下移避开血条
+  const hasBossBar = (g.shots || []).some(sh => sh.boss && !sh.dead);
+  const pillY = hud.top + (hasBossBar ? 46 : 10) * s;
   if (scene.modeLabel) {
     ctx.font = font(11 * s, 800);
     const tw = ctx.measureText(scene.modeLabel).width + 18 * s;
-    const ty = hud.top + 10 * s, tx = hud.left + 6 * s;
+    const tx = hud.left + 6 * s;
     ctx.fillStyle = 'rgba(8,11,32,0.78)';
-    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.fill();
+    roundRect(ctx, tx, pillY, tw, 22 * s, 11 * s); ctx.fill();
     ctx.strokeStyle = 'rgba(243,207,109,0.55)'; ctx.lineWidth = 1;
-    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.stroke();
+    roundRect(ctx, tx, pillY, tw, 22 * s, 11 * s); ctx.stroke();
     ctx.fillStyle = C.brassLight;
     ctx.textAlign = 'left';
-    ctx.fillText(scene.modeLabel, tx + 9 * s, ty + 11 * s + 1);
+    ctx.fillText(scene.modeLabel, tx + 9 * s, pillY + 11 * s + 1);
   }
   if (scene.target > 0) {
     const txt = scene.targetPassed ? '已超过好友' : '目标 第 ' + scene.target + ' 波';
     ctx.font = font(11 * s, 800);
     const tw = ctx.measureText(txt).width + 18 * s;
-    const ty = hud.top + 10 * s, tx = hud.right - 6 * s - tw;
+    const tx = hud.right - 6 * s - tw;
     ctx.fillStyle = 'rgba(8,11,32,0.78)';
-    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.fill();
+    roundRect(ctx, tx, pillY, tw, 22 * s, 11 * s); ctx.fill();
     ctx.strokeStyle = scene.targetPassed ? 'rgba(111,214,107,0.8)' : 'rgba(255,107,94,0.7)'; ctx.lineWidth = 1;
-    roundRect(ctx, tx, ty, tw, 22 * s, 11 * s); ctx.stroke();
+    roundRect(ctx, tx, pillY, tw, 22 * s, 11 * s); ctx.stroke();
     ctx.fillStyle = scene.targetPassed ? C.hpGreen : '#ff9a8a';
     ctx.textAlign = 'left';
-    ctx.fillText(txt, tx + 9 * s, ty + 11 * s + 1);
+    ctx.fillText(txt, tx + 9 * s, pillY + 11 * s + 1);
   }
 }
 
@@ -2291,12 +2727,19 @@ function drawOffscreenRadar(ctx, scene, hudTop, s) {
 export function drawResumeHint(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
-  if (scene.touch || scene.overlay || g.state !== 'aim' || !(scene.resumeHint > 0)) return;
+  if (scene.touch || scene.overlay || g.ultActive || g.state !== 'aim' || !(scene.resumeHint > 0)) return;
   const s = playScale(app);
   const alpha = Math.min(1, scene.resumeHint / 0.4) * (0.75 + Math.sin(num(scene.t, 0) * 5) * 0.25);
   ctx.save();
   ctx.globalAlpha = alpha;
-  outlinedText(ctx, '按住屏幕，继续抡链锤', app.w / 2, screenRect(scene).bottom - 54 * s, 17 * s, C.brassLight, { line: 4 * s });
+  const hintTxt = g.weaponType === 'sword' ? '点按屏幕，发射飞剑'
+    : g.weaponType === 'boomerang' ? '点按屏幕，掷出战刃'
+      : g.weaponType === 'orbit' ? '走位割草，点按扩环雷暴'
+        : g.weaponType === 'beam' ? '点按发射雷光束，按住扫射'
+          : g.weaponType === 'drone' ? '点按标记集火，拖动走位'
+            : g.weaponType === 'mine' ? '点按布雷，点自身震荡引爆'
+              : '按住屏幕，继续抡链锤';
+  outlinedText(ctx, hintTxt, app.w / 2, screenRect(scene).bottom - 54 * s, 17 * s, C.brassLight, { line: 4 * s });
   ctx.restore();
 }
 
@@ -2334,20 +2777,46 @@ export function drawClearBanner(ctx, scene) {
 // 摇杆全程被手指压着，指尖周围只要能看出中心和推了多远就行，底下的僵尸必须透得出来。
 // 各档透明度的实测（对比度、遮挡）见 PROGRESS.md 的「摇杆透明度」一节。
 export const STICK_LOOK = {
-  fade: 0.18,                    // 按下后从全透明淡入的秒数
-  base: [255, 243, 214, 0.05],   // 底座圆盘：一层很淡的暖色纱，几乎不改底下的画面（实测改动约 16 个色阶）
-  ring: [243, 207, 109, 0.85],   // 底座外圈：摇杆靠它认出来（实测与地面对比 5.5~7:1）
-  inner: [255, 243, 214, 0.12],  // 内圈：死区的范围
-  limit: [255, 243, 214, 0.7],   // 推杆到头时的高亮弧
-  knob: [243, 207, 109, 0.66],   // 推杆
-  edge: [60, 36, 6, 0.5],        // 推杆描边
-  shine: [255, 250, 232, 0.4],   // 推杆高光
+  fade: 0.16,                    // 按下后从全透明淡入的秒数
+  base: [255, 243, 214, 0.03],   // 底座圆盘：轻薄不遮挡战场
+  ring: [243, 207, 109, 0.50],   // 底座外圈：轻量化避免抢镜
+  inner: [255, 243, 214, 0.07],  // 内圈：死区的范围
+  limit: [255, 243, 214, 0.55],  // 推杆到头时的高亮弧
+  knob: [243, 207, 109, 0.42],   // 推杆
+  edge: [60, 36, 6, 0.30],       // 推杆描边
+  shine: [255, 250, 232, 0.28],  // 推杆高光
 };
 const stickColor = c => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + c[3] + ')';
 
 // 摇杆：底座在手指按下的位置，推杆跟着手指走（夹在底座的圆里）。半透明，画在手指下面，不挡战场
 export function drawStick(ctx, scene) {
   const st = scene.stick;
+  const alt = scene.altTouch;
+  if (alt && !scene.overlay && scene.game && scene.game.weaponType !== 'flail') {
+    const s = playScale(scene.app);
+    const col = scene.game.weaponType === 'sword' ? 'rgba(104,242,232,0.75)' : scene.game.weaponType === 'boomerang' ? 'rgba(255,217,102,0.75)' : scene.game.weaponType === 'beam' ? 'rgba(100,216,255,0.8)' : scene.game.weaponType === 'drone' ? 'rgba(124,232,255,0.8)' : scene.game.weaponType === 'mine' ? 'rgba(255,138,76,0.82)' : 'rgba(120,184,255,0.75)';
+    ctx.save();
+    if (alt.dragged && scene.control !== 'direct') {
+      const R = SWING.stickRadius * s;
+      const dx = alt.x - alt.sx, dy = alt.y - alt.sy;
+      const len = Math.hypot(dx, dy) || 1;
+      const kx = alt.sx + (len > R ? dx / len * R : dx);
+      const ky = alt.sy + (len > R ? dy / len * R : dy);
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.8 * s;
+      ctx.beginPath(); ctx.arc(alt.sx, alt.sy, R, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(kx, ky, 10 * s, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.globalAlpha = alt.dragged ? 0.55 : 0.85;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.8 * s;
+      ctx.beginPath(); ctx.arc(alt.x, alt.y, 11 * s, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(alt.x, alt.y, 2.8 * s, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
   if (!st || scene.overlay) return;
   const s = playScale(scene.app);
   const R = SWING.stickRadius * s;
@@ -2388,6 +2857,7 @@ export function drawStick(ctx, scene) {
 export function drawSwingGuide(ctx, scene) {
   const app = scene.app;
   const g = scene.game;
+  if (g && g.ultActive) return;
   const s = playScale(app);
   const bw = app.w * 0.8, bh = 96 * s;
   // 放在场地上方：那里是空的，不会挡住链锤、链条和脑子
@@ -2397,14 +2867,16 @@ export function drawSwingGuide(ctx, scene) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = C.brassLight;
   ctx.font = font(17 * s, 900);
+  const wInfo = WEAPON_TYPES[g.weaponType || 'flail'] || WEAPON_TYPES.flail;
   const stick = scene.control === 'stick';
-  ctx.fillText(stick ? '按住屏幕，推摇杆抡起链锤' : '按住屏幕画圈，把链锤抡起来', app.w / 2, by + 30 * s);
+  const isAlt = g.weaponType && g.weaponType !== 'flail';
+  ctx.fillText(isAlt ? wInfo.guide1 : (stick ? wInfo.guide1 : '按住屏幕画圈，把链锤抡起来'), app.w / 2, by + 30 * s);
   ctx.fillStyle = C.cream;
   ctx.font = font(13 * s, 400);
-  ctx.fillText(stick ? '转圈是原地抡，一直往一边推会带着脑子走' : '甩得越快越痛。别让僵尸碰到中间的脑子', app.w / 2, by + 58 * s);
+  ctx.fillText(isAlt ? wInfo.guide2 : (stick ? wInfo.guide2 : '甩得越快越痛。别让僵尸碰到中间的脑子'), app.w / 2, by + 58 * s);
   ctx.fillStyle = C.creamDim;
   ctx.font = font(12 * s, 400);
-  ctx.fillText(stick ? '甩得越快越痛，别让僵尸碰到脑子' : '一只被打爆会炸飞旁边的，连得越多金币越多', app.w / 2, by + 79 * s);
+  ctx.fillText(isAlt ? wInfo.guide3 : (stick ? wInfo.guide3 : '一只被打爆会炸飞旁边的，连得越多金币越多'), app.w / 2, by + 79 * s);
 }
 
 // 新手引导：一只半透明的手指沿圆圈移动，告诉玩家「按住画圈」。打爆 3 只僵尸后淡出
@@ -2416,6 +2888,22 @@ export function drawFingerHint(ctx, scene) {
   const app = scene.app;
   const s = playScale(app);
   const stick = scene.control === 'stick';
+  const isTapWeapon = g.weaponType === 'sword' || g.weaponType === 'boomerang' || g.weaponType === 'beam' || g.weaponType === 'drone' || g.weaponType === 'mine';
+  if (isTapWeapon) {
+    if (scene.altTouch) return;
+    const tx = app.w * 0.68, ty = app.h * 0.42;
+    const pulse = (num(scene.t, 0) * 1.4) % 1;
+    ctx.save();
+    ctx.globalAlpha = fade * (1 - pulse);
+    ctx.strokeStyle = g.weaponType === 'sword' ? '#68f2e8' : '#ffd966';
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath(); ctx.arc(tx, ty, (10 + pulse * 32) * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = fade * 0.85;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(tx, ty, 7 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    return;
+  }
   if (stick && scene.stick) return;
   const cx = stick ? app.w / 2 : (g.pivot.x - (g.world ? g.view.left : 0)) * (g.world ? g.zoom : 1);
   const cy = stick ? app.h - app.safeBottom - 150 * s : (g.pivot.y - (g.world ? g.view.top : 0)) * (g.world ? g.zoom : 1);
@@ -2456,7 +2944,8 @@ export function drawPlayToast(ctx, scene) {
   const t = scene.toast;
   if (!t) return;
   const s = playScale(app);
-  const a = t.t < 0.2 ? t.t / 0.2 : t.t > 1.5 ? Math.max(0, (2 - t.t) / 0.5) : 1;
+  const dur = t.big ? 2.6 : 2.0;
+  const a = t.t < 0.2 ? t.t / 0.2 : t.t > dur - 0.5 ? Math.max(0, (dur - t.t) / 0.5) : 1;
   const rise = Math.min(1, t.t / 0.3);
   ctx.save();
   ctx.globalAlpha = a;
@@ -2481,9 +2970,11 @@ export function drawPlayToast(ctx, scene) {
   ctx.fillText(t.text, app.w / 2, y);
   // 第二行：关卡机关、波次事件这类说明，用小一号的字放在主提示下面
   if (t.sub) {
-    const subSize = Math.max(15 * s, size * 0.46);
-    const sy = y + size * 0.52 + subSize * 0.75;
+    let subSize = Math.max(15 * s, size * 0.46);
     ctx.font = font(subSize, 800);
+    const subW = ctx.measureText(t.sub).width;
+    if (subW > maxW && subW > 0) { subSize *= maxW / subW; ctx.font = font(subSize, 800); }
+    const sy = y + size * 0.52 + subSize * 0.75;
     ctx.lineWidth = Math.max(4, subSize * 0.26);
     ctx.strokeText(t.sub, app.w / 2, sy);
     ctx.fillStyle = '#fff3d6';
@@ -2573,6 +3064,585 @@ export function drawOverdriveBtn(ctx, scene) {
   ctx.font = font((ready ? 13 : 11) * s, 900);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(ready ? '暴走!' : Math.floor(g.charge) + '%', cx, cy + 0.5);
+  ctx.restore();
+}
+
+// 手动点按落点精准锁敌准星（强化「点哪打哪」视觉回报）
+function drawTapMarks(ctx, g, s) {
+  for (const m of g.tapMarks) {
+    const k = Math.max(0, Math.min(1, m.t / Math.max(0.01, m.dur)));
+    const alpha = 1 - k;
+    const rad = (24 - k * 10) * s;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha * 0.95;
+    ctx.strokeStyle = m.color || '#68f2e8';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath(); ctx.arc(m.x, m.y, Math.max(4, rad), 0, Math.PI * 2); ctx.stroke();
+    const len = 10 * s;
+    ctx.beginPath();
+    ctx.moveTo(m.x - rad - 3 * s, m.y); ctx.lineTo(m.x - rad + len * 0.5, m.y);
+    ctx.moveTo(m.x + rad - len * 0.5, m.y); ctx.lineTo(m.x + rad + 3 * s, m.y);
+    ctx.moveTo(m.x, m.y - rad - 3 * s); ctx.lineTo(m.x, m.y - rad + len * 0.5);
+    ctx.moveTo(m.x, m.y + rad - len * 0.5); ctx.lineTo(m.x, m.y + rad + 3 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// 大招专属艺术氛围层：融合 Gemini 手绘高光 VFX 法阵/星河/风暴/冰霜 + 动态光影粒子
+function drawUltBackdrop(ctx, scene, g, s) {
+  const u = g.ultActive;
+  const k = Math.max(0, Math.min(1, u.t / Math.max(0.01, u.dur)));
+  const fade = k < 0.14 ? k / 0.14 : k > 0.78 ? (1 - k) / 0.22 : 1;
+  const t = num(scene.t, 0);
+  const v = g.view || g.field;
+  const vw = v.right - v.left, vh = v.bottom - v.top;
+  const vcx = (v.left + v.right) / 2, vcy = (v.top + v.bottom) / 2;
+  const cx = g.pivot.x, cy = g.pivot.y;
+
+  ctx.save();
+  ctx.setLineDash([]);
+
+  const moodMap = {
+    sword: ['rgba(4,16,24,', 'rgba(16,66,74,'],
+    flail: ['rgba(18,5,4,', 'rgba(84,22,8,'],
+    boomerang: ['rgba(16,12,4,', 'rgba(78,52,10,'],
+    orbit: ['rgba(4,8,24,', 'rgba(38,24,90,'],
+    beam: ['rgba(3,9,22,', 'rgba(14,46,92,'],
+    drone: ['rgba(4,14,24,', 'rgba(12,60,86,'],
+    mine: ['rgba(20,5,4,', 'rgba(92,24,10,'],
+  };
+  const mood = moodMap[u.id] || moodMap.sword;
+  const bg = ctx.createRadialGradient(cx, cy, 24 * s, vcx, vcy, Math.max(vw, vh) * 0.78);
+  bg.addColorStop(0, mood[1] + (0.48 * fade).toFixed(2) + ')');
+  bg.addColorStop(0.58, mood[0] + (0.76 * fade).toFixed(2) + ')');
+  bg.addColorStop(1, mood[0] + (0.88 * fade).toFixed(2) + ')');
+  ctx.fillStyle = bg;
+  ctx.fillRect(v.left - 80, v.top - 80, vw + 160, vh + 160);
+
+  ctx.globalCompositeOperation = 'lighter';
+
+  if (u.id === 'sword') {
+    const gImg = assetOf(scene, 'vfx_ult_galaxy');
+    if (gImg && gImg.width > 0) {
+      const sz = 430 * s;
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.35);
+      ctx.globalAlpha = fade * 0.24;
+      ctx.drawImage(gImg, -sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
+    }
+    for (let i = 0; i < 3; i++) {
+      const ph = (t * 0.55 + i / 3) % 1;
+      const R = (68 + ph * 310) * s;
+      ctx.strokeStyle = 'rgba(104,242,232,' + ((1 - ph) * 0.22 * fade).toFixed(3) + ')';
+      ctx.lineWidth = (2.2 - ph * 1.4) * s;
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+    }
+    for (let i = 0; i < 28; i++) {
+      const sd = i * 47.3;
+      const px = v.left + (((sd * 9.1 - t * (120 + (i % 5) * 35)) % vw) + vw) % vw;
+      const py = v.top + (((sd * 13.7 + t * (180 + (i % 4) * 40)) % vh) + vh) % vh;
+      ctx.save(); ctx.translate(px, py); ctx.rotate(0.75 + Math.sin(t * 3 + i) * 0.3);
+      ctx.fillStyle = i % 4 === 0 ? 'rgba(255,232,140,' + (0.62 * fade).toFixed(2) + ')' : 'rgba(140,255,248,' + (0.52 * fade).toFixed(2) + ')';
+      ctx.beginPath(); ctx.ellipse(0, 0, 6.5 * s, 1.4 * s, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  } else if (u.id === 'flail' || u.id === 'mine') {
+    const heat = ctx.createLinearGradient(0, v.bottom, 0, v.top);
+    heat.addColorStop(0, 'rgba(255,92,22,' + (0.40 * fade).toFixed(2) + ')');
+    heat.addColorStop(0.45, 'rgba(180,38,14,' + (0.14 * fade).toFixed(2) + ')');
+    heat.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = heat;
+    ctx.fillRect(v.left - 40, v.top - 40, vw + 80, vh + 80);
+    for (let i = 0; i < 40; i++) {
+      const sd = i * 53.7;
+      const px = v.left + (((sd * 7.3 + Math.sin(t * 2 + i) * 28) % vw) + vw) % vw;
+      const py = v.bottom - (((sd * 11.9 + t * (95 + (i % 6) * 30)) % vh) + vh) % vh;
+      const a = (0.35 + 0.52 * (0.5 + 0.5 * Math.sin(t * 9 + i))) * fade;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,238,140,' + a.toFixed(2) + ')' : 'rgba(255,110,36,' + a.toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(px, py, (1.4 + (i % 3) * 1.15) * s, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (u.id === 'boomerang') {
+    // 八荒飓风刃：Gemini 双层逆旋金色剑刃龙卷风
+    const cycImg = assetOf(scene, 'vfx_ult_cyclone');
+    if (cycImg && cycImg.width > 0) {
+      const grow = Math.min(1, k * 4.2);
+      const outerSz = (520 + Math.sin(t * 5) * 16) * s * (0.65 + 0.35 * grow);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-t * 2.5);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = fade * 0.86;
+      ctx.drawImage(cycImg, -outerSz / 2, -outerSz / 2, outerSz, outerSz);
+      ctx.restore();
+      const innerSz = (290 + Math.cos(t * 7) * 12) * s * (0.7 + 0.3 * grow);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 3.8);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fade * 0.24;
+      ctx.drawImage(cycImg, -innerSz / 2, -innerSz / 2, innerSz, innerSz);
+      ctx.restore();
+    } else {
+      ctx.save(); ctx.translate(cx, cy);
+      for (let i = 0; i < 18; i++) {
+        const layer = i / 18;
+        ctx.strokeStyle = 'rgba(255,212,96,' + (0.28 * fade).toFixed(2) + ')';
+        ctx.lineWidth = (2 + (1 - layer) * 4) * s;
+        ctx.beginPath(); ctx.arc(0, 0, (48 + layer * 265) * s, -t * 3 + i, -t * 3 + i + 0.9); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    for (let i = 0; i < 24; i++) {
+      const a = t * 4.2 + i * 0.52;
+      const rad = (90 + (i % 6) * 46) * s;
+      ctx.fillStyle = 'rgba(255,244,178,' + (0.65 * fade).toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, (1.6 + (i % 2) * 1.2) * s, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (u.id === 'orbit') {
+    // 星河陨落阵：Gemini 紫蓝星云圣剑星盘 + 漫天星辉
+    const neb1 = ctx.createRadialGradient(cx, cy, 20 * s, cx, cy, 310 * s);
+    neb1.addColorStop(0, 'rgba(130,90,255,' + (0.36 * fade).toFixed(2) + ')');
+    neb1.addColorStop(0.55, 'rgba(68,146,255,' + (0.18 * fade).toFixed(2) + ')');
+    neb1.addColorStop(1, 'rgba(20,20,80,0)');
+    ctx.fillStyle = neb1; ctx.beginPath(); ctx.arc(cx, cy, 310 * s, 0, Math.PI * 2); ctx.fill();
+    const gImg = assetOf(scene, 'vfx_ult_galaxy');
+    if (gImg && gImg.width > 0) {
+      const grow = Math.min(1, k * 4.0);
+      const sz = (545 + Math.sin(t * 3.5) * 14) * s * (0.68 + 0.32 * grow);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.65);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = fade * 0.88;
+      ctx.drawImage(gImg, -sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
+      const sz2 = 285 * s * (0.72 + 0.28 * grow);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-t * 1.15);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fade * 0.24;
+      ctx.drawImage(gImg, -sz2 / 2, -sz2 / 2, sz2, sz2);
+      ctx.restore();
+    }
+    for (let i = 0; i < 46; i++) {
+      const sd = i * 71.3;
+      const sx = v.left + (((sd * 13.1) % vw) + vw) % vw;
+      const sy = v.top + (((sd * 19.7) % vh) + vh) % vh;
+      const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * 5 + i * 1.7));
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(185,220,255,' + (tw * 0.78 * fade).toFixed(2) + ')' : 'rgba(204,162,255,' + (tw * 0.65 * fade).toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(sx, sy, (1.0 + (i % 3) * 0.9) * s, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (u.id === 'beam') {
+    const pulse = 0.5 + 0.5 * Math.sin(t * 22);
+    const sky = ctx.createLinearGradient(0, v.top - 40, 0, v.top + vh * 0.46);
+    sky.addColorStop(0, 'rgba(92,196,255,' + ((0.24 + pulse * 0.22) * fade).toFixed(2) + ')');
+    sky.addColorStop(1, 'rgba(12,32,68,0)');
+    ctx.fillStyle = sky;
+    ctx.fillRect(v.left - 40, v.top - 40, vw + 80, vh * 0.54);
+    for (let i = 0; i < 5; i++) {
+      const rx = v.left + (i / 4) * vw + Math.sin(t * 0.8 + i) * 18 * s;
+      const ry = v.top + 38 * s + (i % 2) * 28 * s;
+      const cg = ctx.createRadialGradient(rx, ry, 10 * s, rx, ry, 145 * s);
+      cg.addColorStop(0, 'rgba(150,236,255,' + ((0.18 + pulse * 0.1) * fade).toFixed(2) + ')');
+      cg.addColorStop(1, 'rgba(20,52,110,0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath(); ctx.arc(rx, ry, 145 * s, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (u.id === 'drone') {
+    // 极寒歼灭阵：Gemini 巨大旋转冰晶雪花阵 + 四角战术锁定角标
+    const fImg = assetOf(scene, 'vfx_ult_frost');
+    if (fImg && fImg.width > 0) {
+      const sz = (500 + Math.sin(t * 3) * 14) * s * (0.68 + 0.32 * Math.min(1, k * 4));
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.48);
+      ctx.globalAlpha = fade * 0.44;
+      ctx.drawImage(fImg, -sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
+    }
+    ctx.strokeStyle = 'rgba(124,232,255,' + (0.58 * fade).toFixed(2) + ')';
+    ctx.lineWidth = 2.2 * s;
+    const m = 28 * s, L = 34 * s;
+    const corners = [
+      [v.left + m, v.top + m + 75 * s, 1, 1],
+      [v.right - m, v.top + m + 75 * s, -1, 1],
+      [v.left + m, v.bottom - m - 35 * s, 1, -1],
+      [v.right - m, v.bottom - m - 35 * s, -1, -1],
+    ];
+    for (const [bx, by, dx, dy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(bx, by + dy * L); ctx.lineTo(bx, by); ctx.lineTo(bx + dx * L, by);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 24; i++) {
+      const sd = i * 61.7;
+      const fx = v.left + (((sd * 9.3 + t * 24) % vw) + vw) % vw;
+      const fy = v.top + (((sd * 14.1 + t * (40 + (i % 4) * 18)) % vh) + vh) % vh;
+      ctx.fillStyle = 'rgba(195,248,255,' + (0.48 * fade).toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(fx, fy, (1.6 + (i % 3) * 1.1) * s, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // 外缘极细速度线
+  ctx.save();
+  ctx.translate(vcx, vcy);
+  const maxR = Math.max(vw, vh) * 0.8;
+  for (let i = 0; i < 32; i++) {
+    const a = (i / 32) * Math.PI * 2 + Math.sin(t * 9 + i) * 0.02;
+    const len = (66 + ((i * 37) % 64)) * s;
+    const r0 = maxR - len;
+    ctx.strokeStyle = i % 2 === 0 ? (u.glow || '#ffffff') : (u.color || '#68f2e8');
+    ctx.globalAlpha = fade * (0.12 + (i % 3) * 0.06);
+    ctx.lineWidth = (1.0 + (i % 2) * 1.0) * s;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+    ctx.lineTo(Math.cos(a) * (maxR + 30 * s), Math.sin(a) * (maxR + 30 * s));
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.restore();
+}
+
+// 满屏大招世界空间特效：全面接入 8 张 Gemini 手绘 AAA 特效贴图（lighter 叠加，零接缝零白边）
+function drawUltFx(ctx, scene, g, s) {
+  const swordImg = assetOf(scene, 'vfx_ult_sword');
+  const slashImg = assetOf(scene, 'vfx_ult_slash');
+  const meteorImg = assetOf(scene, 'vfx_ult_meteor');
+  const frostImg = assetOf(scene, 'vfx_ult_frost');
+  const nukeImg = assetOf(scene, 'vfx_ult_nuke');
+  const glaiveImg = assetOf(scene, 'weapon_glaive');
+  const orbitImg = assetOf(scene, 'weapon_orbit');
+
+  for (const f of g.ultFx) {
+    const k = Math.max(0, Math.min(1, f.t / Math.max(0.01, f.dur)));
+    const alpha = Math.max(0, 1 - k * k);
+
+    if (f.kind === 'slash') {
+      if (slashImg && slashImg.width > 0) {
+        const len = (f.len || 160 * s) * (0.85 + k * 0.35);
+        const h = len * (slashImg.height / slashImg.width);
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate(f.ang + (k - 0.5) * 0.14);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.max(0, 1 - k * 1.05);
+        ctx.drawImage(slashImg, -len / 2, -h / 2, len, h);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.translate(f.x, f.y); ctx.rotate(f.ang);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.max(0, 1 - k);
+        ctx.fillStyle = f.color || '#68f2e8';
+        const half = (f.len || 160 * s) * 0.5;
+        ctx.beginPath(); ctx.moveTo(-half, 0); ctx.quadraticCurveTo(0, -6 * s, half, 0); ctx.quadraticCurveTo(0, 6 * s, -half, 0); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+    } else if (f.kind === 'giantSword') {
+      const glowA = k < 0.72 ? 1 : (1 - k) / 0.28;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const pw = 80 * s * glowA;
+      const pg = ctx.createLinearGradient(f.x - pw, 0, f.x + pw, 0);
+      pg.addColorStop(0, 'rgba(80,235,230,0)');
+      pg.addColorStop(0.42, 'rgba(90,235,230,' + (0.14 * glowA).toFixed(2) + ')');
+      pg.addColorStop(0.5, 'rgba(210,255,252,' + (0.24 * glowA).toFixed(2) + ')');
+      pg.addColorStop(0.58, 'rgba(90,235,230,' + (0.14 * glowA).toFixed(2) + ')');
+      pg.addColorStop(1, 'rgba(80,235,230,0)');
+      ctx.fillStyle = pg;
+      ctx.fillRect(f.x - pw, f.y - 540 * s, pw * 2, 580 * s);
+      const gg = ctx.createRadialGradient(f.x, f.y + 40 * s, 10 * s, f.x, f.y + 40 * s, 175 * s);
+      gg.addColorStop(0, 'rgba(130,248,242,' + (0.24 * glowA).toFixed(2) + ')');
+      gg.addColorStop(0.5, 'rgba(56,204,200,' + (0.12 * glowA).toFixed(2) + ')');
+      gg.addColorStop(1, 'rgba(56,204,200,0)');
+      ctx.fillStyle = gg;
+      ctx.beginPath(); ctx.arc(f.x, f.y + 40 * s, 175 * s, 0, Math.PI * 2); ctx.fill();
+      if (swordImg && swordImg.width > 0) {
+        const sh = 420 * s;
+        const sw = sh * (swordImg.width / swordImg.height);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = glowA * 0.96;
+        ctx.drawImage(swordImg, f.x - sw / 2, f.y - sh * 0.56, sw, sh);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = glowA * 0.16;
+        ctx.drawImage(swordImg, f.x - sw * 0.54, f.y - sh * 0.58, sw * 1.08, sh * 1.04);
+      }
+      ctx.restore();
+    } else if (f.kind === 'sword') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(f.x, f.y); ctx.rotate(f.ang);
+      const tLen = 148 * s;
+      const tg = ctx.createLinearGradient(-tLen, 0, 12 * s, 0);
+      tg.addColorStop(0, 'rgba(80,238,232,0)');
+      tg.addColorStop(0.62, 'rgba(104,242,232,' + (0.52 * (1 - k * 0.3)).toFixed(2) + ')');
+      tg.addColorStop(1, 'rgba(240,255,255,' + (0.85 * (1 - k * 0.2)).toFixed(2) + ')');
+      ctx.fillStyle = tg;
+      ctx.beginPath();
+      ctx.moveTo(-tLen, 0); ctx.lineTo(0, -3.2 * s); ctx.lineTo(14 * s, 0); ctx.lineTo(0, 3.2 * s);
+      ctx.closePath(); ctx.fill();
+      if (swordImg && swordImg.width > 0) {
+        ctx.rotate(-Math.PI / 2);
+        const sh = 86 * s;
+        const sw = sh * (swordImg.width / swordImg.height);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 0.94 * (1 - k * 0.15);
+        ctx.drawImage(swordImg, -sw / 2, -sh * 0.55, sw, sh);
+      }
+      ctx.restore();
+    } else if (f.kind === 'meteor') {
+      const drop = Math.max(0, 1 - k * 2.8);
+      if (k < 0.55) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const bp = 1 - k / 0.55;
+        const pw = f.r * 0.44;
+        const pg = ctx.createLinearGradient(f.x - pw, 0, f.x + pw, 0);
+        pg.addColorStop(0, 'rgba(255,100,20,0)');
+        pg.addColorStop(0.42, 'rgba(255,156,48,' + (0.36 * bp).toFixed(2) + ')');
+        pg.addColorStop(0.5, 'rgba(255,248,200,' + (0.62 * bp).toFixed(2) + ')');
+        pg.addColorStop(0.58, 'rgba(255,156,48,' + (0.36 * bp).toFixed(2) + ')');
+        pg.addColorStop(1, 'rgba(255,100,20,0)');
+        ctx.fillStyle = pg;
+        ctx.fillRect(f.x - pw, f.y - 460 * s, pw * 2, 460 * s);
+        ctx.restore();
+      }
+      if (meteorImg && meteorImg.width > 0) {
+        const size = f.r * (f.mega ? 2.15 : 2.0) * (0.45 + Math.min(1, k * 2.2) * 0.62);
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate((f.x * 0.01) + k * 0.25);
+        ctx.globalAlpha = Math.min(1, (1 - k * 0.88) * 1.15);
+        // source-over 保留暗黑熔岩陨石的立体厚重感，再用 lighter 叠加烈焰冲击波
+        ctx.drawImage(meteorImg, -size / 2, -size / 2, size, size);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = alpha * 0.52;
+        ctx.drawImage(meteorImg, -size * 0.56, -size * 0.56, size * 1.12, size * 1.12);
+        ctx.restore();
+      } else {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const rad = f.r * (0.32 + k * 0.72);
+        const mg = ctx.createRadialGradient(f.x, f.y, rad * 0.06, f.x, f.y, rad);
+        mg.addColorStop(0, 'rgba(255,252,220,' + (0.9 * alpha).toFixed(2) + ')');
+        mg.addColorStop(0.45, 'rgba(255,120,30,' + (0.55 * alpha).toFixed(2) + ')');
+        mg.addColorStop(1, 'rgba(180,20,8,0)');
+        ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(f.x, f.y, rad, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      if (drop > 0.01) {
+        const my = f.y - drop * 280 * s;
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const cr = (f.mega ? 54 : 30) * s;
+        const cg = ctx.createRadialGradient(f.x, my, cr * 0.1, f.x, my, cr * 2.0);
+        cg.addColorStop(0, 'rgba(255,255,242,1)');
+        cg.addColorStop(0.45, 'rgba(255,168,52,0.88)');
+        cg.addColorStop(1, 'rgba(255,60,16,0)');
+        ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(f.x, my, cr * 2.0, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    } else if (f.kind === 'glaive') {
+      const isOrbit = f.ultId === 'orbit';
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = isOrbit ? 'rgba(140,204,255,0.46)' : 'rgba(255,222,110,0.46)';
+      ctx.lineWidth = 3.0 * s; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(g.pivot.x, g.pivot.y, Math.hypot(f.x - g.pivot.x, f.y - g.pivot.y), f.ang - 0.85, f.ang); ctx.stroke();
+      ctx.restore();
+      const bImg = isOrbit ? orbitImg : glaiveImg;
+      if (bImg && bImg.width > 0) {
+        const sz = (isOrbit ? 44 : 52) * s;
+        ctx.save();
+        ctx.translate(f.x, f.y); ctx.rotate(f.spin);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.35;
+        ctx.drawImage(bImg, -sz * 0.62, -sz * 0.62, sz * 1.24, sz * 1.24);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 0.94;
+        ctx.drawImage(bImg, -sz / 2, -sz / 2, sz, sz);
+        ctx.restore();
+      }
+    } else if (f.kind === 'ring') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const rr = f.r * (0.38 + k * 0.65);
+      ctx.strokeStyle = f.color || '#78b8ff';
+      ctx.globalAlpha = alpha * 0.42;
+      ctx.lineWidth = (5.0 - k * 3.5) * s;
+      ctx.beginPath(); ctx.arc(f.x, f.y, rr, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = alpha * 0.40;
+      ctx.lineWidth = 1.2 * s;
+      ctx.beginPath(); ctx.arc(f.x, f.y, rr * 0.97, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    } else if (f.kind === 'missile') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(f.x, f.y); ctx.rotate(f.ang);
+      const tLen = 96 * s;
+      const mg = ctx.createLinearGradient(-tLen, 0, 12 * s, 0);
+      mg.addColorStop(0, 'rgba(104,212,255,0)');
+      mg.addColorStop(0.55, 'rgba(110,224,255,0.62)');
+      mg.addColorStop(1, 'rgba(240,255,255,0.96)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.moveTo(-tLen, 0); ctx.lineTo(-4 * s, -3.6 * s); ctx.lineTo(14 * s, 0); ctx.lineTo(-4 * s, 3.6 * s);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(15 * s, 0); ctx.lineTo(2 * s, -4.2 * s); ctx.lineTo(-3 * s, 0); ctx.lineTo(2 * s, 4.2 * s);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+      if (k > 0.45 && frostImg && frostImg.width > 0) {
+        const bk = (k - 0.45) / 0.55;
+        const sz = (56 + bk * 124) * s;
+        ctx.save();
+        ctx.translate(f.tx, f.ty); ctx.rotate(bk * 0.5 + f.tx * 0.01);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.sin(bk * Math.PI) * 0.96;
+        ctx.drawImage(frostImg, -sz / 2, -sz / 2, sz, sz);
+        ctx.restore();
+      }
+    } else if (f.kind === 'nuke') {
+      if (nukeImg && nukeImg.width > 0) {
+        const sz = f.r * (f.mega ? 2.45 : 2.1) * (0.42 + k * 0.72);
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate((f.x * 0.02) + k * 0.45);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = Math.min(1, alpha * 0.92);
+        ctx.drawImage(nukeImg, -sz / 2, -sz / 2, sz, sz);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = alpha * (f.mega ? 0.42 : 0.20);
+        ctx.drawImage(nukeImg, -sz * 0.58, -sz * 0.58, sz * 1.16, sz * 1.16);
+        ctx.restore();
+      } else {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const rr = f.r * (0.35 + k * 0.72);
+        const ng = ctx.createRadialGradient(f.x, f.y, rr * 0.05, f.x, f.y, rr);
+        ng.addColorStop(0, 'rgba(255,252,226,' + (0.85 * alpha).toFixed(2) + ')');
+        ng.addColorStop(0.5, 'rgba(255,142,36,' + (0.5 * alpha).toFixed(2) + ')');
+        ng.addColorStop(1, 'rgba(120,16,8,0)');
+        ctx.fillStyle = ng; ctx.beginPath(); ctx.arc(f.x, f.y, rr, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(255,196,96,' + (alpha * 0.26).toFixed(2) + ')';
+      ctx.lineWidth = (f.mega ? 9 : 5) * s;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (0.42 + k * 0.74), 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+// 大招释放时的极简通透水墨流光横幅（无廉价黑底霓虹框）
+export function drawUltBanner(ctx, scene) {
+  const g = scene.game;
+  const u = g && g.ultActive;
+  if (!u || scene.overlay) return;
+  const app = scene.app;
+  const s = playScale(app);
+  const k = Math.max(0, Math.min(1, u.t / Math.max(0.01, u.dur)));
+  const fade = k < 0.12 ? k / 0.12 : k > 0.78 ? (1 - k) / 0.22 : 1;
+  ctx.save();
+  if (u.flash > 0.01) {
+    ctx.fillStyle = u.glow || '#ffffff';
+    ctx.globalAlpha = Math.min(0.55, u.flash * 0.55);
+    ctx.fillRect(0, 0, app.w, app.h);
+  }
+  ctx.globalAlpha = fade * 0.26;
+  const vg = ctx.createRadialGradient(app.w / 2, app.h / 2, app.w * 0.24, app.w / 2, app.h / 2, app.h * 0.72);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, u.color || '#ffe27a');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, app.w, app.h);
+  if (k < 0.62) {
+    const ba = k < 0.1 ? k / 0.1 : Math.max(0, 1 - Math.max(0, k - 0.30) / 0.32);
+    const drift = k < 0.12 ? (1 - k / 0.12) * -32 * s : 0;
+    const by = app.safeTop + 128 * s;
+    ctx.globalAlpha = ba;
+    const hg = ctx.createLinearGradient(0, by, app.w, by);
+    hg.addColorStop(0, 'rgba(0,0,0,0)');
+    hg.addColorStop(0.5, 'rgba(6,10,22,0.58)');
+    hg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = hg;
+    ctx.fillRect(0, by - 30 * s, app.w, 60 * s);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const lg = ctx.createLinearGradient(app.w * 0.1, by, app.w * 0.9, by);
+    lg.addColorStop(0, 'rgba(255,255,255,0)');
+    lg.addColorStop(0.5, u.color || '#ffe27a');
+    lg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(app.w * 0.08 + drift, by - 1 * s, app.w * 0.84, 2.2 * s);
+    ctx.restore();
+    const spaced = (u.name || '').split('').join('  ');
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = font(31 * s, 900);
+    ctx.fillStyle = u.color || '#68f2e8';
+    ctx.globalAlpha = ba * 0.44;
+    ctx.fillText(spaced, app.w / 2 + drift, by - 6 * s + 2 * s);
+    ctx.globalAlpha = ba;
+    ctx.fillStyle = '#fffef8';
+    ctx.fillText(spaced, app.w / 2 + drift, by - 6 * s);
+    if (u.sub) {
+      ctx.fillStyle = u.glow || '#e8faff';
+      ctx.font = font(11.5 * s, 700);
+      ctx.globalAlpha = ba * 0.9;
+      ctx.fillText(u.sub.split('').join(' '), app.w / 2 + drift, by + 20 * s);
+    }
+  }
+  ctx.restore();
+}
+
+// 左下角满屏大招按钮：就绪时发光直放；空槽且允许看广告时提示「看广告解锁」
+export function drawUltBtn(ctx, scene) {
+  const g = scene.game;
+  if (!g || scene.overlay || g.state !== 'aim') return;
+  const def = g.ultDef || ULTIMATES.flail;
+  const r = ultBtnRect(scene);
+  const s = playScale(scene.app);
+  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  const fairMode = scene.mode === 'daily' || scene.mode === 'challenge';
+  const ready = g.ultCharges > 0;
+  const canAd = !fairMode && !ready && g.ultAdLeft > 0 && scene.app.platform.hasRewardedAd();
+  const pct = Math.max(0, Math.min(1, (g.ultCharge || 0) / 100));
+  const active = !!g.ultActive;
+  const pulse = (ready || canAd) ? (0.5 + Math.sin(num(scene.t, 0) * (ready ? 8.5 : 4.2)) * 0.5) : 0;
+  ctx.save();
+  if (ready || active) {
+    ctx.fillStyle = def.color + '44';
+    ctx.beginPath(); ctx.arc(cx, cy, r.r + (6 + pulse * 5) * s, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = active ? 'rgba(40,48,80,0.5)' : ready ? '#1e2c52' : canAd ? '#2b1e48' : 'rgba(14,18,44,0.72)';
+  ctx.strokeStyle = ready ? def.color : canAd ? '#ffe27a' : 'rgba(201,150,46,0.38)';
+  ctx.lineWidth = (ready ? 2.6 : canAd ? 2.0 : 1.4) * s;
+  ctx.beginPath(); ctx.arc(cx, cy, r.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (!ready && pct > 0.01) {
+    ctx.strokeStyle = def.color;
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath(); ctx.arc(cx, cy, r.r - 3.2 * s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct); ctx.stroke();
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (active) {
+    ctx.fillStyle = def.glow || '#fff8e8';
+    ctx.font = font(11.5 * s, 900);
+    ctx.fillText(def.short, cx, cy - 6 * s);
+    ctx.fillStyle = def.color;
+    ctx.font = font(8.8 * s, 800);
+    ctx.fillText('释放中', cx, cy + 10 * s);
+  } else if (ready) {
+    ctx.fillStyle = def.glow || '#fff8e8';
+    ctx.font = font(12.5 * s, 900);
+    ctx.fillText(def.short, cx, cy - 6 * s);
+    ctx.fillStyle = '#ffe27a';
+    ctx.font = font(9.5 * s, 800);
+    ctx.fillText(g.ultCharges > 1 ? '×' + g.ultCharges + ' 释放' : '大招!', cx, cy + 10 * s);
+  } else if (canAd) {
+    ctx.fillStyle = '#ffe27a';
+    ctx.font = font(11 * s, 900);
+    ctx.fillText(def.short, cx, cy - 8 * s);
+    ctx.fillStyle = '#fff5dc';
+    ctx.font = font(8.6 * s, 700);
+    ctx.fillText('▶ 看广告', cx, cy + 8 * s);
+  } else {
+    ctx.fillStyle = C.creamDim;
+    ctx.font = font(10.5 * s, 800);
+    ctx.fillText(def.short, cx, cy - 6 * s);
+    ctx.font = font(9.2 * s, 700);
+    ctx.fillText(Math.floor(pct * 100) + '%', cx, cy + 9 * s);
+  }
   ctx.restore();
 }
 

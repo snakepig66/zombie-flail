@@ -101,7 +101,7 @@ export class Home {
     }));
     const entries = [
       { id: 'talents', label: '天赋', icon: 'up' },
-      { id: 'balls', label: '链锤', icon: 'ball' },
+      { id: 'balls', label: '武器', icon: 'ball' },
       { id: 'quests', label: '任务', icon: 'scroll' },
       { id: 'checkin', label: '签到', icon: 'calendar' },
       { id: 'daily', label: '每日挑战', icon: 'bolt' },
@@ -501,8 +501,12 @@ export class Home {
         const c = this.app.meta.ballStarCost && this.app.meta.ballStarCost(bid);
         return c && d.coins >= c.coins && (d.ore || 0) >= c.ore;
       });
+      const canLv = this.app.meta.ballLevelCost && (() => {
+        const c = this.app.meta.ballLevelCost(d.ball);
+        return c != null && d.coins >= c;
+      })();
       const canHero = HERO_SKINS.some(h => this.app.meta.ownHero && !this.app.meta.ownHero(h.id) && d.coins >= h.cost && (!h.costGems || d.gems >= h.costGems));
-      return canBuy || canStar || canHero;
+      return canBuy || canLv || canStar || canHero;
     }
     return false;
   }
@@ -645,7 +649,8 @@ export class Home {
     ctx.strokeStyle = 'rgba(243,207,109,0.45)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    if (!drawSprite(ctx, this.app.assets, 'hammer_' + ball.id, bx + 20 * s, by, 26 * s)) {
+    const iconKey = ball.weaponType && ball.weaponType !== 'flail' ? ('weapon_' + ball.id) : ('hammer_' + ball.id);
+    if (!drawSprite(ctx, this.app.assets, iconKey, bx + 20 * s, by, 26 * s)) {
       if (!drawCustomHammerIcon(ctx, ball, bx + 20 * s, by, 10.5 * s, this.t)) {
         drawIcon(ctx, 'ball', bx + 20 * s, by, 12 * s, ball.core);
       }

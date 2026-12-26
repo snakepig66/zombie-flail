@@ -2,7 +2,7 @@
 // 只操作存档，不涉及绘制。
 
 import { Save } from '../core/save.js';
-import { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES, BALL_MAX_STAR, BALL_STAR_COSTS, HERO_SKIN_BY_ID } from './data.js';
+import { TALENT_BY_ID, BALL_BY_ID, DAILY_QUESTS, TALENT_MAX_TIER, TALENT_BREAK_COSTS, DIFFICULTY_BY_ID, SPECIAL_MODES, BALL_MAX_LEVEL, BALL_MAX_STAR, BALL_STAR_COSTS, ballLevelCost, HERO_SKIN_BY_ID } from './data.js';
 import { talentCost, talentPower } from './metaValues.js';
 
 export class Meta {
@@ -222,14 +222,70 @@ export class Meta {
     return { ok: true, star: star + 1 };
   }
 
-  // 开局时使用的弹珠被动：0 星直接返回原对象（兼容单测）；升星后原属性 ×(1+15%×星) 并额外追加伤害 +6%×星
+  ballLevel(id) {
+    const v = (this.data.ballLevels && this.data.ballLevels[id]) || 1;
+    return Math.max(1, Math.min(BALL_MAX_LEVEL, Math.floor(v)));
+  }
+
+  ballLevelCost(id) {
+    return ballLevelCost(this.ballLevel(id));
+  }
+
+  upgradeBallLevel(id, steps) {
+    if (!BALL_BY_ID[id]) return { ok: false, reason: 'no-ball' };
+    if (!this.ownBall(id)) return { ok: false, reason: 'locked' };
+    const want = Math.max(1, Math.floor(steps || 1));
+    let lv = this.ballLevel(id);
+    if (lv >= BALL_MAX_LEVEL) return { ok: false, reason: 'maxed', level: lv };
+    let gained = 0, spent = 0, lastCost = null;
+    while (gained < want && lv < BALL_MAX_LEVEL) {
+      const c = ballLevelCost(lv);
+      if (this.data.coins < c) { lastCost = c; break; }
+      this.save.addCoins(-c);
+      spent += c;
+      lv += 1;
+      gained += 1;
+    }
+    if (gained === 0) return { ok: false, reason: 'poor', cost: lastCost || ballLevelCost(lv), level: lv };
+    if (!this.data.ballLevels) this.data.ballLevels = {};
+    this.data.ballLevels[id] = lv;
+    this.save.mark();
+    this.save.save();
+    return { ok: true, level: lv, gained, spent };
+  }
+
+  ballUpgradeStats(id, lvOpt, starOpt) {
+    const level = Math.max(1, Math.min(BALL_MAX_LEVEL, Math.floor(lvOpt != null ? lvOpt : this.ballLevel(id))));
+    const star = Math.max(0, Math.min(BALL_MAX_STAR, Math.floor(starOpt != null ? starOpt : this.ballStar(id))));
+    const lvGain = level - 1;
+    return {
+      level,
+      star,
+      passiveMult: 1 + 0.15 * star,
+      atk: 0.05 * lvGain + 0.06 * star,
+      hand: 0.015 * lvGain,
+      crit: level >= 5 ? 0.03 : 0,
+      critMult: level >= 15 ? 0.25 : 0,
+      ultCharge: level >= 10 ? 0.20 : 0,
+      ultDmg: (level >= 20 ? 0.35 : 0) + (star >= 5 ? 0.25 : 0),
+    };
+  }
+
+  // 开局时使用的武器加成：Lv.1 且 0 星直接返回原对象（兼容单测）；强化/升星后合并成长与里程碑
   ballMods() {
     const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
+    const lv = this.ballLevel(b.id);
     const star = this.ballStar(b.id);
-    if (star <= 0) return b.mods;
+    if (lv <= 1 && star <= 0) return b.mods;
+    const st = this.ballUpgradeStats(b.id, lv, star);
     const out = {};
-    for (const k of Object.keys(b.mods || {})) out[k] = b.mods[k] * (1 + 0.15 * star);
-    out.atk = (out.atk || 0) + 0.06 * star;
+    for (const k of Object.keys(b.mods || {})) out[k] = b.mods[k] * st.passiveMult;
+    out.atk = (out.atk || 0) + st.atk;
+    if (st.hand > 0) out.hand = (out.hand || 0) + st.hand;
+    if (st.crit > 0) out.crit = (out.crit || 0) + st.crit;
+    if (st.critMult > 0) out.critMult = (out.critMult || 0) + st.critMult;
+    if (st.ultCharge > 0) out.ultCharge = (out.ultCharge || 0) + st.ultCharge;
+    if (st.ultDmg > 0) out.ultDmg = (out.ultDmg || 0) + st.ultDmg;
     return out;
   }
 
@@ -237,6 +293,12 @@ export class Meta {
   ballEffect() {
     const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
     return b.effect || 'none';
+  }
+
+  // 开局时使用的武器类型（flail / sword / boomerang / orbit）
+  weaponType() {
+    const b = BALL_BY_ID[this.data.ball] || BALL_BY_ID.amber;
+    return b.weaponType || 'flail';
   }
 
   // ---- 主角形象（脑核进化 / 女性主角皮肤） ----

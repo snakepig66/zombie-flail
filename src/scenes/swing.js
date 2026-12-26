@@ -2,7 +2,7 @@
 // 一次对局从 enter() 开始，到结算弹层里的「再来一局」或「回到主页」结束。
 
 import { Swing } from '../game/swing.js';
-import { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand, playScale, rerollRect, overdriveBtnRect, contractRects, pauseOverdriveRect } from './playLayout.js';
+import { inside, pauseRect, hitChoice, hitOverlay, overlayRects, choiceRects, attrMaxScroll, attrBand, playScale, rerollRect, overdriveBtnRect, ultBtnRect, contractRects, pauseOverdriveRect } from './playLayout.js';
 import { Particles } from '../core/particles.js';
 import { Save } from '../core/save.js';
 import { SWING, DIFFICULTY_BY_ID, SPECIAL_MODES } from '../game/data.js';
@@ -53,6 +53,7 @@ export class SwingScene {
     this.result = null;
     this.reviveUsed = false;
     this.doubled = false;
+    this.adWaiting = false;
     this.trail = [];         // 链锤最近十几帧的位置，用来画拖尾
     this.trail2 = [];        // 第二个锤头（双锤）的拖尾
     this.fx = [];            // 正在播放的特效（已改为全程序化发光渲染）
@@ -61,12 +62,15 @@ export class SwingScene {
     // 装备的链锤决定锤头用哪张皮肤；每日挑战和好友挑战不用链锤，一律用最初的那把
     const useMeta = this.mode === 'normal' || this.mode === 'bossrush' || this.mode === 'goldrush';
     this.ball = useMeta ? d.ball : 'amber';
+    this.weaponType = useMeta && app.meta.weaponType ? app.meta.weaponType() : 'flail';
     this.heroSkin = useMeta ? (d.heroSkin || 'classic') : 'classic';
     const bMods = useMeta ? app.meta.ballMods() : (p.mods || {});
     const hMods = useMeta && app.meta.heroMods ? app.meta.heroMods() : {};
     const mergedMods = Object.assign({}, bMods);
     for (const k of Object.keys(hMods)) mergedMods[k] = (mergedMods[k] || 0) + hMods[k];
     this.touch = null;       // 手指按住时的位置；没按住时为 null
+    this.altTouch = null;    // 非链锤模式：点按发射坐标与拖拽走位状态
+    this.altFireCd = 0;
     this.control = d.settings && d.settings.control === 'direct' ? 'direct' : 'stick';
     this.stick = null;
     this.started = false;    // 玩家首次按下屏幕后再开始刷怪，避免看新手引导时被贴脸
@@ -85,6 +89,7 @@ export class SwingScene {
       talentTiers: useMeta ? (d.talentTiers || {}) : {},
       mods: mergedMods,
       effect: useMeta && app.meta.ballEffect ? app.meta.ballEffect() : 'none',
+      weaponType: this.weaponType,
       heroSkin: this.heroSkin,
       heroBonus: useMeta && app.meta.heroBonus ? app.meta.heroBonus() : null,
       ballStar: useMeta && app.meta.ballStarLevel ? app.meta.ballStarLevel() : 0,
@@ -128,7 +133,7 @@ export class SwingScene {
     this.t += dt;
     if (this.toast) { this.toast.t += dt; if (this.toast.t > (this.toast.big ? 2.6 : 2)) this.toast = null; }
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 22);
-    if (this.overlay) { this.particles.update(dt); this.updateFx(dt); return; }
+    if (this.overlay || this.adWaiting) { this.particles.update(dt); this.updateFx(dt); return; }
     // 通关横幅的倒计时不受暂停与慢动作影响
     if (this.clearBanner > 0) this.clearBanner -= dt;
     if (this.hitStop > 0) { this.hitStop -= dt; return; }
@@ -137,12 +142,28 @@ export class SwingScene {
     // 按住时支点跟着手指走。每帧都重新设置，手指不动时支点也知道该停在哪。
     // 升级界面打开时战场暂停，手指不再发力
     if (this.touch && g.state === 'aim') {
-      if (this.stick) this.drive();
-      else g.setPointer(this.touch.x, this.clampTouchY(this.touch.y));
+      if (this.weaponType !== 'flail') {
+        g.holding = true;
+        if (this.altFireCd > 0) this.altFireCd -= dt;
+        if (this.altFireCd <= 0 && (this.weaponType === 'sword' || this.weaponType === 'boomerang' || this.weaponType === 'beam' || this.weaponType === 'mine')) {
+          const isDrag = !!(this.altTouch && this.altTouch.dragged);
+          const fired = isDrag
+            ? g.fireAuto()
+            : g.fireAtScreen(this.touch.x, this.clampTouchY(this.touch.y), { hold: true });
+          const gap = isDrag
+            ? (this.weaponType === 'beam' ? 0.46 : this.weaponType === 'mine' ? 0.44 : 0.58)
+            : (this.weaponType === 'sword' ? 0.28 : this.weaponType === 'beam' ? (g.overdrive > 0 ? 0.12 : 0.20) : this.weaponType === 'mine' ? 0.42 : 0.28);
+          this.altFireCd = fired ? gap / g.fireRateMult : 0.08;
+        }
+      } else if (this.stick) {
+        this.drive();
+      } else {
+        g.setPointer(this.touch.x, this.clampTouchY(this.touch.y));
+      }
     }
     if (this.stick) this.stick.t += dt;
     // 玩家第一次触碰屏幕前暂缓刷怪并保持开局保护，避免还没看清引导就先掉血
-    if (!this.started && g.wave === 1 && g.shots.length === 0 && !(g.coreSpeed > 100)) {
+    if (!this.started && g.wave === 1 && g.shots.length === 0 && !(g.coreSpeed > 100) && !(g.projectiles && g.projectiles.length) && !(g.beams && g.beams.length) && !(g.mines && g.mines.length)) {
       g.spawnTimer = Math.max(g.spawnTimer, 0.35);
       g.grace = SWING.openGrace;
       if (app.save.data.tutorialDone) this.resumeHint = Math.max(this.resumeHint, 0.8);
@@ -511,6 +532,74 @@ export class SwingScene {
           P.ring(e.x, e.y, e.color || '#c47bff', 90, 0.4);
           if (app.sound.bossSkill) app.sound.bossSkill();
           break;
+        case 'swordFire':
+          P.ring(e.x, e.y, '#68f2e8', 32, 0.2);
+          P.burst(e.x, e.y, { count: 4, colors: ['#68f2e8', '#ffffff'], speed: 120, size: 2.5, life: 0.2 });
+          if (app.sound.shoot) app.sound.shoot();
+          break;
+        case 'glaiveThrow':
+          P.ring(e.x, e.y, '#ffd966', 44, 0.26);
+          if (app.sound.whoosh) app.sound.whoosh(2400);
+          break;
+        case 'orbitBurst':
+          P.ring(e.x, e.y, '#78d8ff', 175 * playScale(app), 0.38);
+          P.ring(e.x, e.y, '#ffffff', 120 * playScale(app), 0.22);
+          this.shake = Math.max(this.shake, 4.5);
+          if (app.sound.zap) app.sound.zap();
+          app.vibrate('light');
+          break;
+        case 'beamFire':
+          P.ring(e.x, e.y, '#64d8ff', 28, 0.18);
+          this.shake = Math.max(this.shake, 2.2);
+          if (app.sound.zap) app.sound.zap();
+          break;
+        case 'droneMark':
+          P.ring(e.x, e.y, '#7ce8ff', 68, 0.3);
+          if (app.sound.pickup) app.sound.pickup();
+          break;
+        case 'droneFire':
+          if (app.sound.shoot && Math.random() < 0.45) app.sound.shoot();
+          break;
+        case 'mineDrop':
+          P.ring(e.x, e.y, '#ff8a4c', 36, 0.25);
+          if (app.sound.uiTap) app.sound.uiTap();
+          break;
+        case 'mineBoom':
+          P.ring(e.x, e.y, '#ff6e3a', e.radius || 138, 0.36);
+          P.burst(e.x, e.y, { count: 22, colors: ['#ff6e3a', '#ffe27a', '#ffffff'], speed: 290, size: 5, life: 0.52, gravity: 140 });
+          this.addDecal(e.x, e.y, 34 * playScale(app), 7);
+          this.shake = Math.max(this.shake, 6.5);
+          if (app.sound.barrelBoom) app.sound.barrelBoom();
+          app.vibrate('medium');
+          break;
+        case 'mineWave':
+          P.ring(g.pivot.x, g.pivot.y, '#ffe27a', 150, 0.32);
+          if (app.sound.nova) app.sound.nova();
+          break;
+        case 'ultReady':
+          this.showToast((e.ad ? '广告解锁成功！' : '大招充能已满！') + e.name, e.color || '#ffe27a', true);
+          if (app.sound.levelUp) app.sound.levelUp();
+          app.vibrate('medium');
+          break;
+        case 'ultCast':
+          P.ring(e.x, e.y, e.color || '#ffe27a', 480, 0.72);
+          P.ring(e.x, e.y, '#ffffff', 300, 0.45);
+          P.burst(e.x, e.y, { count: 48, colors: [e.color || '#ffe27a', '#ffffff', '#ffd27a'], speed: 490, size: 6.2, life: 0.78, shape: 3 });
+          this.shake = Math.max(this.shake, 16);
+          this.freeze(0.06);
+          if (app.sound.nova) app.sound.nova();
+          if (app.sound.overdrive) app.sound.overdrive();
+          app.vibrate('heavy');
+          break;
+        case 'ultImpact':
+          P.ring(e.x, e.y, e.color || '#ffe27a', Math.min(180, (e.r || 90) * 0.9), e.big ? 0.38 : 0.24);
+          P.burst(e.x, e.y, { count: e.big ? 16 : 6, colors: [e.color || '#ffe27a', '#ffffff'], speed: e.big ? 300 : 180, size: e.big ? 4.5 : 3, life: e.big ? 0.45 : 0.24 });
+          if (e.big) {
+            this.shake = Math.max(this.shake, 7.5);
+            this.addDecal(e.x, e.y, 32 * playScale(app), 7);
+            if (app.sound.barrelBoom) app.sound.barrelBoom();
+          } else if (e.id === 'beam' && app.sound.zap) app.sound.zap();
+          break;
       }
     }
     g.events.length = 0;
@@ -615,6 +704,7 @@ export class SwingScene {
       chainKills: g.stats.chainKills || 0,
       heroFormName: (g.heroForm && g.heroForm.name) || '觉醒脑核',
       bossRushSlain: g.bossRushWon ? g.bossRushTotal : g.bossRushIdx,
+      bossRushTotal: g.bossRushTotal,
       bossRushWon: !!g.bossRushWon,
     };
     if (isNewBest) {
@@ -627,6 +717,7 @@ export class SwingScene {
     if (g.stats.whips > 0) hl.push('甩鞭' + g.stats.whips);
     if (g.stats.deflects > 0) hl.push('反杀' + g.stats.deflects);
     if (g.stats.barrels > 0) hl.push('爆桶' + g.stats.barrels);
+    if (g.stats.ults > 0) hl.push('大招' + g.stats.ults);
     if (g.stats.perfectWaves > 0) hl.push('无伤' + g.stats.perfectWaves + '波');
     if (hl.length) {
       lines.push({ icon: 'bolt', color: '#ffe27a', text: hl.join(' · ') });
@@ -700,6 +791,22 @@ export class SwingScene {
     });
   }
 
+  watchAdForUlt() {
+    const app = this.app;
+    const g = this.game;
+    if (this.adWaiting || !g) return;
+    this.adWaiting = true;
+    this.touch = null; this.stick = null; this.altTouch = null;
+    if (g.setAltMove) g.setAltMove(0, 0);
+    g.release();
+    app.platform.showRewardedAd().then(ok => {
+      this.adWaiting = false;
+      if (this.app.currentName !== 'play' || this.game !== g || g.state !== 'aim') return;
+      if (!ok) { this.showToast('视频没有看完，未解锁大招'); return; }
+      if (g.grantUltAd()) this.handleEvents();
+    });
+  }
+
   leaveAfterRun() {
     const app = this.app;
     app.go('home');
@@ -749,6 +856,13 @@ export class SwingScene {
       this.press = 'overdrive';
       return;
     }
+    // 满屏大招按钮（有次数可释放；无次数且支持激励视频的非公平模式可看广告解锁 1 次）
+    const fairMode = this.mode === 'daily' || this.mode === 'challenge';
+    const canUltAd = !fairMode && g.ultCharges <= 0 && g.ultAdLeft > 0 && app.platform.hasRewardedAd();
+    if (!g.ultActive && (g.ultCharges > 0 || canUltAd) && inside(ultBtnRect(this), x, y)) {
+      this.press = 'ult';
+      return;
+    }
     // 非阻塞黑市契约横幅点击判定
     const cr = contractRects(this);
     if (cr) {
@@ -757,10 +871,18 @@ export class SwingScene {
         if (inside(card, x, y)) { this.press = 'contract:' + card.id; return; }
       }
     }
-    // 其余任何位置：按住就是握住支点
+    // 其余任何位置：链锤按住握住支点；飞剑/回旋/星环立刻触发点按技，拖动超过阈值再切走位
     this.started = true;
     this.touch = { x, y };
-    if (this.control === 'stick') {
+    if (this.weaponType !== 'flail') {
+      this.stick = null;
+      this.altTouch = { sx: x, sy: y, x, y, dragged: false };
+      g.holding = true;
+      g.fireAtScreen(x, this.clampTouchY(y));
+      const gap = this.weaponType === 'sword' ? 0.16 : this.weaponType === 'beam' ? (g.overdrive > 0 ? 0.12 : 0.20) : this.weaponType === 'mine' ? 0.42 : 0.28;
+      this.altFireCd = gap / g.fireRateMult;
+      this.handleEvents();
+    } else if (this.control === 'stick') {
       this.stick = { x, y, dx: 0, dy: 0, t: 0 };
       g.setStick(0, 0);
     } else {
@@ -789,9 +911,18 @@ export class SwingScene {
       if (this.drag.moved) this.press = null;
       return;
     }
-    // 只有按住时移动才算拖动支点
+    // 只有按住时移动才算拖动支点 / 非链锤走位
     if (!this.touch) return;
     this.touch.x = x; this.touch.y = y;
+    if (this.weaponType !== 'flail' && this.altTouch) {
+      this.altTouch.x = x; this.altTouch.y = y;
+      const dx = x - this.altTouch.sx, dy = y - this.altTouch.sy;
+      if (Math.hypot(dx, dy) >= 12) {
+        this.altTouch.dragged = true;
+        this.game.setAltMove(dx, dy);
+      }
+      return;
+    }
     if (this.stick) {
       const st = this.stick;
       const R = this.stickRadius();
@@ -810,6 +941,8 @@ export class SwingScene {
     this.drag = null;
     this.touch = null;
     this.stick = null;
+    this.altTouch = null;
+    if (g.setAltMove) g.setAltMove(0, 0);
     g.release();
 
     if (this.overlay) {
@@ -846,6 +979,18 @@ export class SwingScene {
     if (p === 'pause') { if (inside(pauseRect(this), x, y)) { app.sound.uiTap(); this.overlay = 'pause'; } return; }
     if (p === 'overdrive') {
       if (inside(overdriveBtnRect(this), x, y) && g.triggerOverdrive()) this.handleEvents();
+      return;
+    }
+    if (p === 'ult') {
+      if (!inside(ultBtnRect(this), x, y) || g.ultActive) return;
+      if (g.ultCharges > 0) {
+        if (g.castUltimate()) this.handleEvents();
+        return;
+      }
+      const fairMode = this.mode === 'daily' || this.mode === 'challenge';
+      if (!fairMode && g.ultAdLeft > 0 && app.platform.hasRewardedAd()) {
+        this.watchAdForUlt();
+      }
       return;
     }
     if (p === 'contractClose') { g.dismissContract(); app.sound.uiBack(); return; }
@@ -889,7 +1034,7 @@ export class SwingScene {
 }
 
 // ---- 绘制 ----
-import { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast, drawStick, drawOverdriveBtn, drawContractBanner } from './swingDraw.js';
+import { drawSwing, drawCombo, drawSwingGuide, drawFingerHint, drawClearBanner, drawResumeHint, drawPlayToast, drawStick, drawOverdriveBtn, drawUltBtn, drawUltBanner, drawContractBanner } from './swingDraw.js';
 import { drawChoices, drawBossChoice, drawPause, drawResult, drawRevive } from './playOverlays.js';
 
 SwingScene.prototype.draw = function (ctx) {
@@ -903,6 +1048,8 @@ SwingScene.prototype.draw = function (ctx) {
     drawClearBanner(ctx, this);
     drawResumeHint(ctx, this);
     drawStick(ctx, this);
+    drawUltBanner(ctx, this);
+    drawUltBtn(ctx, this);
     drawOverdriveBtn(ctx, this);
     drawContractBanner(ctx, this);
   }

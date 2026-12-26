@@ -156,7 +156,8 @@ export class Settings {
     }
     ctx.fillStyle = C.creamDim;
     ctx.font = font(12 * s, 400);
-    ctx.fillText('进度只保存在这台设备上', app.w / 2, rb.y + rb.h + 24 * s);
+    const hasCloud = typeof window !== 'undefined' && typeof window.__zfCloudPush === 'function';
+    ctx.fillText(hasCloud ? '进度保存在本机与云端（匿名同步）' : '进度只保存在这台设备上', app.w / 2, rb.y + rb.h + 24 * s);
     // 底部：版本信息
     ctx.fillStyle = C.brass;
     ctx.font = font(13 * s, 700);

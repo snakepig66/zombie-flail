@@ -1,6 +1,6 @@
 // 本地存档：记录玩家的长期进度。带版本号与字段补全，旧存档在新增字段后也能正常读取。
 
-import { BALLS, BALL_BY_ID, DIFFICULTY_BY_ID, HERO_SKIN_BY_ID } from '../game/data.js';
+import { BALLS, BALL_BY_ID, BALL_MAX_LEVEL, DIFFICULTY_BY_ID, HERO_SKIN_BY_ID } from '../game/data.js';
 
 const KEY = 'marble_realm_save_v1';
 export const SAVE_VERSION = 5;
@@ -33,9 +33,10 @@ export function defaultSave() {
     modes: { day: '', bossrushTries: 0, goldrushTries: 0, bossrushBonus: 0, goldrushBonus: 0, bossrushBest: 0, goldrushBest: 0, bossrushCleared: false },
     // 营地巡逻挂机进度、建筑等级与荒原空投冷却
     camp: { lastClaim: Date.now(), tower: 0, forge: 0, depot: 0, quickDay: '', quickUsed: 0, quickAdUsed: 0, lastAirdrop: 0 },
-    // 已解锁的弹珠、当前装备与锻造星级（0~5）
+    // 已解锁的武器、当前装备、强化等级（1~20）与锻造星级（0~5）
     balls: [FIRST_BALL],
     ball: FIRST_BALL,
+    ballLevels: {},
     ballStars: {},
     // 可选主角形象（默认脑核进化；圣辉女武神免费开放）
     heroSkins: ['classic', 'valkyrie'],
@@ -106,6 +107,14 @@ export function migrate(raw) {
       if (Number.isFinite(v) && v > 0) out.ballStars[id] = Math.min(5, v);
     }
   }
+  out.ballLevels = {};
+  if (raw.ballLevels && typeof raw.ballLevels === 'object') {
+    for (const id of Object.keys(raw.ballLevels)) {
+      if (!BALL_BY_ID[id]) continue;
+      const v = Math.floor(raw.ballLevels[id]);
+      if (Number.isFinite(v) && v > 1) out.ballLevels[id] = Math.min(BALL_MAX_LEVEL, v);
+    }
+  }
   out.heroSkins = Array.isArray(raw.heroSkins) ? raw.heroSkins.filter(id => HERO_SKIN_BY_ID[id]) : [];
   if (out.heroSkins.indexOf('classic') < 0) out.heroSkins.unshift('classic');
   if (out.heroSkins.indexOf('valkyrie') < 0) out.heroSkins.push('valkyrie');
@@ -138,15 +147,19 @@ export class Save {
   // 标记为待写入。真正的写入延迟到 save()，避免一帧内多次写盘。
   mark() { this.dirty = true; }
 
-  save() {
+  save(opts) {
     this.dirty = false;
-    this.data.lastSeen = Date.now();
-    this.platform.write(KEY, this.data);
+    const now = Date.now();
+    const prev = (this.data && typeof this.data.lastSeen === 'number' && Number.isFinite(this.data.lastSeen)) ? this.data.lastSeen : 0;
+    this.data.lastSeen = opts && opts.force ? Math.max(now, prev) : now;
+    this.platform.write(KEY, this.data, opts);
   }
 
   reset() {
+    const prev = (this.data && typeof this.data.lastSeen === 'number' && Number.isFinite(this.data.lastSeen)) ? this.data.lastSeen : 0;
     this.data = defaultSave();
-    this.save();
+    this.data.lastSeen = Math.max(Date.now(), prev + 1);
+    this.save({ force: true });
   }
 
   addCoins(n) {

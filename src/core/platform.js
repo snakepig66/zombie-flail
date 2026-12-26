@@ -167,7 +167,7 @@ export function createPlatform() {
         return raw === null ? fallback : JSON.parse(raw);
       }, fallback);
     },
-    write(key, value) {
+    write(key, value, opts) {
       safe(() => {
         if (isWechat) wx.setStorageSync(key, value);
         else localStorage.setItem(key, JSON.stringify(value));
@@ -175,7 +175,7 @@ export function createPlatform() {
       // 网页版：存档写进 localStorage 后通知云存档引导脚本（web/cloud.js）防抖推送。
       // 微信里没有这个全局函数，开发页里也没有定义，判断一下就好。
       if (!isWechat && key === CLOUD_SAVE_KEY && typeof window !== 'undefined' && typeof window.__zfCloudPush === 'function') {
-        safe(() => window.__zfCloudPush());
+        safe(() => window.__zfCloudPush(opts));
       }
     },
     remove(key) {
